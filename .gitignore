@@ -1,6 +1,9 @@
 # Rust build output
 /target/
 
+# Output of the mutation tests
+/mutants.out*/
+
 # Local environment files
 .env
 .env.*

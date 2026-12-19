@@ -24,13 +24,15 @@ There is nothing to install yet. The project's crates are `housemartin`, `housem
 
 ## Working on it
 
-You need a current stable Rust toolchain, [just](https://github.com/casey/just), [pre-commit](https://pre-commit.com), [gitleaks](https://github.com/gitleaks/gitleaks) and [trivy](https://github.com/aquasecurity/trivy).
+You need three things: a current stable Rust toolchain, [just](https://github.com/casey/just) and [pre-commit](https://pre-commit.com).
 
 ```sh
 just setup    # install the git hooks, once after you clone
-just check    # run every check a pull request must pass
+just check    # run the checks to pass before you open a pull request
 just          # list the other recipes
 ```
+
+CI runs `just ci` on every pull request. That adds a secret scan of the history, a vulnerability scan, a dependency audit and mutation tests. CI installs the tools for those, so you do not have to.
 
 | Path | Holds |
 | --- | --- |

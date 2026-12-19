@@ -23,6 +23,7 @@ A change is not finished until these files agree with it. The doc edit goes in t
 | A rule that coding agents must follow | `AGENTS.md` |
 | How to set up, build or check the project | `README.md`, `CONTRIBUTING.md` and the `justfile` |
 | A check that a pull request must pass | The `justfile`, so that CI and every machine run the same thing |
+| A dependency, or a license that dependencies may carry | `Cargo.toml` and `deny.toml` |
 
 ## Decision records
 

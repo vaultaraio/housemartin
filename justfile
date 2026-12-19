@@ -1,4 +1,7 @@
 # The everyday commands of this repository. Run `just` to list them.
+#
+# `just check` needs only a Rust toolchain, just and pre-commit.
+# `just ci` adds the checks that need more tools. CI installs those tools and runs it.
 
 # List the recipes.
 default:
@@ -8,17 +11,16 @@ default:
 setup:
     pre-commit install --hook-type pre-commit --hook-type pre-push
 
-# Run every check a pull request must pass. CI runs exactly this recipe.
-check: hooks secrets links version
+# Run the checks to pass before you open a pull request.
+check: hooks links version
 
-# Run every git hook on every file: file checks, format, lints, tests and the scanners.
+# Run every check a pull request must pass. CI runs exactly this recipe.
+ci: check secrets vulnerabilities deny mutants
+
+# Run every git hook on every file: file checks, secret scan, format, lints and tests.
 hooks:
     pre-commit run --all-files --hook-stage pre-commit
     pre-commit run --all-files --hook-stage pre-push
-
-# Scan the whole history for secrets.
-secrets:
-    gitleaks git --redact --no-banner
 
 # Check that every relative link in a Markdown file points at a file that exists.
 links:
@@ -52,6 +54,32 @@ version:
         exit 1
       fi
     done
+
+# Scan the whole history for secrets. Needs gitleaks.
+secrets:
+    gitleaks git --redact --no-banner
+
+# Scan the files for vulnerabilities, secrets and unsafe configuration. Needs trivy.
+vulnerabilities:
+    trivy fs --quiet --skip-version-check --scanners secret,vuln,misconfig --severity HIGH,CRITICAL --exit-code 1 --skip-dirs 'target,node_modules,.private,.*/skills' --skip-files .env .
+
+# Audit the dependencies: known vulnerabilities, allowed licenses, allowed sources. Needs cargo-deny.
+deny:
+    cargo deny check
+
+# Run mutation tests on the lines that differ from main. A mutant that no test catches fails. Needs cargo-mutants.
+mutants:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    base=$(git merge-base origin/main HEAD)
+    diff=$(mktemp)
+    trap 'rm -f "$diff"' EXIT
+    git diff "$base" > "$diff"
+    if [ ! -s "$diff" ]; then
+      echo "No change against main, so there is nothing to mutate."
+      exit 0
+    fi
+    cargo mutants --no-shuffle --in-diff "$diff"
 
 # Format the code.
 fmt:

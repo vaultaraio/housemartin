@@ -25,6 +25,7 @@ This project is built with the rex skills for Rust and with ClickHouse's own age
 - Load `rex-code-external-libraries` before you add or upgrade a crate, `rex-code-error-writing` before you write an error type, and `rex-code-folder-management` before you create, split or move a module.
 - `serde_json::Value` is forbidden. Model JSON with typed structs and enums. If a case seems to need it, stop and ask a maintainer.
 - Tests follow the rex testing skills. The conformance suite is data that those tests run. It does not replace them.
+- A test must notice a bug. `just ci` runs mutation tests on the lines a change touches, and a mutant that no test catches fails it. Line coverage must be 100% in `housemartin-core` and at least 99% across the workspace. `docs/adr/0021-test-floors-and-mutation-tests.md` has the rule. Never exclude a line or skip a mutant without a written reason beside it.
 - If a skill and a decision record disagree, stop and ask a maintainer.
 
 ## This repository is public
@@ -32,7 +33,8 @@ This project is built with the rex skills for Rust and with ClickHouse's own age
 - Write every tracked file for an outside reader. No private names, no local paths, no record of who said what.
 - A commit message says what changed and why. It never names an AI tool or its vendor, and it never carries a co-author line or a session link for one. The same holds for pull requests, branch names and tags.
 - Work on a branch and open a pull request. Never push to `main`. `CONTRIBUTING.md` has the steps.
-- Run `just check` before you open a pull request. CI runs the same recipe. Add a new check to the `justfile`, never to the CI file alone.
+- Run `just check` before you open a pull request. CI runs `just ci`, which is `just check` plus the checks that need more tools. Add a new check to the `justfile`, never to the CI file alone.
+- A contributor needs only a Rust toolchain, `just` and `pre-commit`. Never make `just check` or a git hook depend on another tool. A check that needs one goes in `just ci`, and CI installs the tool at a pinned version with its checksum.
 - The README, `CONTRIBUTING.md` and the `justfile` are what a newcomer reads first. Before you open a pull request, read them against your change. If a statement is no longer true, correct it in the same pull request.
 - A pull request's title and description become the commit message on `main`. The rule above for commit messages holds for them.
 - Do not merge a pull request and do not publish to a registry. A maintainer does those.
