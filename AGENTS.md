@@ -25,7 +25,7 @@ This project is built with the rex skills for Rust and with ClickHouse's own age
 - Load `rex-code-external-libraries` before you add or upgrade a crate, `rex-code-error-writing` before you write an error type, and `rex-code-folder-management` before you create, split or move a module.
 - `serde_json::Value` is forbidden. Model JSON with typed structs and enums. If a case seems to need it, stop and ask a maintainer.
 - Tests follow the rex testing skills. The conformance suite is data that those tests run. It does not replace them.
-- A test must notice a bug. `just ci` runs mutation tests on the lines a change touches, and a mutant that no test catches fails it. Line coverage must be 100% in `housemartin-core` and at least 99% across the workspace. `docs/adr/0021-test-floors-and-mutation-tests.md` has the rule. Never exclude a line or skip a mutant without a written reason beside it.
+- A test must notice a bug. `just ci` runs mutation tests on the lines a change touches, and a mutant that no test catches fails it. It also measures line coverage and fails below 100% in `housemartin-core` or below 99% across the workspace. `docs/adr/0021-test-floors-and-mutation-tests.md` has the rule. Never exclude a line or skip a mutant without a written reason beside it.
 - If a skill and a decision record disagree, stop and ask a maintainer.
 
 ## This repository is public
