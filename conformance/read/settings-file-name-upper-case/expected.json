@@ -1,0 +1,6 @@
+{
+  "error": {
+    "kind": "bad-settings-file-name",
+    "file": "HOUSEMARTIN.TOML"
+  }
+}

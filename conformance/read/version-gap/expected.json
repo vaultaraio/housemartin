@@ -1,0 +1,6 @@
+{
+  "error": {
+    "kind": "version-gap",
+    "missing": 3
+  }
+}

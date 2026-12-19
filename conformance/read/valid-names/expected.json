@@ -1,0 +1,32 @@
+{
+  "ok": {
+    "settings": {
+      "format": 1,
+      "numbering": "counter",
+      "one_statement_per_migration": false,
+      "ledger_database": "housemartin"
+    },
+    "migrations": [
+      {
+        "version": 1,
+        "name": "create_trades",
+        "file": "0001_create_trades.sql"
+      },
+      {
+        "version": 2,
+        "name": "2026_report",
+        "file": "0002_2026_report.sql"
+      },
+      {
+        "version": 3,
+        "name": "a",
+        "file": "3_a.sql"
+      },
+      {
+        "version": 4,
+        "name": "add__column_",
+        "file": "0004_add__column_.sql"
+      }
+    ]
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "error": {
+    "kind": "bad-ledger-database",
+    "value": "1ledger"
+  }
+}

@@ -12,3 +12,6 @@ readme = "README.md"
 [[bin]]
 name = "housemartin"
 path = "src/main.rs"
+
+[lints]
+workspace = true

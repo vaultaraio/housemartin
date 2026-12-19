@@ -8,3 +8,6 @@ keywords.workspace = true
 categories.workspace = true
 description = "Schema migrations for ClickHouse. Placeholder release: no functionality yet."
 readme = "README.md"
+
+[lints]
+workspace = true

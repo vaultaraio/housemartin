@@ -1,0 +1,10 @@
+{
+  "error": {
+    "kind": "duplicate-version",
+    "version": 7,
+    "files": [
+      "0007_a.sql",
+      "7_b.sql"
+    ]
+  }
+}

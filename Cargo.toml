@@ -2,6 +2,12 @@
 resolver = "3"
 members = ["crates/*"]
 
+[workspace.dependencies]
+serde = { version = "1.0.230", default-features = false, features = ["alloc", "derive"] }
+serde_json = { version = "1.0.157", default-features = false, features = ["std"] }
+thiserror = { version = "2.0.21", default-features = false }
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde"] }
+
 [workspace.package]
 version = "0.0.0"
 edition = "2024"
@@ -9,3 +15,27 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/vaultaraio/housemartin"
 keywords = ["clickhouse", "migrations", "database", "schema"]
 categories = ["database"]
+
+[workspace.lints.rust]
+# Every public item is documented.
+missing_docs = "warn"
+# Every public type can be printed in a failure message.
+missing_debug_implementations = "warn"
+# An item is public only if a caller outside the crate can reach it.
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+# A failure is a returned error, not a panic, outside tests.
+unwrap_used = "warn"
+expect_used = "warn"
+# A public function says when it fails and when it panics.
+missing_errors_doc = "warn"
+missing_panics_doc = "warn"
+# A library does not write to the user's terminal.
+print_stdout = "warn"
+print_stderr = "warn"
+# A result or a must-use value is never dropped silently.
+let_underscore_must_use = "warn"
+# A choice is a named type, not a row of bool flags.
+fn_params_excessive_bools = "warn"
+struct_excessive_bools = "warn"

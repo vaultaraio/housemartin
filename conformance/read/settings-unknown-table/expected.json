@@ -1,0 +1,6 @@
+{
+  "error": {
+    "kind": "unknown-setting",
+    "key": "ledger"
+  }
+}

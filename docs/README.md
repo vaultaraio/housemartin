@@ -3,12 +3,14 @@
 | File | Holds |
 | --- | --- |
 | [adr/](adr/) | One short record for each design decision |
+| [format.md](format.md) | The format of a source: file names, versions, numbering and settings |
+| [../conformance/](../conformance/) | The conformance suite: cases written as data that every implementation runs |
 | [../CONTEXT.md](../CONTEXT.md) | The words this project uses, with one meaning each |
 | [../AGENTS.md](../AGENTS.md) | The rules for coding agents that work on this repository |
 | [../CONTRIBUTING.md](../CONTRIBUTING.md) | How to set up, and how to propose a change |
 | [../justfile](../justfile) | The everyday commands |
 
-The format's own document and the user guide are added with the code they describe.
+The user guide is added with the code it describes.
 
 ## Docs change with the thing they describe
 
@@ -18,7 +20,7 @@ A change is not finished until these files agree with it. The doc edit goes in t
 | --- | --- |
 | A design decision, or you make a new one | A new file in `adr/` |
 | A domain word, or you add one | `CONTEXT.md` |
-| The file format or the ledger | The format's document, and its conformance cases |
+| The file format or the ledger | [format.md](format.md), and its cases in [../conformance/](../conformance/) |
 | A command, a flag or an exit code | The user guide |
 | A rule that coding agents must follow | `AGENTS.md` |
 | How to set up, build or check the project | `README.md`, `CONTRIBUTING.md` and the `justfile` |

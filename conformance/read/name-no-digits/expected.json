@@ -1,0 +1,6 @@
+{
+  "error": {
+    "kind": "bad-file-name",
+    "file": "_trades.sql"
+  }
+}

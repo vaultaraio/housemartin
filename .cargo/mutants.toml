@@ -1,0 +1,8 @@
+# Settings for cargo-mutants, which `just mutants` runs.
+# Each mutant skipped here has the reason written beside it.
+
+exclude_re = [
+    # The settings reader writes this text into the message of a settings-not-toml error. The
+    # message is for people and is not part of the format, so no conformance case compares it.
+    'TomlValueVisitor>::expecting',
+]

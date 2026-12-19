@@ -1,0 +1,7 @@
+{
+  "error": {
+    "kind": "setting-wrong-type",
+    "key": "format",
+    "expected": "integer"
+  }
+}
