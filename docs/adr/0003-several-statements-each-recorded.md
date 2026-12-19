@@ -1,6 +1,6 @@
 # 0003 Several statements in one migration, each recorded
 
-Accepted December 19, 2026.
+Accepted 19 December 2026.
 
 ## Context
 ClickHouse's HTTP interface runs one statement in each request, and its schema changes are not transactional. A migration with several statements can therefore stop partway. A tool that records only the whole migration cannot say which statements ran.

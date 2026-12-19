@@ -1,6 +1,6 @@
 # 0009 A program with a built-in source gets the command set from one line
 
-Accepted December 19, 2026.
+Accepted 19 December 2026.
 
 ## Context
 A Rust program can build its migrations into its own binary. It then needs commands to apply and inspect them. If each program writes its own command line around library functions, every user builds the same commands again, each a little differently.

@@ -1,6 +1,6 @@
 # 0002 A written format, a core without input or output, and a conformance suite
 
-Accepted December 19, 2026.
+Accepted 19 December 2026.
 
 ## Context
 housemartin is meant to be usable from languages other than Rust. Another language can wrap the Rust code or implement the tool again. Either way, two implementations must agree on what a migration file means and on what the ledger holds, or one cannot work on a database that the other migrated.

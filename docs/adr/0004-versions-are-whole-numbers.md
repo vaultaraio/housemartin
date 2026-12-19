@@ -1,6 +1,6 @@
 # 0004 A version is a whole number, with counter rules by default
 
-Accepted December 19, 2026.
+Accepted 19 December 2026.
 
 ## Context
 Some teams number migrations with a counter: 0001, 0002. Others use a timestamp, which never collides between branches. With a counter, two branches that add the same number collide when the source is built, where the mistake is cheap. With a timestamp, the same conflict shows only when a target meets the older file.

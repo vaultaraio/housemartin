@@ -1,6 +1,6 @@
 # 0001 Rust, on the official ClickHouse client
 
-Accepted December 19, 2026.
+Accepted 19 December 2026.
 
 ## Context
 A migration tool needs a way to talk to ClickHouse. ClickHouse publishes an official Rust client, the `clickhouse` crate. A program that uses it already has that client in its build. A migration tool that brings a second client adds a second connection stack to that program.

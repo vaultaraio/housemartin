@@ -1,6 +1,6 @@
 # 0006 Down migrations, in the same file, stored when applied
 
-Accepted December 19, 2026.
+Accepted 19 December 2026.
 
 ## Context
 Many teams expect to go down as well as up. A down kept in a second file can be orphaned or misnamed, and is reviewed apart from its up. A down read from the current source cannot be run by an older build that never held the migration, which is the usual case when a release is rolled back. Some changes cannot be undone: after a dropped column, the data is gone.
