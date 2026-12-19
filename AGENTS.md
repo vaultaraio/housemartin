@@ -36,8 +36,8 @@ This project is built with the rex skills for Rust and with ClickHouse's own age
 - Run `just check` before you open a pull request. CI runs `just ci`, which is `just check` plus the checks that need more tools. Add a new check to the `justfile`, never to the CI file alone.
 - A contributor needs only a Rust toolchain, `just` and `pre-commit`. Never make `just check` or a git hook depend on another tool. A check that needs one goes in `just ci`, and CI installs the tool at a pinned version with its checksum.
 - The README, `CONTRIBUTING.md` and the `justfile` are what a newcomer reads first. Before you open a pull request, read them against your change. If a statement is no longer true, correct it in the same pull request.
-- A pull request's title and description become the commit message on `main`. The rule above for commit messages holds for them.
-- Do not merge a pull request and do not publish to a registry. A maintainer does those.
+- A pull request's title becomes the whole commit message on `main`. The squashed commit has no body. Keep the description to a line or two. The rule above for commit messages holds for both.
+- Do not merge a pull request unless a maintainer has given you that authority. Do not publish to a registry.
 - Every crate stays at version 0.0.0 until a maintainer prepares the first release. Never change a version number.
 - Maintainer notes may exist in `.private/`, which git ignores. If the folder exists, read `.private/README.md` before you design or build. Never copy from it into a tracked file, and never stage it.
 

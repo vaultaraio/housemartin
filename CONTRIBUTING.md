@@ -22,7 +22,7 @@ CI then runs `just ci` on the pull request. That is `just check` plus a secret s
 - `main` is protected. Nobody pushes to it directly.
 - A pull request needs the approval of a code owner. `.github/CODEOWNERS` names them.
 - A pull request must be up to date with `main` and must pass the `check` job before it can be merged. That job runs `just ci`.
-- A pull request is merged as one squashed commit. Its title and description become the commit message, so write them for a reader of the history.
+- A pull request is merged as one squashed commit. Its title becomes the whole commit message, so write the title for a reader of the history. Keep the description to a line or two.
 
 ## Tests
 
