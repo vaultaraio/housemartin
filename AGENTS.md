@@ -31,7 +31,9 @@ This project is built with the rex skills for Rust and with ClickHouse's own age
 
 - Write every tracked file for an outside reader. No private names, no local paths, no record of who said what.
 - A commit message says what changed and why. It never names an AI tool or its vendor, and it never carries a co-author line or a session link for one. The same holds for pull requests, branch names and tags.
-- Do not create a repository, push, or publish to a registry. A maintainer does those.
+- Work on a branch and open a pull request. Never push to `main`. `CONTRIBUTING.md` has the steps.
+- A pull request's title and description become the commit message on `main`. The rule above for commit messages holds for them.
+- Do not merge a pull request and do not publish to a registry. A maintainer does those.
 - Maintainer notes may exist in `.private/`, which git ignores. If the folder exists, read `.private/README.md` before you design or build. Never copy from it into a tracked file, and never stage it.
 
 ## Docs
