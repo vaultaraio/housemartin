@@ -1,0 +1,9 @@
+[package]
+name = "housemartin-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "The rules of housemartin, a migration tool for ClickHouse. Placeholder release: no functionality yet."
+readme = "README.md"

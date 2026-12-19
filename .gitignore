@@ -1,0 +1,15 @@
+# Rust build output
+/target/
+
+# Local environment files
+.env
+.env.*
+
+# Maintainer notes. Never part of the repository
+/.private/
+
+# Agent skill files installed on a developer's machine
+.agents/
+
+# Editor and system files
+.DS_Store

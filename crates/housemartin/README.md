@@ -1,0 +1,15 @@
+# housemartin
+
+The housemartin library: the crate that Rust programs depend on.
+
+**This release is a placeholder.** It holds the name while the first version of housemartin is built. It has no functionality. Do not depend on it yet.
+
+housemartin is a tool for schema migrations on ClickHouse, written in Rust: a library, a command-line tool, and a written format that other languages can implement.
+
+## Licence
+
+Licensed under either of the Apache License, Version 2.0 or the MIT license, at your option.
+
+## Trademark
+
+ClickHouse is a trademark of ClickHouse, Inc. housemartin is an independent project. It is not affiliated with or endorsed by ClickHouse, Inc.

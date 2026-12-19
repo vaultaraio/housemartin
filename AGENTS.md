@@ -1,0 +1,63 @@
+<!-- rex:codebase -->
+## Codebase map
+
+Run one of these commands before you search the tree by hand. Each one prints a tree of the working directory and skips the files that git ignores.
+
+- `rex codebase`: every file.
+- `rex codebase --rust-only`: only `.rs` files.
+- `rex codebase --with-context`: adds the first sentence of each Rust module's `//!` doc comment to its line.
+- `rex codebase --rust-only --with-context`: the Rust modules and what each one is for. Start here in a Rust crate.
+
+Add `--for-human` to write the tree to `CODEBASE.md` instead of printing it, for example `rex codebase --for-human --rust-only --with-context`.
+
+## Code smells
+
+Run this command to find each known problem that was flagged and left in the code. It reads every `.rs` file and skips the files that git ignores.
+
+- `rex smells`: one `path:line` for each `SMELL` flag comment in the Rust files, then the count of them all.
+
+## How the code is built
+
+This project is built with the rex skills for Rust and with ClickHouse's own agent skills. Install or update them with `rex skills` and `clickhousectl skills`.
+
+- Build each feature through the `rex-code-orchestrator` skill, or through `rex-code-lead` for one piece of work. Do not write Rust for this crate outside them.
+- Every agent that writes Rust first loads `rex-code-philosophy`, `rex-code-ergonomics` and `rex-code-commenting`.
+- Load `rex-code-external-libraries` before you add or upgrade a crate, `rex-code-error-writing` before you write an error type, and `rex-code-folder-management` before you create, split or move a module.
+- `serde_json::Value` is forbidden. Model JSON with typed structs and enums. If a case seems to need it, stop and ask a maintainer.
+- Tests follow the rex testing skills. The conformance suite is data that those tests run. It does not replace them.
+- If a skill and a decision record disagree, stop and ask a maintainer.
+
+## This repository is public
+
+- Write every tracked file for an outside reader. No private names, no local paths, no record of who said what.
+- A commit message says what changed and why. It never names an AI tool or its vendor, and it never carries a co-author line or a session link for one. The same holds for pull requests, branch names and tags.
+- Do not create a repository, push, or publish to a registry. A maintainer does those.
+- Maintainer notes may exist in `.private/`, which git ignores. If the folder exists, read `.private/README.md` before you design or build. Never copy from it into a tracked file, and never stage it.
+
+## Docs
+
+Read `docs/README.md` first. It lists every file and what each one holds.
+
+- Before you design or build, read the records in `docs/adr/`. Do not open a decision again without cause.
+- Use the words in `CONTEXT.md`. Add a term there before you use a new one in code.
+- A change is not done until the docs agree with it. Put the doc edit in the same commit as the code.
+- A new design decision gets a new record in `docs/adr/`: title, context, decision, consequences, at most 20 lines. Never rewrite an accepted record. Supersede it with a new one.
+- A fact about ClickHouse or about another tool carries the version or the date it was checked against, and its source.
+- At the gate for each feature, check that the docs match the code. A feature with stale docs does not pass.
+
+## Project rules
+
+- The name is `housemartin`. Never put "ClickHouse", "clickhouse" or an abbreviation of it in the name of a crate, a binary, a package or a domain. Saying in a description that the crate works with ClickHouse is fine. ClickHouse is a trademark of ClickHouse, Inc.
+- This crate is written from the ground up. Read other migration tools to learn how they behave. Do not copy their code.
+- The crate must stay portable to other languages. `docs/adr/0002-a-format-a-core-and-a-conformance-suite.md` has the design.
+- Choose the design the project will not have to replace. Do not plan a migration or a rewrite.
+- Before you say that no crate or tool does something, search the registry itself.
+- Measure where you can instead of estimating. In a report, mark each fact as checked, from memory or an estimate.
+
+## ClickHouse
+
+- Before you write or change a table definition or a query, load the `clickhouse-best-practices` skill and apply its rules. This covers the table the crate creates for itself.
+- For a design choice, load the `clickhouse-architecture-advisor` skill. For the local server, load the `infra-clickhouse` skill.
+- Tests that need a server use a local ClickHouse, through `clickhousectl local` or Docker. Read its address from configuration, never from the code.
+- No test needs ClickHouse Cloud. Do not create a cloud service.
+- The skills for the JavaScript client, chDB, Postgres and ClickStack do not apply to this project.
