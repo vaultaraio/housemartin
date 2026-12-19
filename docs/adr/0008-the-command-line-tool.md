@@ -1,6 +1,6 @@
 # 0008 The command-line tool and its commands
 
-Accepted December 19, 2026.
+Accepted 19 December 2026.
 
 ## Context
 The command-line tool is a full part of the project. It serves people who do not write Rust, and it is how most users meet the tool first. Its words must be readable without knowledge of any other migration tool, and one word must mean one thing.

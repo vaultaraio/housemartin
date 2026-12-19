@@ -1,6 +1,6 @@
 # 0020 The library is async only
 
-Accepted December 19, 2026.
+Accepted 19 December 2026.
 
 ## Context
 The official `clickhouse` crate is asynchronous, built on tokio and hyper (checked for version 0.15.3). A blocking form of every function would double the surface to document, test and keep in step.

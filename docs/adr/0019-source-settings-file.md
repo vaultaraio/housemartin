@@ -1,6 +1,6 @@
 # 0019 A source keeps its settings in `housemartin.toml`
 
-Accepted December 19, 2026.
+Accepted 19 December 2026.
 
 ## Context
 A source has settings of its own: the format version, counter or timestamp numbering (record 0004), the one-statement rule (record 0003) and the name of the ledger's database (record 0013). The standalone tool reads a source at run time, and the macro reads it at compile time. If each takes its settings separately, the two can apply different rules to one folder.
