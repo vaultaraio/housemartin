@@ -20,7 +20,12 @@ It is not a ClickHouse client, a query builder or a tool for moving data. It has
 
 ## Using it
 
-There is nothing to install yet. The project's crates are `housemartin`, `housemartin-core`, `housemartin-macros` and `housemartin-cli`. None of them has a working release, and a release numbered 0.0.0 is a placeholder with no functionality. The install steps and a first example go here when the first working version is released.
+There is nothing to use yet. The project's crates are on crates.io as `housemartin`, `housemartin-core`, `housemartin-macros` and `housemartin-cli`. Each is at version 0.0.0, a placeholder with no functionality. The full install steps and a first example go here when the first working version is released.
+
+Two names are worth knowing now, because they differ:
+
+- The command you type is `housemartin`, for example `housemartin up` or `housemartin status`.
+- The package that installs that command is `housemartin-cli`. You name it once, in `cargo install housemartin-cli`. The package `housemartin` is the library that Rust programs depend on.
 
 ## Working on it
 

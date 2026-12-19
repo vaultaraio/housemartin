@@ -1,6 +1,6 @@
 # housemartin
 
-The housemartin library: the crate that Rust programs depend on.
+The housemartin library: the crate that Rust programs depend on. The command-line tool is a separate package, `housemartin-cli`, which installs a command named `housemartin`.
 
 **This release is a placeholder.** It holds the name while the first version of housemartin is built. It has no functionality. Do not depend on it yet.
 

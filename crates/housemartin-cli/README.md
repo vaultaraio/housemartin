@@ -1,6 +1,6 @@
 # housemartin-cli
 
-The housemartin command-line tool.
+The housemartin command-line tool. This package installs a command named `housemartin`.
 
 **This release is a placeholder.** It holds the name while the first version of housemartin is built. It has no functionality. Do not depend on it yet.
 
