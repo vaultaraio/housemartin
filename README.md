@@ -18,6 +18,32 @@ Schema migrations for ClickHouse, written in Rust: a library, a command-line too
 
 It is not a ClickHouse client, a query builder or a tool for moving data. It has no template language: the SQL in a migration is the SQL that runs.
 
+## Using it
+
+There is nothing to install yet. The project's crates are `housemartin`, `housemartin-core`, `housemartin-macros` and `housemartin-cli`. None of them has a working release, and a release numbered 0.0.0 is a placeholder with no functionality. The install steps and a first example go here when the first working version is released.
+
+## Working on it
+
+You need a current stable Rust toolchain, [just](https://github.com/casey/just), [pre-commit](https://pre-commit.com), [gitleaks](https://github.com/gitleaks/gitleaks) and [trivy](https://github.com/aquasecurity/trivy).
+
+```sh
+just setup    # install the git hooks, once after you clone
+just check    # run every check a pull request must pass
+just          # list the other recipes
+```
+
+| Path | Holds |
+| --- | --- |
+| `crates/housemartin` | The library that programs depend on |
+| `crates/housemartin-core` | The rules, with no input or output |
+| `crates/housemartin-macros` | Compile-time support for building migrations into a binary |
+| `crates/housemartin-cli` | The standalone `housemartin` binary |
+| `docs/adr/` | One short record for each design decision |
+| `CONTEXT.md` | The words the project uses, with one meaning each |
+| `justfile` | The everyday commands |
+
+All four crates are placeholders today.
+
 ## Design
 
 The reasons behind the design are in [docs/adr/](docs/adr/). The words the project uses are defined in [CONTEXT.md](CONTEXT.md).

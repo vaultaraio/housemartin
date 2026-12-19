@@ -32,8 +32,11 @@ This project is built with the rex skills for Rust and with ClickHouse's own age
 - Write every tracked file for an outside reader. No private names, no local paths, no record of who said what.
 - A commit message says what changed and why. It never names an AI tool or its vendor, and it never carries a co-author line or a session link for one. The same holds for pull requests, branch names and tags.
 - Work on a branch and open a pull request. Never push to `main`. `CONTRIBUTING.md` has the steps.
+- Run `just check` before you open a pull request. CI runs the same recipe. Add a new check to the `justfile`, never to the CI file alone.
+- The README, `CONTRIBUTING.md` and the `justfile` are what a newcomer reads first. Before you open a pull request, read them against your change. If a statement is no longer true, correct it in the same pull request.
 - A pull request's title and description become the commit message on `main`. The rule above for commit messages holds for them.
 - Do not merge a pull request and do not publish to a registry. A maintainer does those.
+- Every crate stays at version 0.0.0 until a maintainer prepares the first release. Never change a version number.
 - Maintainer notes may exist in `.private/`, which git ignores. If the folder exists, read `.private/README.md` before you design or build. Never copy from it into a tracked file, and never stage it.
 
 ## Docs
