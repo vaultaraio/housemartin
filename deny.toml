@@ -1,0 +1,37 @@
+# Settings for `cargo deny check`. `just deny` runs it, and CI runs that recipe.
+
+[graph]
+all-features = true
+
+[advisories]
+# Every known vulnerability and every yanked crate fails the check.
+# An exception goes here by its advisory ID, with the reason beside it.
+yanked = "deny"
+ignore = []
+
+[licenses]
+# A dependency must carry one of these licenses. A license is added to this list only by decision.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+]
+confidence-threshold = 0.8
+unused-allowed-license = "allow"
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+# Dependencies come from crates.io and nowhere else.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

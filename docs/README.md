@@ -5,7 +5,8 @@
 | [adr/](adr/) | One short record for each design decision |
 | [../CONTEXT.md](../CONTEXT.md) | The words this project uses, with one meaning each |
 | [../AGENTS.md](../AGENTS.md) | The rules for coding agents that work on this repository |
-| [../CONTRIBUTING.md](../CONTRIBUTING.md) | How to propose a change |
+| [../CONTRIBUTING.md](../CONTRIBUTING.md) | How to set up, and how to propose a change |
+| [../justfile](../justfile) | The everyday commands |
 
 The format's own document and the user guide are added with the code they describe.
 
@@ -20,6 +21,9 @@ A change is not finished until these files agree with it. The doc edit goes in t
 | The file format or the ledger | The format's document, and its conformance cases |
 | A command, a flag or an exit code | The user guide |
 | A rule that coding agents must follow | `AGENTS.md` |
+| How to set up, build or check the project | `README.md`, `CONTRIBUTING.md` and the `justfile` |
+| A check that a pull request must pass | The `justfile`, so that CI and every machine run the same thing |
+| A dependency, or a license that dependencies may carry | `Cargo.toml` and `deny.toml` |
 
 ## Decision records
 
