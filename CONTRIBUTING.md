@@ -14,7 +14,7 @@ housemartin is at the design stage. The four crates are placeholders, and the ch
 2. Run `just setup` once. It installs the git hooks. When you commit, they check the files, scan what you staged for secrets, and run the format check and the lints. When you push, they run the tests.
 3. Run `just check` before you open a pull request. It runs the hooks on every file, each one once, checks the links in the docs and checks that the version is unchanged.
 
-CI then runs `just ci` on the pull request. That is `just check` plus a secret scan of the whole history, a dependency audit and mutation tests. CI installs the tools for those at pinned versions. You can run any of them yourself with its own recipe if you have the tool. `just` lists the recipes and says which tool each one needs.
+CI then runs `just ci` on the pull request. That is `just check` plus a secret scan of the whole history, a dependency audit, mutation tests and a check of line coverage. CI installs the tools for those at pinned versions. You can run any of them yourself with its own recipe if you have the tool. `just` lists the recipes and says which tool each one needs.
 
 ## How a change reaches main
 
@@ -27,7 +27,9 @@ CI then runs `just ci` on the pull request. That is `just check` plus a secret s
 ## Tests
 
 - A test must notice a bug. Every pull request runs mutation tests on the lines it changes: the code is altered on purpose, and a test has to fail. A change that no test catches fails the check. CI runs this for you. `just mutants` runs it on your machine if you have `cargo-mutants`.
-- Line coverage must be 100% in `housemartin-core` and at least 99% across the workspace. The floors are enforced from the first feature. The placeholder crates have nothing to measure.
+- Line coverage must be 100% in `housemartin-core` and at least 99% across the workspace. Every pull request checks both floors. A change that leaves line coverage below either one fails the check. CI runs this for you. `just coverage` runs it on your machine if you have `cargo-llvm-cov` and the `llvm-tools-preview` component of rustup.
+- A crate with no code has no line to measure, and `cargo-llvm-cov` counts that as 0%. So the floor of `housemartin-core` applies once a Rust file in its `src/` folder holds a line that is not blank and is not a `//` comment. From then on, a core whose lines were not measured fails the check.
+- `cargo-llvm-cov` leaves these paths out of the measure: any folder named `tests`, `examples` or `benches`, also inside `src/`, and files named `tests.rs` or ending in `_tests.rs` or `-tests.rs`. Do not give a source file or folder such a name. Build scripts (`build.rs`) are not measured. Everything else that the coverage run compiles is measured, inline `#[cfg(test)]` modules included. Code it does not compile is not measured. That includes code behind a Cargo feature that is off by default and that no crate in the workspace turns on, and code under `#[cfg(not(coverage))]`. The coverage run does not run doc tests, so a line that only a doc example reaches counts as not covered.
 - A line or a mutant that truly cannot be tested is excluded by name, with the reason written beside it.
 - [docs/adr/0021-test-floors-and-mutation-tests.md](docs/adr/0021-test-floors-and-mutation-tests.md) has the reasons.
 

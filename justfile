@@ -15,7 +15,7 @@ setup:
 check: hooks links version
 
 # Run every check a pull request must pass. CI runs exactly this recipe.
-ci: check secrets deny mutants
+ci: check secrets deny mutants coverage
 
 # Run the git hooks on every file, each one once: file checks, format, lints, then tests.
 # The secret hook is left out here. It reads only what is staged for a commit, so it runs when you commit.
@@ -77,6 +77,38 @@ mutants:
       exit 0
     fi
     cargo mutants --no-shuffle --in-diff "$diff"
+
+# Check line coverage: 100% in housemartin-core and at least 99% across the workspace. Needs cargo-llvm-cov and the llvm-tools-preview component.
+coverage:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    core_sources=crates/housemartin-core/src
+    # On macOS, grep exits with 1 when the folder is missing, which reads the same as a core with only comments. So make sure the core is there first.
+    if [ ! -f "$core_sources/lib.rs" ]; then
+      echo "$core_sources/lib.rs not found, so the coverage of the core cannot be checked."
+      exit 1
+    fi
+    # With --no-report the tool keeps the data of earlier runs, and the report would count it. So clean first.
+    cargo llvm-cov clean --workspace
+    cargo llvm-cov --workspace --locked --no-report
+    # The tool counts a crate with no measured line as 0%, so the core's floor applies once the core holds a line that is not blank and not a // comment.
+    # From then on, a core whose lines were not measured fails.
+    status=0
+    grep -rqvE '^[[:space:]]*(//.*)?$' --include='*.rs' "$core_sources" || status=$?
+    case "$status" in
+      0)
+        if ! cargo llvm-cov report -p housemartin-core --show-missing-lines --fail-under-lines 100; then
+          echo "housemartin-core: line coverage is below 100%, or none of its lines were measured."
+          exit 1
+        fi
+        ;;
+      1) echo "housemartin-core holds only comments, so it has no line to measure." ;;
+      *) exit "$status" ;;
+    esac
+    if ! cargo llvm-cov report --show-missing-lines --fail-under-lines 99; then
+      echo "The workspace: line coverage is below 99%."
+      exit 1
+    fi
 
 # Format the code.
 fmt:
