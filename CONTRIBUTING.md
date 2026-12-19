@@ -11,10 +11,10 @@ housemartin is at the design stage. The four crates are placeholders, and the ch
 ## Set up
 
 1. Install a current stable Rust toolchain, `just` and `pre-commit`. Nothing else is needed. pre-commit fetches what its hooks use.
-2. Run `just setup` once. It installs the git hooks, which run the checks when you commit and when you push.
-3. Run `just check` before you open a pull request. It runs every git hook on every file, checks the links in the docs and checks that the version is unchanged.
+2. Run `just setup` once. It installs the git hooks. When you commit, they check the files, scan what you staged for secrets, and run the format check and the lints. When you push, they run the tests.
+3. Run `just check` before you open a pull request. It runs the hooks on every file, each one once, checks the links in the docs and checks that the version is unchanged.
 
-CI then runs `just ci` on the pull request. That is `just check` plus a secret scan of the history, a vulnerability scan, a dependency audit and mutation tests. CI installs the tools for those at pinned versions. You can run any of them yourself with its own recipe if you have the tool. `just` lists the recipes and says which tool each one needs.
+CI then runs `just ci` on the pull request. That is `just check` plus a secret scan of the whole history, a dependency audit and mutation tests. CI installs the tools for those at pinned versions. You can run any of them yourself with its own recipe if you have the tool. `just` lists the recipes and says which tool each one needs.
 
 ## How a change reaches main
 

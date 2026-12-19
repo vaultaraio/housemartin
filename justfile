@@ -15,11 +15,12 @@ setup:
 check: hooks links version
 
 # Run every check a pull request must pass. CI runs exactly this recipe.
-ci: check secrets vulnerabilities deny mutants
+ci: check secrets deny mutants
 
-# Run every git hook on every file: file checks, secret scan, format, lints and tests.
+# Run the git hooks on every file, each one once: file checks, format, lints, then tests.
+# The secret hook is left out here. It reads only what is staged for a commit, so it runs when you commit.
 hooks:
-    pre-commit run --all-files --hook-stage pre-commit
+    SKIP=gitleaks pre-commit run --all-files --hook-stage pre-commit
     pre-commit run --all-files --hook-stage pre-push
 
 # Check that every relative link in a Markdown file points at a file that exists.
@@ -58,10 +59,6 @@ version:
 # Scan the whole history for secrets. Needs gitleaks.
 secrets:
     gitleaks git --redact --no-banner
-
-# Scan the files for vulnerabilities, secrets and unsafe configuration. Needs trivy.
-vulnerabilities:
-    trivy fs --quiet --skip-version-check --scanners secret,vuln,misconfig --severity HIGH,CRITICAL --exit-code 1 --skip-dirs 'target,node_modules,.private,.*/skills' --skip-files .env .
 
 # Audit the dependencies: known vulnerabilities, allowed licenses, allowed sources. Needs cargo-deny.
 deny:

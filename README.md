@@ -32,7 +32,7 @@ just check    # run the checks to pass before you open a pull request
 just          # list the other recipes
 ```
 
-CI runs `just ci` on every pull request. That adds a secret scan of the history, a vulnerability scan, a dependency audit and mutation tests. CI installs the tools for those, so you do not have to.
+CI runs `just ci` on every pull request. That adds a secret scan of the history, a dependency audit and mutation tests. CI installs the tools for those, so you do not have to.
 
 | Path | Holds |
 | --- | --- |
