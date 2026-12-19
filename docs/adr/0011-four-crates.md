@@ -1,6 +1,6 @@
 # 0011 Four crates
 
-Accepted 19 December 2026.
+Accepted December 19, 2026.
 
 ## Context
 Three needs pull the code apart. A port to another language wraps the rules without a network stack (record 0002). Building a source into a binary, with errors at compile time, needs a procedural macro, and Rust requires such a macro to live in a crate of its own. A library must not make every user compile a command-line parser (record 0009).

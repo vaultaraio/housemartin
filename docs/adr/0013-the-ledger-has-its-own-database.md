@@ -1,6 +1,6 @@
 # 0013 The ledger lives in a database of its own
 
-Accepted 19 December 2026.
+Accepted December 19, 2026.
 
 ## Context
 Migrations usually create the application's databases themselves, and a rebuild from empty needs them to. A ledger inside one of those databases could not exist before the first migration, and would be lost when that database is dropped. Two applications may also share one server.

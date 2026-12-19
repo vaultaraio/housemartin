@@ -1,6 +1,6 @@
 # 0016 The lock is a table, cleared only by a person
 
-Accepted 19 December 2026.
+Accepted December 19, 2026.
 
 ## Context
 Two runs must never migrate one target at the same time. Creating a table that already exists fails, and the server decides the winner. Tested on ClickHouse 27.1 and 26.11: of 30 requests at once on one server, exactly one created the table. On a two-server cluster with one runner on each server, exactly one won in every round, both through `ON CLUSTER` and in a `Replicated` database. A table local to one server did not lock the cluster. The `KeeperMap` engine is switched off in a single server's default configuration.

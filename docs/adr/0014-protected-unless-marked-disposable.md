@@ -1,6 +1,6 @@
 # 0014 A target is protected unless it is marked disposable
 
-Accepted 19 December 2026.
+Accepted December 19, 2026.
 
 ## Context
 `down` and `rebuild` can destroy data. A confirmation flag on the command line guards against a slip of the hand. It does not guard against a script that carries the flag and is pointed at the wrong address.

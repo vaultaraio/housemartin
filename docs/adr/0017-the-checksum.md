@@ -1,6 +1,6 @@
 # 0017 The checksum is SHA-256 of the text with line endings made equal
 
-Accepted 19 December 2026.
+Accepted December 19, 2026.
 
 ## Context
 The checksum decides when the tool says that an applied migration was changed. Version control and operating systems change line endings without anyone asking. Every other change to a file is made by a person, or by a tool acting for one.

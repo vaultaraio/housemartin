@@ -26,7 +26,7 @@ The reasons behind the design are in [docs/adr/](docs/adr/). The words the proje
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). To report a security problem, see [SECURITY.md](SECURITY.md).
 
-## Licence
+## License
 
 Licensed under either of
 

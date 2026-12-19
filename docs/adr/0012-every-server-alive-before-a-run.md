@@ -1,6 +1,6 @@
 # 0012 Every server must be alive before a run starts
 
-Accepted 19 December 2026.
+Accepted December 19, 2026.
 
 ## Context
 Tested on a two-server cluster, ClickHouse 26.11, with one server stopped. A write that needs every replica was refused. A cluster-wide CREATE answered "not finished on 1 of 2 hosts" while the live server had already applied it, and the stopped server caught up after it returned. Under record 0010 each such statement is unknown, and a person would have to resolve every one.

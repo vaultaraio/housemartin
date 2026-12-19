@@ -6,7 +6,7 @@ The housemartin library: the crate that Rust programs depend on.
 
 housemartin is a tool for schema migrations on ClickHouse, written in Rust: a library, a command-line tool, and a written format that other languages can implement.
 
-## Licence
+## License
 
 Licensed under either of the Apache License, Version 2.0 or the MIT license, at your option.
 

@@ -15,6 +15,6 @@ housemartin is at the design stage. There is no code to build yet. This file gro
 - housemartin is written from the ground up. Do not copy code from another migration tool.
 - A commit message says what changed and why.
 
-## Licence of contributions
+## License of contributions
 
-Contributions are licensed under MIT or Apache-2.0, as the [README](README.md#licence) states.
+Contributions are licensed under MIT or Apache-2.0, as the [README](README.md#license) states.

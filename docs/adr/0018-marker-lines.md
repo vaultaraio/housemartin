@@ -1,6 +1,6 @@
 # 0018 Marker lines are SQL comments that carry the tool's name
 
-Accepted 19 December 2026.
+Accepted December 19, 2026.
 
 ## Context
 Record 0006 puts the up and the down of a migration in one file. Something must separate them, and something must say that a migration is irreversible. The file should stay plain SQL that any editor, formatter or linter accepts.

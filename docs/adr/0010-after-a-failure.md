@@ -1,6 +1,6 @@
 # 0010 After a failure: retry if refused, stop if unknown
 
-Accepted 19 December 2026.
+Accepted December 19, 2026.
 
 ## Context
 ClickHouse schema changes are not transactional, so an `up` can stop partway. A failed statement is one of two kinds. Either the server answered with an error, or no answer came back and the statement may have run. Sending a statement a second time when it did run fails for a CREATE and can double the data for an INSERT.
