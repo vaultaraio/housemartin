@@ -3,6 +3,7 @@ name = "housemartin-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
 description = "Command-line tool for housemartin, a migration tool for ClickHouse. Placeholder release: no functionality yet."

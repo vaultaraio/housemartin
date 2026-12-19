@@ -6,6 +6,8 @@ Builds housemartin migrations into a binary and reports their errors at compile 
 
 housemartin is a tool for schema migrations on ClickHouse, written in Rust: a library, a command-line tool, and a written format that other languages can implement.
 
+The design and the source are at <https://github.com/vaultaraio/housemartin>.
+
 ## License
 
 Licensed under either of the Apache License, Version 2.0 or the MIT license, at your option.
