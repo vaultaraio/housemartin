@@ -1,0 +1,8 @@
+{
+  "migrations": [
+    {
+      "file": "0001_two_boms.sql",
+      "checksum": "36420bed93049c53daa4d16d4d39b03a815bdfb24282cb6d58d882ceb0191579"
+    }
+  ]
+}

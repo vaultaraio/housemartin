@@ -1,0 +1,8 @@
+{
+  "migrations": [
+    {
+      "file": "0001_bom_crlf.sql",
+      "checksum": "2c864cf522252455a89c2825dc9090fc98de95b61acab78abb48e4a8b4b06dce"
+    }
+  ]
+}

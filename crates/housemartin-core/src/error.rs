@@ -92,6 +92,12 @@ pub enum SourceError {
         /// The file name as given.
         file: String,
     },
+    /// A migration file is not UTF-8 text.
+    #[error("migration file `{file}` is not UTF-8 text; save it as UTF-8")]
+    MigrationNotUtf8 {
+        /// The file name as given.
+        file: String,
+    },
     /// Two or more migration files have the same version.
     #[error("version {version} is used by more than one migration file: {}", .files.join(", "))]
     DuplicateVersion {
@@ -126,6 +132,7 @@ impl SourceError {
             Self::BadFileName { .. } => "bad-file-name",
             Self::VersionZero { .. } => "version-zero",
             Self::VersionTooLarge { .. } => "version-too-large",
+            Self::MigrationNotUtf8 { .. } => "migration-not-utf8",
             Self::DuplicateVersion { .. } => "duplicate-version",
             Self::VersionGap { .. } => "version-gap",
         }

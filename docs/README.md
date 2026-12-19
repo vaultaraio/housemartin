@@ -3,7 +3,7 @@
 | File | Holds |
 | --- | --- |
 | [adr/](adr/) | One short record for each design decision |
-| [format.md](format.md) | The format of a source: file names, versions, numbering and settings |
+| [format.md](format.md) | The format of a source: file names, versions, numbering, settings, and the text and the checksum of a migration |
 | [../conformance/](../conformance/) | The conformance suite: cases written as data that every implementation runs |
 | [../CONTEXT.md](../CONTEXT.md) | The words this project uses, with one meaning each |
 | [../AGENTS.md](../AGENTS.md) | The rules for coding agents that work on this repository |

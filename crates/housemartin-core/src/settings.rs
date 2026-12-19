@@ -8,7 +8,7 @@ use core::fmt;
 use serde::de::{self, IgnoredAny, MapAccess, SeqAccess, Unexpected, Visitor};
 use serde::{Deserialize, Deserializer};
 
-use crate::error::SourceError;
+use super::error::SourceError;
 
 /// The name of the settings file, which sits beside the migrations.
 pub(crate) const FILE_NAME: &str = "housemartin.toml";
@@ -91,8 +91,9 @@ pub enum Numbering {
     Timestamp,
 }
 
-/// The settings file as TOML gives it. A value of the wrong type is kept as data, so that the
-/// error can name its key, and so is every key that is not a setting.
+/// The settings file as TOML gives it. A value of the wrong type is read only as the fact that its
+/// type is wrong, so that the error can name its key. A key that is not a setting is kept by its
+/// name, without its value.
 #[derive(Deserialize)]
 struct SettingsFile {
     format: Option<Field<i64>>,

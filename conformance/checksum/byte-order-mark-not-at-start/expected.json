@@ -1,0 +1,8 @@
+{
+  "migrations": [
+    {
+      "file": "0001_bom_inside.sql",
+      "checksum": "a24e8f5760bb9f3bde028098531d23681599cbdccabe0e0a6ecb023452edfeec"
+    }
+  ]
+}
