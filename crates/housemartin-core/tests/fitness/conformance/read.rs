@@ -1,7 +1,5 @@
 //! What a case of reading a source expects, and how the core's result is compared with it.
 
-use std::collections::BTreeMap;
-
 use housemartin_core::{FormatVersion, Numbering, Source, SourceError};
 use serde::Deserialize;
 
@@ -60,6 +58,7 @@ pub(super) enum ExpectedError {
     BadFileName { file: String },
     VersionZero { file: String },
     VersionTooLarge { file: String },
+    MigrationNotUtf8 { file: String },
     DuplicateVersion { version: u64, files: Vec<String> },
     VersionGap { missing: u64 },
 }
@@ -78,6 +77,7 @@ impl ExpectedError {
             Self::BadFileName { .. } => "bad-file-name",
             Self::VersionZero { .. } => "version-zero",
             Self::VersionTooLarge { .. } => "version-too-large",
+            Self::MigrationNotUtf8 { .. } => "migration-not-utf8",
             Self::DuplicateVersion { .. } => "duplicate-version",
             Self::VersionGap { .. } => "version-gap",
         }
@@ -97,7 +97,8 @@ impl ExpectedError {
             | Self::BadSettingsFileName { file }
             | Self::BadFileName { file }
             | Self::VersionZero { file }
-            | Self::VersionTooLarge { file } => vec![file.clone()],
+            | Self::VersionTooLarge { file }
+            | Self::MigrationNotUtf8 { file } => vec![file.clone()],
             Self::DuplicateVersion { version, files } => {
                 let mut details = vec![version.to_string()];
                 details.extend(files.iter().cloned());
@@ -131,6 +132,7 @@ impl From<&SourceError> for ExpectedError {
             SourceError::BadFileName { file } => Self::BadFileName { file: file.clone() },
             SourceError::VersionZero { file } => Self::VersionZero { file: file.clone() },
             SourceError::VersionTooLarge { file } => Self::VersionTooLarge { file: file.clone() },
+            SourceError::MigrationNotUtf8 { file } => Self::MigrationNotUtf8 { file: file.clone() },
             SourceError::DuplicateVersion { version, files } => Self::DuplicateVersion {
                 version: *version,
                 files: files.clone(),
@@ -190,23 +192,11 @@ pub(super) fn refused_problems(error: &SourceError, expected: &ExpectedError) ->
     problems
 }
 
-pub(super) fn accepted_problems(
-    source: &Source,
-    expected: &ExpectedSource,
-    files: &BTreeMap<String, Vec<u8>>,
-) -> Vec<String> {
+pub(super) fn accepted_problems(source: &Source, expected: &ExpectedSource) -> Vec<String> {
     let mut problems = Vec::new();
     let actual = ExpectedSource::from(source);
     if actual != *expected {
         problems.push(format!("expected {expected:?}, got {actual:?}"));
-    }
-    for migration in source.migrations() {
-        if files.get(migration.file_name()).map(Vec::as_slice) != Some(migration.bytes()) {
-            problems.push(format!(
-                "the bytes of {} are not the bytes of its file",
-                migration.file_name()
-            ));
-        }
     }
     problems
 }

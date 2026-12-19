@@ -7,15 +7,17 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 **Migration** — one numbered change to a database's schema, written as SQL. _Avoid_: script, patch, changeset.
 **Version** — the number that puts a migration in order. _Avoid_: id, revision.
 **Name** — the part of a migration's file name between the version's underscore and `.sql`, for example `add_trades_table`. _Avoid_: title, slug.
-**Source** — the full set of migrations given to the tool, from a folder or built into a binary. _Avoid_: migrations directory.
+**Text** (of a migration) — the migration file read as UTF-8, with a byte-order mark at the start dropped and every CRLF and lone CR made LF. The checksum covers the text.
+**Source** — the full set of migrations and the settings given to the tool, from a folder or built into a binary. _Avoid_: migrations directory.
 **Settings** — what a source declares about itself in its settings file, `housemartin.toml`: the format version, the numbering, the one-statement rule and the name of the ledger's database. _Avoid_: config.
 **Numbering** — how a source numbers its versions: counter (1 to n with no gap, the default) or timestamp (gaps allowed).
 **Target** — the ClickHouse server or cluster that the migrations are applied to. _Avoid_: instance, environment.
-**Checksum** — a hash of a migration's text, recorded when the migration is applied. _Avoid_: fingerprint, digest.
+**Checksum** — the SHA-256 of a migration's text, written as 64 lowercase hexadecimal characters. The ledger records it when the migration is applied. _Avoid_: fingerprint, digest.
 **Statement** — one SQL statement inside a migration. The runner sends one statement in each request and the ledger records each one. _Avoid_: query, command.
 **Up** — the SQL in a migration that makes the change. Also the command that applies pending migrations. _Avoid_: upgrade.
 **Down** — the SQL in a migration that undoes its up. Also the command that runs it. _Avoid_: downgrade, rollback.
 **Irreversible** — marked by its author as having no down.
+**Section** — the up or the down part of a migration. The line `-- housemartin:down` separates them. _Avoid_: section for a folder that groups cases, such as `read/`; write folder.
 
 ## What the tool records
 

@@ -4,9 +4,9 @@ use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use crate::error::SourceError;
-use crate::migration::{Migration, is_sql_file};
-use crate::settings::{self, Numbering, Settings};
+use super::error::SourceError;
+use super::migration::{Migration, is_sql_file};
+use super::settings::{self, Numbering, Settings};
 
 /// A source that obeys the format: its settings and its migrations in version order.
 ///
@@ -30,12 +30,15 @@ impl Source {
     /// the default settings. A file whose name is `housemartin.toml` in other ASCII letter case,
     /// such as `Housemartin.toml`, is refused, so that settings are never skipped without a
     /// message. Any other file whose name does not end in `.sql`, in any ASCII letter case, is
-    /// ignored. Every file whose name does end that way is a migration and must have a valid name.
+    /// ignored. Every file whose name does end that way is a migration. It must have a valid name
+    /// and hold UTF-8 text.
     ///
     /// # Errors
     /// Returns the first problem found, which is always the same one for the same files. The
-    /// settings are checked first, then the file names in byte order, then the versions. The
-    /// format document lists the errors and the order of the checks.
+    /// settings are checked first. Then each file is checked in byte order of its name: its name
+    /// and, for a migration, its version and then its text. Last, the versions of all migrations
+    /// are compared with each other: first for a version used twice, then, under counter
+    /// numbering, for a gap. The format document lists the errors and the order of the checks.
     pub fn read(mut files: BTreeMap<String, Vec<u8>>) -> Result<Self, SourceError> {
         let settings = Settings::read(files.remove(settings::FILE_NAME).as_deref())?;
         let mut migrations = Vec::new();

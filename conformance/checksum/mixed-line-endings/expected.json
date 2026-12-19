@@ -1,0 +1,8 @@
+{
+  "migrations": [
+    {
+      "file": "0001_mixed.sql",
+      "checksum": "d5af657fa0c865c345fb544024838eb8753d2cdc6c47b65b08fd5f22c80be67f"
+    }
+  ]
+}

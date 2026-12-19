@@ -1,0 +1,8 @@
+{
+  "migrations": [
+    {
+      "file": "0001_non_ascii.sql",
+      "checksum": "eb500c439abeccae67c7f6f5741b6e260a417ca1f847116d387beaf2a4e20380"
+    }
+  ]
+}
