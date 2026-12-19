@@ -1,0 +1,7 @@
+{
+  "error": {
+    "kind": "setting-wrong-type",
+    "key": "numbering",
+    "expected": "string"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "error": {
+    "kind": "setting-wrong-type",
+    "key": "ledger_database",
+    "expected": "string"
+  }
+}

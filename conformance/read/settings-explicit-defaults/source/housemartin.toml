@@ -1,0 +1,4 @@
+format = 1
+numbering = "counter"
+one_statement_per_migration = false
+ledger_database = "housemartin"

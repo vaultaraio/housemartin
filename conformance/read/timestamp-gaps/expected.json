@@ -1,0 +1,27 @@
+{
+  "ok": {
+    "settings": {
+      "format": 1,
+      "numbering": "timestamp",
+      "one_statement_per_migration": false,
+      "ledger_database": "housemartin"
+    },
+    "migrations": [
+      {
+        "version": 1,
+        "name": "a",
+        "file": "0001_a.sql"
+      },
+      {
+        "version": 5,
+        "name": "b",
+        "file": "0005_b.sql"
+      },
+      {
+        "version": 20,
+        "name": "c",
+        "file": "0020_c.sql"
+      }
+    ]
+  }
+}

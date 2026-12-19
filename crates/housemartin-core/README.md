@@ -1,8 +1,8 @@
 # housemartin-core
 
-The rules of housemartin, with no input or output.
+The rules of housemartin, with no input or output. This crate reads a source and its settings: it takes the names and the bytes of the files of a migration folder, and returns the settings and the migrations in version order, or a typed error. The rules are in the format document at <https://github.com/vaultaraio/housemartin/blob/main/docs/format.md>.
 
-**This release is a placeholder.** It holds the name while the first version of housemartin is built. It has no functionality. Do not depend on it yet.
+**This crate is not released yet.** The release numbered 0.0.0 is a placeholder that holds the name while the first version of housemartin is built. Do not depend on it yet.
 
 housemartin is a tool for schema migrations on ClickHouse, written in Rust: a library, a command-line tool, and a written format that other languages can implement.
 

@@ -9,7 +9,7 @@ Schema migrations for ClickHouse, written in Rust: a library, a command-line too
 - **Migrations as numbered SQL files.** Each file holds its up and its down, or says plainly that it cannot be undone.
 - **A ledger that records every statement.** ClickHouse schema changes are not transactional, so a migration can stop partway. housemartin records each statement, so it can say exactly where a run stopped and continue from there.
 - **Checksums.** An applied migration that was edited or removed is refused.
-- **Strict order.** A gap in the versions, or a migration below one already applied, is refused.
+- **Strict order.** A gap in the versions is refused, unless the source uses timestamp numbering. A migration below one already applied is refused.
 - **A lock.** Two runs cannot migrate one target at the same time.
 - **Single servers and clusters.** Both the Replicated database engine and `ON CLUSTER`.
 - **Errors at compile time** when a Rust program builds its migrations in.
@@ -46,14 +46,16 @@ CI runs `just ci` on every pull request. That adds a secret scan of the history,
 | `crates/housemartin-macros` | Compile-time support for building migrations into a binary |
 | `crates/housemartin-cli` | The standalone `housemartin` binary |
 | `docs/adr/` | One short record for each design decision |
+| `docs/format.md` | The format of a source, which every implementation follows |
+| `conformance/` | Test cases written as data, for every implementation |
 | `CONTEXT.md` | The words the project uses, with one meaning each |
 | `justfile` | The everyday commands |
 
-All four crates are placeholders today.
+`housemartin-core` reads a source and its settings. The other three crates are placeholders today.
 
 ## Design
 
-The reasons behind the design are in [docs/adr/](docs/adr/). The words the project uses are defined in [CONTEXT.md](CONTEXT.md).
+The reasons behind the design are in [docs/adr/](docs/adr/). The format of a source is in [docs/format.md](docs/format.md), a draft that may change until the first release. The words the project uses are defined in [CONTEXT.md](CONTEXT.md).
 
 ## Contributing
 

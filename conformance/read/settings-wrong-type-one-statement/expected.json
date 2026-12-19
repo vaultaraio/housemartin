@@ -1,0 +1,7 @@
+{
+  "error": {
+    "kind": "setting-wrong-type",
+    "key": "one_statement_per_migration",
+    "expected": "boolean"
+  }
+}

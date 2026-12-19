@@ -13,6 +13,8 @@ repos:
         stages: [pre-commit]
       - id: check-merge-conflict
       - id: check-toml
+        # A case of the conformance suite holds a settings file that is broken on purpose.
+        exclude: ^conformance/
       - id: check-yaml
       - id: detect-private-key
       - id: end-of-file-fixer

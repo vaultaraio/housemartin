@@ -6,7 +6,10 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 
 **Migration** — one numbered change to a database's schema, written as SQL. _Avoid_: script, patch, changeset.
 **Version** — the number that puts a migration in order. _Avoid_: id, revision.
+**Name** — the part of a migration's file name between the version's underscore and `.sql`, for example `add_trades_table`. _Avoid_: title, slug.
 **Source** — the full set of migrations given to the tool, from a folder or built into a binary. _Avoid_: migrations directory.
+**Settings** — what a source declares about itself in its settings file, `housemartin.toml`: the format version, the numbering, the one-statement rule and the name of the ledger's database. _Avoid_: config.
+**Numbering** — how a source numbers its versions: counter (1 to n with no gap, the default) or timestamp (gaps allowed).
 **Target** — the ClickHouse server or cluster that the migrations are applied to. _Avoid_: instance, environment.
 **Checksum** — a hash of a migration's text, recorded when the migration is applied. _Avoid_: fingerprint, digest.
 **Statement** — one SQL statement inside a migration. The runner sends one statement in each request and the ledger records each one. _Avoid_: query, command.
@@ -39,5 +42,8 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 ## Beyond Rust
 
 **Format** — the written rules for migration files and for the ledger, with a version number. Every implementation follows it.
+**Format version** — the number of the format a source is written for, set by `format` in the settings. Not a migration's version.
 **Conformance suite** — tests written as data, not as Rust, that every implementation must pass.
+**Case** — one folder of the conformance suite: a source and its expected result. _Avoid_: case alone for upper and lower case letters; write letter case.
+**Error kind** — the stable name of an error in the format, such as `duplicate-version`. Every implementation reports the same kind. _Avoid_: error code, which is a ClickHouse server's number for an error.
 **Port** — an implementation of the tool for another language. _Avoid_: binding, when a rewrite is meant.

@@ -1,6 +1,6 @@
 # Contributing
 
-housemartin is at the design stage. The four crates are placeholders, and the checks around them are in place. This file grows with the project.
+housemartin is at the design stage. `housemartin-core` reads a source and its settings. The other three crates are placeholders, and the checks around all four are in place. This file grows with the project.
 
 ## Before you propose a change
 
@@ -28,9 +28,9 @@ CI then runs `just ci` on the pull request. That is `just check` plus a secret s
 
 - A test must notice a bug. Every pull request runs mutation tests on the lines it changes: the code is altered on purpose, and a test has to fail. A change that no test catches fails the check. CI runs this for you. `just mutants` runs it on your machine if you have `cargo-mutants`.
 - Line coverage must be 100% in `housemartin-core` and at least 99% across the workspace. Every pull request checks both floors. A change that leaves line coverage below either one fails the check. CI runs this for you. `just coverage` runs it on your machine if you have `cargo-llvm-cov` and the `llvm-tools-preview` component of rustup.
-- A crate with no code has no line to measure, and `cargo-llvm-cov` counts that as 0%. So the floor of `housemartin-core` applies once a Rust file in its `src/` folder holds a line that is not blank and is not a `//` comment. From then on, a core whose lines were not measured fails the check.
+- `cargo-llvm-cov` counts a crate with no measured line as 0%, so a core whose lines were not measured fails the check.
 - `cargo-llvm-cov` leaves these paths out of the measure: any folder named `tests`, `examples` or `benches`, also inside `src/`, and files named `tests.rs` or ending in `_tests.rs` or `-tests.rs`. Do not give a source file or folder such a name. Build scripts (`build.rs`) are not measured. Everything else that the coverage run compiles is measured, inline `#[cfg(test)]` modules included. Code it does not compile is not measured. That includes code behind a Cargo feature that is off by default and that no crate in the workspace turns on, and code under `#[cfg(not(coverage))]`. The coverage run does not run doc tests, so a line that only a doc example reaches counts as not covered.
-- A line or a mutant that truly cannot be tested is excluded by name, with the reason written beside it.
+- A line or a mutant that truly cannot be tested is excluded by name, with the reason written beside it. A skipped mutant goes in `.cargo/mutants.toml`.
 - [docs/adr/0021-test-floors-and-mutation-tests.md](docs/adr/0021-test-floors-and-mutation-tests.md) has the reasons.
 
 ## Dependencies
@@ -42,6 +42,7 @@ CI then runs `just ci` on the pull request. That is `just check` plus a secret s
 ## Rules for a change
 
 - Docs change with the thing they describe. Put the doc edit in the same commit as the code.
+- A change to the format updates [docs/format.md](docs/format.md) and its cases in [conformance/](conformance/) in the same pull request.
 - Keep the instructions true. If a change makes a statement in the README, in this file, in the `justfile` or in the docs wrong, correct that statement in the same pull request.
 - A new design decision gets a new record in `docs/adr/`. An accepted record is never rewritten. A later record supersedes it.
 - housemartin is written from the ground up. Do not copy code from another migration tool.

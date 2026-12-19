@@ -1,0 +1,22 @@
+{
+  "ok": {
+    "settings": {
+      "format": 1,
+      "numbering": "timestamp",
+      "one_statement_per_migration": true,
+      "ledger_database": "Ledger_2"
+    },
+    "migrations": [
+      {
+        "version": 20261219143000,
+        "name": "create_trades",
+        "file": "20261219143000_create_trades.sql"
+      },
+      {
+        "version": 20261220090000,
+        "name": "add_index",
+        "file": "20261220090000_add_index.sql"
+      }
+    ]
+  }
+}
