@@ -1,0 +1,14 @@
+{
+  "ok": {
+    "migrations": [
+      {
+        "file": "0001_a.sql",
+        "statements": [
+          "SELECT \u2018a;b\u2019",
+          "SELECT \u2018c\\\u2019",
+          "SELECT 3"
+        ]
+      }
+    ]
+  }
+}

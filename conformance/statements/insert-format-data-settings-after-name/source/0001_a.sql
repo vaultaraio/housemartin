@@ -1,0 +1,1 @@
+INSERT INTO t FORMAT CSV SETTINGS async_insert = 0;

@@ -1,0 +1,2 @@
+INSERT INTO t FORMAT Values;
+SELECT 2;

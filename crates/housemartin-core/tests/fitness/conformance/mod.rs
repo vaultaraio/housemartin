@@ -5,37 +5,24 @@
 //! means one thing to the Rust code and another to a port, and a migration is read, refused or
 //! hashed differently on two machines without any crash to show it.
 
+mod captures;
 mod case;
 mod checksum;
+mod expected;
 mod read;
+mod statements;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
 
-use housemartin_core::Source;
+use housemartin_core::{Source, SourceError};
 
 use case::{Failure, entries, read_case};
 use checksum::{ExpectedChecksums, checksum_problems};
-use read::{Expected, accepted_problems, refused_problems};
-
-/// Every error kind of the format. Each one needs at least one case.
-const KINDS: [&str; 14] = [
-    "settings-not-toml",
-    "unknown-setting",
-    "setting-wrong-type",
-    "unsupported-format",
-    "unknown-numbering",
-    "bad-ledger-database",
-    "path-separator",
-    "bad-settings-file-name",
-    "bad-file-name",
-    "version-zero",
-    "version-too-large",
-    "migration-not-utf8",
-    "duplicate-version",
-    "version-gap",
-];
+use expected::{Expected, KINDS, refused_problems};
+use read::{ExpectedSource, accepted_problems};
+use statements::{ExpectedStatements, statements_problems};
 
 #[derive(Default)]
 struct Run {
@@ -52,10 +39,13 @@ impl Run {
         match entries(root) {
             Ok(entries) => {
                 for entry in entries {
-                    if !matches!(entry.name.as_str(), "README.md" | "read" | "checksum") {
+                    if !matches!(
+                        entry.name.as_str(),
+                        "README.md" | "read" | "checksum" | "statements" | "captures"
+                    ) {
                         self.fail(&Failure::new(
                             &entry.path,
-                            "only README.md and the folders read and checksum belong in conformance",
+                            "only README.md and the folders read, checksum, statements and captures belong in conformance",
                         ));
                     }
                 }
@@ -64,6 +54,7 @@ impl Run {
         }
         self.check_cases_in(root, "read", Self::check_read_case);
         self.check_cases_in(root, "checksum", Self::check_checksum_case);
+        self.check_cases_in(root, "statements", Self::check_statements_case);
     }
 
     /// Runs `check_case` on every case in the folder `name` and records what it finds wrong.
@@ -98,16 +89,34 @@ impl Run {
     }
 
     fn check_read_case(&mut self, folder: &Path) -> Result<Vec<String>, Failure> {
-        let (files, expected) = read_case::<Expected>(folder)?;
+        let (files, expected) = read_case::<Expected<ExpectedSource>>(folder)?;
+        let result = Source::read(files.clone());
+        Ok(self.compare(result, expected, |source, expected| {
+            let mut problems = accepted_problems(source, expected);
+            problems.extend(bytes_problems(source, &files));
+            problems
+        }))
+    }
+
+    fn check_statements_case(&mut self, folder: &Path) -> Result<Vec<String>, Failure> {
+        let (files, expected) = read_case::<Expected<ExpectedStatements>>(folder)?;
+        let result = Source::read(files);
+        Ok(self.compare(result, expected, statements_problems))
+    }
+
+    /// Compares what the core gave with what a case expects, and notes the error kind that the
+    /// case expects, if any. `accepted_problems` compares a source that was accepted.
+    fn compare<A>(
+        &mut self,
+        result: Result<Source, SourceError>,
+        expected: Expected<A>,
+        accepted_problems: impl FnOnce(&Source, &A) -> Vec<String>,
+    ) -> Vec<String> {
         if let Expected::Refused(refused) = &expected {
             self.kinds_expected.insert(refused.kind());
         }
-        Ok(match (Source::read(files.clone()), expected) {
-            (Ok(source), Expected::Accepted(expected)) => {
-                let mut problems = accepted_problems(&source, &expected);
-                problems.extend(bytes_problems(&source, &files));
-                problems
-            }
+        match (result, expected) {
+            (Ok(source), Expected::Accepted(expected)) => accepted_problems(&source, &expected),
             (Err(error), Expected::Refused(expected)) => refused_problems(&error, &expected),
             (Ok(_), Expected::Refused(expected)) => {
                 vec![format!(
@@ -121,7 +130,7 @@ impl Run {
                     error.kind()
                 )]
             }
-        })
+        }
     }
 
     fn check_checksum_case(&mut self, folder: &Path) -> Result<Vec<String>, Failure> {

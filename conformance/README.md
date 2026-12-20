@@ -15,9 +15,16 @@ conformance/
     <case-name>/
       source/        the files of the source
       expected.json  the checksum of each migration
+  statements/        cases for the statements of each migration
+    <case-name>/
+      source/        the files of the source
+      expected.json  the statements of each migration, or the error
+  captures/          what a real server did with SQL texts
+    probes.json      the SQL that was tried, and what the splitter must do with it
+    answers.json     the server's answers, with its version and the date
 ```
 
-A case is one folder. Nothing else may sit in `conformance/` or in a case folder. The Rust test fails on a stray file, such as a `.DS_Store` that Finder writes, and names it. That is on purpose: a case that is not read is a case that does not protect anyone.
+A case is one folder. Nothing else may sit in `conformance/` or in a case folder, and nothing but the two files may sit in `captures/`. The Rust test fails on a stray file, such as a `.DS_Store` that Finder writes, and names it. That is on purpose: a case that is not read is a case that does not protect anyone.
 
 ## The input of a case
 
@@ -88,6 +95,73 @@ perl -0777 -pe 's/\A\xEF\xBB\xBF//; s/\r\n?/\n/g' FILE | shasum -a 256
 
 Each value was confirmed by running `openssl dgst -sha256` on the same text.
 
+## The expected result of a case in `statements/`
+
+`expected.json` of a case in `statements/` holds one JSON object with one key, as in `read/`. A case only shows the statements, so it does not repeat the settings, the versions and the names, which the cases in `read/` cover.
+
+`ok` lists every migration of the source in version order, with its file name and the text of each of its statements, in the order they stand in the file. A migration with no statement has an empty list.
+
+```json
+{
+  "ok": {
+    "migrations": [
+      { "file": "0001_create_trades.sql", "statements": ["CREATE TABLE trades (id UInt64) ENGINE = Memory", "SELECT 1"] }
+    ]
+  }
+}
+```
+
+`error` means the source is refused, as in `read/`: its value holds `kind` and the details of that kind. A lexical or INSERT error has the details `file` and `line`, and `unexpected-character` also has `character`, such as `U+1680`.
+
+```json
+{ "error": { "kind": "unclosed-string", "file": "0001_a.sql", "line": 3 } }
+```
+
+Every file in a case with `ok` ends with the line `-- housemartin:irreversible` after its last semicolon, so that the case stays a valid source when the format adds the up and down sections. That last piece holds only a comment, so it is no statement. Three cases have no such line, for a reason each: `empty-file` has no bytes, `no-final-semicolon` has a last statement with no semicolon, which the line would join, and `insert-format-no-data-at-end` ends with `FORMAT CSV` and white space, because any comment after the format name is data. An INSERT with data after `VALUES` is the last statement of its file in a case that is accepted, because no statement may follow it; a case with several such INSERTs, such as `insert-values`, therefore has one migration file for each of them. No case holds any other comment that starts with `-- housemartin:`.
+
+## The captures
+
+`captures/` holds the evidence for the rules on statements. No document states how a server reads every text, and a rule without evidence is only a guess. So each rule that depends on how a server reads a text has probes: SQL texts that were sent to a real server, each with its answer. [docs/captures.md](../docs/captures.md) names the probes behind each rule and says what the server did.
+
+### `probes.json`
+
+A person writes this file. It ends with the `sweep`, one request that asks the server how it reads every code point that is a control character or is not ASCII. Before that stand the probes, and each has these fields:
+
+| Field | Holds |
+| --- | --- |
+| `name` | The name of the probe |
+| `sql` | The SQL, sent as the whole body of the request. It holds no CR and does not start with a byte-order mark, so the splitter reads exactly the bytes that the server got. |
+| `splitter` | What the splitter must give for a source that holds only that SQL, as the file `0001_probe.sql`: `{"statements": [...]}`, or `{"error": {...}}` in the form of `expected.json` |
+| `table` | `true` if the probe runs in a scratch database with six small tables |
+| `rows` | With `table` only: the rows that the tables must hold afterward, sorted, after the server has written every asynchronous insert that it still held |
+| `request_settings` | Request settings by name, as in `{"async_insert": "1"}`, if the probe needs any. They are sent in the URL of the request. |
+| `answer_status`, `answer_code`, `answer_contains` | Claims about the answer, if the probe makes any: its HTTP status, its error code, and texts that its body must hold |
+
+Apart from `request_settings`, a probe is sent with the settings of the captured server's own profile. So the answers depend on that profile as well as on the version. A `SETTINGS` clause in the `sql` overrides the request settings, as it does on a real server.
+
+### `answers.json`
+
+Only the capture command writes this file. It holds the server's version, the date of the capture, the answer to the sweep, and for each probe:
+
+- the SQL and the request settings that were sent,
+- the HTTP status, the error code and the body of the answer,
+- the server's own tokens for the SQL, from its function `tokenizeQuery`,
+- the rows, for a probe with `table`.
+
+The headers of the answer are not kept, because they carry the machine's host name.
+
+### The test of the captures
+
+The test `the_splitter_agrees_with_every_capture` needs no server. It fails if a probe has no answer, if an answer is for other SQL or other request settings than its probe, or if the splitter disagrees with `splitter`, with the tokens of the server or with the sweep. It also fails if a claim about the answer does not hold, if the server gave a type of token that the test does not know, or if a file has an unknown field.
+
+The server's tokens cannot confirm every refusal, because some refused texts are valid tokens for the server. Such a probe needs a claim about the answer, or `rows`. So does a probe with a hex or binary literal that holds anything but digits, such as `x'4;1'`: the server reads it as one error token that runs to the end of the text.
+
+### How to capture again
+
+Start a throwaway server, set `CLICKHOUSE_HOST` and `CLICKHOUSE_HTTP_PORT`, and run `just capture`. Never point it at a shared or a production server.
+
+The command makes a scratch database named `housemartin_capture`, refuses to run if that database exists, and drops it at the end. After each probe with `table` it runs `SYSTEM FLUSH ASYNC INSERT QUEUE`, so that an insert that the server answered before it parsed the data is written, or has failed, before the rows are read. The command is not part of `just check` or `just ci`.
+
 ## Things a port must get right
 
 - A version is an unsigned 64-bit whole number. Never read it as a floating-point number: `18446744073709551615` must come out exactly.
@@ -101,6 +175,11 @@ Each value was confirmed by running `openssl dgst -sha256` on the same text.
 - Decode only migration files. A file that is ignored may hold any bytes.
 - A name with a backslash has no case here, because Windows cannot check such a file out. A port must test that rule itself.
 - When `housemartin.toml` and a name such as `Housemartin.toml` are both given, the first is the settings file and the second is refused. No case holds both, because macOS and Windows checkouts would merge the two files, so a port must test that rule itself too.
+- Do not read all the tokens first and check the rules afterward: a check of one token can come before a lexical error in the next.
+- `character` in an `unexpected-character` error is a code point, not a UTF-16 code unit. The case `unexpected-character-supplementary` holds one above U+FFFF.
+- The probes in `captures/probes.json` are test data for a port too: `splitter` is the expected result for each `sql`.
+
+The rules for statements are in [the format document](../docs/format.md#the-statements-of-a-migration), and they are not repeated here.
 
 ## Writing a case
 
@@ -110,8 +189,9 @@ Each value was confirmed by running `openssl dgst -sha256` on the same text.
 - Each migration file of a case in `checksum/`, except the empty one, also has a down section after a `-- housemartin:down` line, as [the record on marker lines](../docs/adr/0018-marker-lines.md) says, so the case stays a valid source when the format adds the up and down sections.
 - Two names in one case must not differ only in letter case, because macOS and Windows checkouts would merge them.
 - A `.md` file in a case holds no link, because `just links` reads every Markdown file in the repository.
+- A migration file of a case in `statements/` is plain SQL, and every file of a case that is accepted ends with the marker line, as the section on `statements/` says. Write the files of a case about a character with a tool that writes bytes, and keep the file as plain ASCII unless the case is about other characters.
 - Add every new error kind to the format document and give it at least one case.
 
 ## The Rust test
 
-`crates/housemartin-core/tests/fitness/conformance/` runs every case in `read/` and in `checksum/`. It also fails if a case is malformed, if a case in `checksum/` lists no migration, if an error kind has no case, or if `expected.json` holds a field it does not know.
+`crates/housemartin-core/tests/fitness/conformance/` runs every case in `read/`, in `checksum/` and in `statements/`. It also fails if a case is malformed, if a case in `checksum/` or in `statements/` lists no migration, if an error kind has no case, or if `expected.json` holds a field it does not know. The test in its `captures` folder checks the splitter against `captures/`.

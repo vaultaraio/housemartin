@@ -1,0 +1,18 @@
+{
+  "ok": {
+    "migrations": [
+      {
+        "file": "0001_a.sql",
+        "statements": [
+          "-- it's the seed\nINSERT INTO t /* don't */ VALUES ('a')"
+        ]
+      },
+      {
+        "file": "0002_b.sql",
+        "statements": [
+          "INSERT INTO t SELECT 'it''s' AS `it's` -- don't"
+        ]
+      }
+    ]
+  }
+}

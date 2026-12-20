@@ -1,0 +1,3 @@
+INSERT INTO t VALUES (1,
+2 -- don't
+);

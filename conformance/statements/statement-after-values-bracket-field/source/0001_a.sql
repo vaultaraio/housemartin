@@ -1,0 +1,1 @@
+INSERT INTO d VALUES ([)); SELECT 2; SELECT [1]]);

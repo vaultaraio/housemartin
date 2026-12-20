@@ -13,7 +13,25 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 **Numbering** — how a source numbers its versions: counter (1 to n with no gap, the default) or timestamp (gaps allowed).
 **Target** — the ClickHouse server or cluster that the migrations are applied to. _Avoid_: instance, environment.
 **Checksum** — the SHA-256 of a migration's text, written as 64 lowercase hexadecimal characters. The ledger records it when the migration is applied. _Avoid_: fingerprint, digest.
-**Statement** — one SQL statement inside a migration. The runner sends one statement in each request and the ledger records each one. _Avoid_: query, command.
+**Statement** — one SQL statement inside a migration: the text between two top-level semicolons, with the white space around it removed and everything inside it kept as written, comments included. The runner sends one statement in each request and the ledger records each one. A piece that holds only white space and comments is not a statement. _Avoid_: query, command.
+**Piece** — the text between two top-level semicolons, before the white space around it is removed. A piece with no SQL in it is not a statement.
+**Top level** — outside a string, a quoted name, a comment and a heredoc. Only a semicolon at the top level ends a statement.
+**Token** — one unit of a migration's text that the splitter reads: white space, a comment, a string, a quoted name, a heredoc, a word, a number, a semicolon, one other character, or the pair `\G`.
+**Significant token** — a token that is neither white space nor a comment.
+**Word** — a token that starts with an ASCII letter, a `_`, or a `$` that opens no heredoc, and goes on with ASCII letters, digits, `_` and `$`. A keyword such as `INSERT` is a word in any ASCII letter case. A quoted name is not a word.
+**Typographic string** — a string from `‘` to the first `’`. Nothing escapes inside it.
+**Quoted name** — a name written in backticks or double quotes, or in the typographic double quotes `“` and `”`. _Avoid_: quoted identifier.
+**Name** (in a statement) — a word or a quoted name. A number is not a name. Not the name of a migration (see Name).
+**Heredoc** — text between two equal tags such as `$tag$` and `$tag$`, or `$$` and `$$`. A heredoc may hold a semicolon.
+**Depth** — how many parentheses, square brackets and braces are open at a place in a statement.
+**Group** — an opening parenthesis, square bracket or brace and every token after it, up to and including the one that brings the depth back to its value before the opening, or up to the end of the statement.
+**Insert table** — the table that an `INSERT` names after `INTO`. _Avoid_: target, which is the server (see Target).
+**Head** (of an `INSERT`) — what follows its `INTO`, up to its body: the insert table or the table function, the column list and the `SETTINGS` clause.
+**Body** (of an `INSERT`) — what follows its head: a values body (`VALUES`), a select body (`SELECT` or `WITH`) or a format body (anything else, such as `FORMAT CSV`).
+**Data after FORMAT** — what an `INSERT` carries after `FORMAT` and its format name, read by the rules of that format. A migration cannot carry it, because a `;` in it is data.
+**Data after VALUES** — what an `INSERT` carries from its word `VALUES` to the end of its statement. A server reads it by the type of each column, so the splitter never cuts after it: a statement that holds it must be the last statement of its text.
+**Inside brackets** — said of a token in the data after VALUES: the depth is 1 or more where it starts.
+**Between the rows** — said of a token in the data after VALUES: the depth is 0 where it starts. That includes before the first row and after the last one.
 **Up** — the SQL in a migration that makes the change. Also the command that applies pending migrations. _Avoid_: upgrade.
 **Down** — the SQL in a migration that undoes its up. Also the command that runs it. _Avoid_: downgrade, rollback.
 **Irreversible** — marked by its author as having no down.
@@ -38,6 +56,8 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 
 **Plan** — the ordered list of steps the tool will take, worked out in full before anything runs.
 **Core** — the part that holds the rules: reading the source, ordering, checksums, planning. It does no input or output.
+**Splitter** — the part of the core that cuts the text of a migration into its statements, and refuses a text it cannot cut with certainty.
+**Lexer** — the part of the splitter that reads the text one token at a time. A server has a lexer of its own, which the captures compare with it.
 **Runner** — the part that carries out a plan against a target. _Avoid_: executor, driver.
 **Lock** — what stops two runners from applying migrations to one target at the same time.
 
@@ -48,4 +68,8 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 **Conformance suite** — tests written as data, not as Rust, that every implementation must pass.
 **Case** — one folder of the conformance suite: a source and its expected result. _Avoid_: case alone for upper and lower case letters; write letter case.
 **Error kind** — the stable name of an error in the format, such as `duplicate-version`. Every implementation reports the same kind. _Avoid_: error code, which is a ClickHouse server's number for an error.
+**Probe** — one SQL text in `conformance/captures/` that is sent to a real server and checked against the splitter. A probe may name request settings.
+**Request setting** — a ClickHouse setting sent in the URL of the request that carries SQL, such as `async_insert=1`. It overrides the user's profile, and the `SETTINGS` clause of a statement overrides it. Not the source's settings, which are in `housemartin.toml`. _Avoid_: query setting, option.
+**Capture** — the answer a real server gave to a probe, kept as data with the server's version and the date. _Avoid_: recording, fixture.
+**Sweep** — the one request in `conformance/captures/` that asks the server how it reads every control character and every code point above ASCII, each in turn.
 **Port** — an implementation of the tool for another language. _Avoid_: binding, when a rewrite is meant.

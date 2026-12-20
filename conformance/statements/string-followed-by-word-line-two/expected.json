@@ -1,0 +1,7 @@
+{
+  "error": {
+    "kind": "string-followed-by-word",
+    "file": "0001_a.sql",
+    "line": 2
+  }
+}

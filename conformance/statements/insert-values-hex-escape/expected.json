@@ -1,0 +1,12 @@
+{
+  "ok": {
+    "migrations": [
+      {
+        "file": "0001_a.sql",
+        "statements": [
+          "INSERT INTO t VALUES ('\\x41'), ('\\X'), ('a\\\\x'), ('\\x4a\\x4B')"
+        ]
+      }
+    ]
+  }
+}

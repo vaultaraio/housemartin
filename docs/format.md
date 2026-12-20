@@ -4,7 +4,7 @@ Format version 1, a draft that may change until the first release.
 
 This document says what a source is and how an implementation reads it. A source is the set of migrations and the settings that the tool is given. Every implementation, in Rust or in another language, follows these rules, and the cases in [the conformance suite](../conformance/README.md) check them. A change to a rule changes this document and its cases in the same pull request.
 
-This version covers reading a source and its settings, and the text and the checksum of each migration. The statements inside a migration and the ledger are not here yet.
+This version covers reading a source and its settings, and the text, the checksum and the statements of each migration. The ledger is not here yet.
 
 ## What an implementation is given
 
@@ -21,7 +21,7 @@ The input is a set of files. Each file has a name and its bytes.
 It returns the settings and the migrations, or one error.
 
 - The settings are the four values in the section on settings, with the defaults where the file or a key is absent.
-- The migrations are in ascending order of version. Each has a version, a name, a file name, its bytes and its checksum. The bytes are the bytes of the file, unchanged.
+- The migrations are in ascending order of version. Each has a version, a name, a file name, its bytes, its checksum and its statements, in the order they stand in the file. The bytes are the bytes of the file, unchanged.
 - A source with no migration files is valid. Its list of migrations is empty, with either numbering.
 - The error is the first problem found, in the order of checks below. It has a kind and details. The text of the message is for people and is not part of the format.
 
@@ -40,7 +40,8 @@ An implementation looks at each name in ascending byte order of the name. Names 
 
    Only ASCII counts as a letter or a digit. The digits end at the first underscore, and the name is everything after that underscore up to `.sql`.
 5. The digits are the version, as the next section says. A version that is 0 or too large is refused at this step, so it is found in the same pass, in its place in the order of the names.
-6. The bytes of a migration file must be UTF-8 text, as the section on the text of a migration says, or the file is refused with `migration-not-utf8`. This is the last step for each file, so a file whose name or version is refused gives that error whatever its bytes.
+6. The bytes of a migration file must be UTF-8 text, as the section on the text of a migration says, or the file is refused with `migration-not-utf8`.
+7. The text of the file is cut into statements, as the section on the statements of a migration says. The first problem met there refuses the file, with one of the error kinds that section lists. This is the last step for each file, so a file whose name, version or encoding is refused gives that error whatever its text holds.
 
 The first name in byte order that fails any step gives the error. Every name is checked before the versions are compared.
 
@@ -109,6 +110,139 @@ The checksum of a migration is the SHA-256 of its text, as FIPS 180-4 defines SH
 
 Two files that differ only in their line endings, or only in that one starts with a byte-order mark and the other does not, have the same checksum. Any other change gives another checksum, one trailing space included. The bytes that an implementation returns for a migration are still the bytes of the file. An empty file has the checksum `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`.
 
+## The statements of a migration
+
+An implementation cuts the text of each migration into its SQL statements, so that the runner can send one statement in each request. A wrong cut would run the wrong SQL, so where the splitter cannot be sure how a server reads a text, it refuses the file, even if a server accepts it. The rules were checked against ClickHouse 27.1.1.785 on 20 December 2026, and [captures.md](captures.md) has the evidence, under the same headings.
+
+### What a statement is
+
+- The input is the [text of the migration](#the-text-of-a-migration), which holds no CR. Line 1 is its first line, and each LF starts the next.
+- The text is read from the start, token by token. A semicolon ends a statement only at the *top level*: outside a string, a quoted name, a comment and a heredoc. Brackets do not matter, so `SELECT (1; 2)` is cut too.
+- The *pieces* of the text are the parts between top-level semicolons, from the start of the text to its end, in order. A piece that holds nothing but white space and comments is not a statement, so a migration may have no statement at all.
+- The text of a statement is its piece, without the semicolon, after every white space character at its two ends is removed, also one that ends a line comment there. Everything else stays as written, comments included.
+- The text of a statement may end inside a line comment, as in `SELECT 1 -- note`. So an implementation never adds text after it, such as a `FORMAT` clause, because the comment would swallow it.
+
+White space is exactly these characters: tab, LF, vertical tab (U+000B), form feed (U+000C), space, and the code points U+0085, U+00A0, U+180E, U+2000 to U+200D, U+2028, U+2029, U+202F, U+205F, U+2060, U+3000 and U+FEFF. It is not the Unicode White_Space property, which holds U+1680 and lacks U+200B.
+
+### Tokens
+
+At each place, the first rule that fits gives the token.
+
+1. **White space**, as listed above, one or more characters.
+2. **A line comment**: `--`, or `//`, or `#` followed by a space or by `!`. It runs up to the next LF, which is not part of it, or to the end of the text. So `//*` starts a line comment.
+3. **A block comment**: `/*`. After it, each `/*` opens a comment inside the comment, and each `*/` closes the last one that is open. Each pair uses both of its characters, and any other character is used alone. The comment ends at the `*/` that closes the first `/*`. So `/* a /* b */ ;c */` and `/*/ ;c */` are one comment each, and `/*/` is not closed.
+4. **A string**: `'`. A backslash takes the next character with it, whatever it is. Two quotes in a row are one quote inside the string. A single quote ends it. A *typographic string* runs from `‘` (U+2018) to the first `’` (U+2019), with no escape.
+5. **A quoted name**: a backtick or `"`, with the rules of a `'` string for its own quote character. With typographic quotes it runs from `“` (U+201C) to the first `”` (U+201D), with no escape.
+6. **A heredoc**: an opening tag, which is a `$`, then zero or more ASCII letters, digits and underscores, then a `$`, such as `$tag$` or `$$`. This shape alone decides. The heredoc ends after the next occurrence of the same tag, letter case included, searched from just after the opening tag. So `$a$a$` holds no closing tag, and `$tag$a$tag$b$tag$` is the heredoc `$tag$a$tag$` and then the word `b$tag$`.
+7. **A word**: an ASCII letter, a `_`, or a `$` that opens no heredoc, then any number of ASCII letters, digits, `_` and `$`. A `$` inside a word never opens a heredoc, so `a$b$` is one word.
+8. **A number**: an ASCII digit, then any number of ASCII letters, digits, `_` and `.`.
+9. **A semicolon**: `;`. It ends the statement.
+10. **One other character**: a printable ASCII character that no rule above took, apart from `#`, or the minus sign U+2212. The pair `\G` is one token too, so in `\G$$` the `$$` opens a heredoc.
+11. Anything else is refused with `unexpected-character`.
+
+A *significant token* is one that is neither white space nor a comment.
+
+A `.` directly followed by a digit starts a number such as `.5`, unless the last significant token before it is a word, a number, a quoted name, a `)` or a `]`, as in `db.2024_events`. Such a number runs over the digits and underscores after the `.`. If an `e` or `E` comes next, it also runs over that letter, one `+` or `-` if there is one, and the digits and underscores after that. This serves only the check on `.5VALUES` in the next table. The tokens are the `.` (rule 10) and what rule 8 reads after it, so in `.5--` the first check refuses the token `5`.
+
+### Lexical errors
+
+The line of each error is the line where the token starts.
+
+| Error kind | The text | What to write instead |
+| --- | --- | --- |
+| `unclosed-string` | A string with no end | Close it. |
+| `unclosed-quoted-name` | A quoted name with no end | Close it. |
+| `unclosed-block-comment` | A `/*` comment with no end, counting the comments inside it | Write one `*/` for each `/*`. |
+| `unclosed-heredoc` | An opening tag with no closing tag after it, as in `$tag$abc`, which a server reads as a word | Repeat the tag exactly, or remove the `$`. |
+| The four kinds above | The same inside a value after `VALUES`, as in ``VALUES ([`])``, which some column types read as plain text | Write the value as a `'` string. |
+| `ambiguous-number-end` | A number directly followed by `--` or `$`, as in `1--2` or `1$x$` | Write a space after the number. |
+| `ambiguous-number-end` | A number that ends in `e`, `E`, `p` or `P`, directly followed by a `+` or `-` that no digit directly follows, as in `0x1e-a` | The same |
+| `ambiguous-number-end` | A number that starts with a `.`, directly followed by a letter or `$`, as in `.5VALUES` | The same |
+| `unexpected-character` | One of the characters below | Remove it, or write it inside a string or a comment. |
+
+The characters of `unexpected-character` are a `#` that is not followed by a space or `!`; an ASCII control character that is not white space (U+0000 to U+0008, U+000E to U+001F and U+007F); and any character above U+007F that is not white space, U+2212, `‘` or `“`, so a lone `’` or `”` too. The error also gives the character as `U+` and at least four uppercase hexadecimal digits.
+
+### The rules for INSERT
+
+The splitter cannot find where the data of an INSERT ends, because a `;` in it can be data. So it [refuses data after `FORMAT`](adr/0024-data-after-format-is-refused.md) (rules 1 to 4), and allows data after `VALUES` only at the end of the text (rule 5).
+
+- The *next* token is the next significant token. *Directly* means with nothing between, not even white space.
+- The *depth* is a counter that each `(`, `[` and `{` raises by one and each `)`, `]` and `}` lowers by one. It starts at zero in each statement and never goes below zero.
+- A *group* is an opening bracket and every token after it, up to and including the one that brings the depth back to its value before the opening, or up to the end of the statement.
+- A *name* is a word or a quoted name, not a number. A keyword such as `INSERT` is a word in any ASCII letter case, never a quoted name.
+
+The first problem met is the error. A token is checked after the lexer has read it, so a lexical error in it or before it comes first. Only rule 3 looks ahead of the lexer. When one token breaks rule 5 (5a to 5e) and another rule at once, the problem of rule 5 is the error.
+
+### Data after FORMAT
+
+1. **Find each INSERT.** It starts where the next token after `INSERT` is `INTO`, at any depth. Rule 2 then starts after that `INTO`. If the body of an earlier INSERT (rule 3) has not started before that `INTO`, the earlier INSERT is given up. From then on, the *depth of the INSERT* is the depth at that `INTO`.
+2. **Read the head**, in these steps. A step whose token does not come next is left out.
+   1. Skip the word `TABLE`.
+   2. Skip the word `FUNCTION`. Then skip a name whose next token is `(`, and that group, or skip a group that starts with `(`. If neither comes next, the head ends.
+   3. If there was no `FUNCTION`, skip a name, the *insert table*. If a `.` comes next, skip it and the name after it, which is then the insert table. If no name comes after the `.`, the head ends.
+   4. Skip a group that starts with `(`, the column list.
+   5. Skip the word `SETTINGS` and every token after it, up to a `VALUES`, `SELECT`, `WITH` or `FORMAT` at the depth of the INSERT or less. Such a word does not end the clause when the token before it is that `SETTINGS`, or a token of token rule 10 other than `)`, `]` and `}`. It is then the name or the value of a setting, as in `SETTINGS param_x = select FORMAT CSV`.
+3. **Check the body**, which starts at the next token after the head. If that is `VALUES`, `SELECT` or `WITH`, this INSERT has no data after `FORMAT`, so `INSERT INTO t SELECT 1 FORMAT JSON` is valid. Any other token starts a *format body*. From there to the end of the statement, also through a later INSERT, the next token after each `FORMAT` at the depth of the INSERT or less must be a name, and after that name only white space may come, up to a `;` or the end of the text. This is checked before the lexer reads on, so it comes before a lexical error there. If that name is `format`, it is not checked as a `FORMAT`. The error is `insert-format-data`, at the line of the first other character after the name, of the next token if it is not a name, or of `FORMAT` if the statement ends there.
+4. **Refuse a call to `input`**, which reads the data after `FORMAT`. A call is a name whose next token is `(`, at any depth, unless the name is the insert table. It calls `input` when it is the word `input`, or a quoted name whose text between the quotes, as written, is `input` or has a `\` in it. The ASCII letter case of `input` does not matter. In a statement with an `INSERT INTO`, such a call is refused with `insert-format-data`, at the line of the name. A call before the first `INSERT INTO` is refused when the lexer has read that `INTO`, and the first such call gives the line.
+
+`INSERT INTO t FORMAT CSV` with nothing after it is valid and inserts nothing.
+
+| Refused with `insert-format-data` | What to write instead |
+| --- | --- |
+| Data after the format name, in any format, `Values` included | `INSERT ... VALUES` or `INSERT ... SELECT` |
+| A comment after the format name, also on a later line: it is data | The comment before `FORMAT`, or after the semicolon |
+| `SETTINGS` after the format name: it is data | The settings first, as in `INSERT INTO t SETTINGS async_insert = 0 FORMAT CSV` |
+| A call to `input`, also as `INPUT(...)`, as `system.input(...)` or by a quoted name with a `\` | `INSERT ... SELECT` from a table, or `INSERT ... VALUES` |
+| An INSERT in parentheses with a `FORMAT`, as in `EXPLAIN AST (INSERT INTO t FORMAT CSV)`: the `)` is data | The INSERT without the parentheses |
+| A column `format` in a format body, as in `INSERT INTO FUNCTION f(...) PARTITION BY format` | The column in backticks |
+| A column `format` in a SELECT after a table that rule 2 does not read, such as `{t:Identifier}` or `db.2024_events` | The column in backticks |
+
+### Data after VALUES
+
+5. **Find the data after `VALUES`.** A statement *holds data after `VALUES`* when it holds the word `INSERT` and, anywhere after it, the word `VALUES`, at any depth. The data runs from the first such `VALUES` to the end of the statement. So an INSERT inside `EXPLAIN`, `WITH`, `PARALLEL WITH`, `CREATE HANDLER` or parentheses counts. To be on the safe side, so do the table function `values(...)` and a table, a column or an alias named `values`.
+
+**Rule 5a, `statement-after-values`.** A statement that holds data after `VALUES` must be the last one of its text. After the `;` that ends it, only white space, comments and more semicolons may follow. The first other token is refused, at its own line. A lexical error in that token or before it comes first.
+
+Why: a server reads the data by the type of each column, which the splitter does not know. A `Dynamic` column reads `VALUES ([)); SELECT 2; SELECT [1]])` as one row. Because nothing is sent after the data, nothing runs that the author did not write as a statement.
+
+| Refused with `statement-after-values` | What to write instead |
+| --- | --- |
+| A statement after an INSERT with data after `VALUES` | Put the INSERT last, move what follows into the next migration, or write `INSERT ... SELECT`, as in `SELECT 1 UNION ALL SELECT 2` |
+| A statement after `INSERT INTO t SELECT * FROM values(...)` | The same, with a SELECT that does not use `values(...)` |
+| A statement after one with a table, a column or an alias `values` after the word `INSERT`, as in `GRANT INSERT ON values TO u` | The name in backticks |
+
+**For features that send statements:** the last statement can still end inside a value, as `VALUES ([))` does in `VALUES ([)); -- ])`. A server that parses before it answers refuses it. For asynchronous inserts that do not wait, and for an INSERT after `EXPLAIN AST`, `EXPLAIN SYNTAX` or `EXPLAIN PIPELINE`, it answers success, because it has not parsed the data.
+
+### Rules 5b to 5e: what the data after VALUES may hold
+
+A server can read this data differently from the splitter, stop at a `;` that the splitter reads inside a token, and silently ignore the rest. These rules refuse the captured shapes, except the two at the end.
+
+A token is *inside brackets* when the depth is 1 or more where it starts, as all the data of an INSERT in parentheses is. Otherwise it is *between the rows*, which includes before the first row and after the last one.
+
+| Token | Inside brackets | Between the rows |
+| --- | --- | --- |
+| A `'` string | any text, within rules 5c and 5d | the same |
+| A line comment, or a block comment with no other `/*` in it | no `;` and no `'` | any text |
+| A block comment with another `/*` in it | no `;` and no `'` | no `;` and no `'` |
+| A quoted name, a heredoc or a typographic string | no `;` and no `'` | any text, but a server refuses it |
+| A semicolon token | refused | ends the statement |
+
+- **Rule 5b, `semicolon-in-values`.** A `;` where the table allows none is refused, at the line where its token starts.
+- **Rule 5c, `string-followed-by-word`.** A `'` string directly followed by a word, a number or a heredoc is refused, at the line where the string starts. The error is found when the lexer has read that token: after a lexical error in it, before an error of rule 5b or 5e in it. A `Date` column reads `'2020'01-01'` as a date, and then pairs later quotes differently from the splitter.
+- **Rule 5d, `escape-in-values`.** A `'` string that holds `\x` without two hexadecimal digits directly after it is refused, at the line where the string starts. A server takes the next two bytes whatever they are, a closing quote included. `\X` and an escaped backslash before an `x`, `\\x`, are allowed.
+- **Rule 5e, `quote-in-values`.** A `'` where the table allows none is refused, at the line where its token starts. If the token holds a `;` too, rule 5b gives the error. A `Dynamic` column reads `VALUES (["'"]), (']); SELECT 2; ')` as one row, `["'"]), (']`, and ignores the rest.
+
+| Refused with | The text | What to write instead |
+| --- | --- | --- |
+| 5b, 5e | A comment inside brackets with a `;` or a `'` in it | The comment before the INSERT |
+| 5b, 5e | A quoted name, a heredoc or a typographic string inside brackets with a `;` or a `'` in it, as in `($$a;b$$)` | A `'` string, with each `'` in it doubled |
+| 5b, 5e | A block comment with another `/*` in it, and a `;` or a `'` | The comment before the INSERT |
+| 5b | A semicolon token inside brackets | Every bracket closed before the `;`, or the value as a `'` string |
+| 5c | `'2020'01-01'` | One string for each value, as in `'2020-01-01'` |
+| 5d | `'\x'` or `'\x4'` | Two digits, as in `'\x41'`, or `'\\x'` for a backslash and an `x` |
+
+**These rules close only captured shapes, and two known shapes have no rule.** In `VALUES ([)) -- ]); SELECT 2; ('x')` the splitter reads a comment where the server reads the end of the value, because the splitter counts every kind of bracket, and a `Dynamic` column only the kind that opened its value. In `VALUES (["]), -- "]), ('z')` the splitter reads a quoted name where the server reads a comment. A server can then silently ignore a tail or a row, but by rule 5a nothing runs that the author did not write as a statement.
+
 ## The settings file
 
 The settings file is UTF-8 text in TOML, as TOML 1.1.0 defines it. A file that is not UTF-8, or not valid TOML, is refused with `settings-not-toml`. A TOML integer must fit in 64 bits with a sign, from -9223372036854775808 to 9223372036854775807. A file that holds an integer outside that range is not valid TOML, wherever the integer is: under a key that is not a setting, or inside an array or a table. Some TOML readers accept such an integer, so an implementation must check the range itself.
@@ -138,7 +272,7 @@ An implementation reports the first problem it finds, in this order:
    3. `numbering`: its type, then its value,
    4. `one_statement_per_migration`: its type,
    5. `ledger_database`: its type, then its value.
-2. The file names, one at a time in ascending byte order, each by the steps in the section on file names. A file whose name has a path separator is found in this pass, in its place in the order, and so is a settings file name in other letter case. When both `housemartin.toml` and such a name are given, the settings are read in step 1, so an error in them comes before the refusal of the other name. A migration file that is not UTF-8 is found in this pass too, after the checks of its own name and version and before the next name, so it comes before duplicates and gaps.
+2. The file names, one at a time in ascending byte order, each by the steps in the section on file names. A file whose name has a path separator is found in this pass, in its place in the order, and so is a settings file name in other letter case. When both `housemartin.toml` and such a name are given, the settings are read in step 1, so an error in them comes before the refusal of the other name. A migration file that is not UTF-8 is found in this pass too, after the checks of its own name and version and before the next name, so it comes before duplicates and gaps. The text of a migration file is cut into statements in this pass as well, after its UTF-8 check and before the next name, so a problem in the text of a file comes before the checks of the next file, before duplicates and before gaps. Inside the text, the first problem met when it is read from the start is the error. So `statement-after-values`, which is met at the first token of the statement that follows, comes before a lexical error later in that statement, and after a lexical error in that token or before it.
 3. Duplicate versions.
 4. Gaps, with counter numbering only.
 
@@ -160,7 +294,19 @@ Each error has a stable kind name. A program that must tell errors apart uses th
 | `version-zero` | A migration's version is 0 | `file` |
 | `version-too-large` | A migration's version is above 18446744073709551615 | `file` |
 | `migration-not-utf8` | A migration file is not UTF-8 text | `file` |
+| `unclosed-string` | A string that starts with `'` or `‘` has no end | `file`, `line` |
+| `unclosed-quoted-name` | A quoted name that starts with a backtick, `"` or `“` has no end | `file`, `line` |
+| `unclosed-block-comment` | A `/*` comment has no end, counting the comments inside it | `file`, `line` |
+| `unclosed-heredoc` | An opening tag such as `$tag$` has no matching closing tag | `file`, `line` |
+| `unexpected-character` | A character that the server's lexer reads as an error stands outside a string, a quoted name, a comment and a heredoc | `file`, `line`, `character` |
+| `ambiguous-number-end` | A number is directly followed by `--` or `$`, a number that ends in an exponent letter is directly followed by a sign that no digit follows, or a number that starts with a `.` is directly followed by a letter | `file`, `line` |
+| `insert-format-data` | An INSERT carries data after `FORMAT`, or calls `input` | `file`, `line` |
+| `statement-after-values` | A statement follows an INSERT that holds data after `VALUES` | `file`, `line` (the first token of the statement that follows) |
+| `semicolon-in-values` | In the data after `VALUES`, a `;` inside brackets (also in a comment, a quoted name, a heredoc or a typographic string there), or inside a block comment that holds another `/*` | `file`, `line` |
+| `quote-in-values` | In the data after `VALUES`, a `'` inside a comment, a quoted name, a heredoc or a typographic string inside brackets, or inside a block comment that holds another `/*` | `file`, `line` |
+| `string-followed-by-word` | A `'` string in the data after `VALUES` is directly followed by a letter, a digit, `_` or `$` | `file`, `line` |
+| `escape-in-values` | A `'` string in the data after `VALUES` holds `\x` without two hexadecimal digits after it | `file`, `line` |
 | `duplicate-version` | Two or more migrations have the same version | `version`, `files` |
 | `version-gap` | With counter numbering, a version is missing | `missing` |
 
-In the cases, a number is a JSON number, `file` and `files` hold file names as given, and `files` is in ascending byte order.
+In the cases, a number is a JSON number, `file` and `files` hold file names as given, and `files` is in ascending byte order. `line` is a JSON number, counted as the section on the statements says, and `character` is text such as `U+1680`.

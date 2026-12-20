@@ -1,0 +1,30 @@
+{
+  "ok": {
+    "migrations": [
+      {
+        "file": "0001_a.sql",
+        "statements": [
+          "INSERT INTO input (s) VALUES ('x')"
+        ]
+      },
+      {
+        "file": "0002_b.sql",
+        "statements": [
+          "INSERT INTO db.input (s) VALUES ('x')"
+        ]
+      },
+      {
+        "file": "0003_c.sql",
+        "statements": [
+          "INSERT INTO TABLE `input` (s) VALUES ('x')"
+        ]
+      },
+      {
+        "file": "0004_d.sql",
+        "statements": [
+          "INSERT INTO t SELECT input FROM f"
+        ]
+      }
+    ]
+  }
+}

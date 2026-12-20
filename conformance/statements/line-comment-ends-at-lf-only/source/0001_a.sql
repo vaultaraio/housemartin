@@ -1,0 +1,4 @@
+SELECT 1 -- a ;b
+;
+SELECT 2;
+-- housemartin:irreversible

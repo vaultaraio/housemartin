@@ -1,5 +1,5 @@
-//! Reads the folders of the suite: the entries of a folder, and the files of a case with its
-//! expected result, in the type that the caller asks for.
+//! Reads the folders and the JSON files of the suite: the entries of a folder, the files of a case
+//! with its expected result, and one JSON file in the type that the caller asks for.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -81,7 +81,7 @@ fn collect_files(
     Ok(())
 }
 
-fn read_expected<E: DeserializeOwned>(path: &Path) -> Result<E, Failure> {
+pub(super) fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, Failure> {
     let bytes = fs::read(path).map_err(|error| Failure::new(path, error))?;
     serde_json::from_slice(&bytes).map_err(|error| Failure::new(path, error))
 }
@@ -94,7 +94,7 @@ pub(super) fn read_case<E: DeserializeOwned>(
     let mut expected = None;
     for entry in entries(folder)? {
         match (entry.name.as_str(), entry.is_folder) {
-            ("expected.json", false) => expected = Some(read_expected(&entry.path)?),
+            ("expected.json", false) => expected = Some(read_json(&entry.path)?),
             ("source", true) => collect_files(&entry.path, "", &mut files)?,
             _ => {
                 return Err(Failure::new(

@@ -115,3 +115,10 @@ package:
     cargo publish --dry-run -p housemartin-macros
     cargo publish --dry-run -p housemartin
     cargo publish --dry-run -p housemartin-cli
+
+# The recipe below writes conformance/captures/answers.json again. It reads the address of the server
+# from CLICKHOUSE_HOST and CLICKHOUSE_HTTP_PORT, and it is not part of `just check` or `just ci`.
+
+# Capture how a throwaway ClickHouse server reads the probes.
+capture:
+    cargo run --locked -p housemartin-core --example capture

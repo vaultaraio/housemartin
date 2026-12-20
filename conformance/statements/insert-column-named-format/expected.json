@@ -1,0 +1,20 @@
+{
+  "ok": {
+    "migrations": [
+      {
+        "file": "0001_a.sql",
+        "statements": [
+          "INSERT INTO f (format) VALUES ('x')"
+        ]
+      },
+      {
+        "file": "0002_b.sql",
+        "statements": [
+          "INSERT INTO t SELECT format FROM f",
+          "INSERT INTO t SELECT 'x' AS format",
+          "INSERT INTO t SELECT 'a', format FROM f"
+        ]
+      }
+    ]
+  }
+}

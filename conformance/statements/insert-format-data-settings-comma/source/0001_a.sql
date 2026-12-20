@@ -1,0 +1,2 @@
+INSERT INTO t SETTINGS a = 1, b = (1, 2) FORMAT CSV
+x

@@ -3,8 +3,9 @@
 | File | Holds |
 | --- | --- |
 | [adr/](adr/) | One short record for each design decision |
-| [format.md](format.md) | The format of a source: file names, versions, numbering, settings, and the text and the checksum of a migration |
-| [../conformance/](../conformance/) | The conformance suite: cases written as data that every implementation runs |
+| [format.md](format.md) | The format of a source: file names, versions, numbering, settings, and the text, the checksum and the statements of a migration |
+| [captures.md](captures.md) | The evidence for the rules on statements: what a real ClickHouse server did, and the probes that show it |
+| [../conformance/](../conformance/) | The conformance suite: cases written as data that every implementation runs, and the captures of a real server |
 | [../CONTEXT.md](../CONTEXT.md) | The words this project uses, with one meaning each |
 | [../AGENTS.md](../AGENTS.md) | The rules for coding agents that work on this repository |
 | [../CONTRIBUTING.md](../CONTRIBUTING.md) | How to set up, and how to propose a change |
@@ -21,6 +22,7 @@ A change is not finished until these files agree with it. The doc edit goes in t
 | A design decision, or you make a new one | A new file in `adr/` |
 | A domain word, or you add one | `CONTEXT.md` |
 | The file format or the ledger | [format.md](format.md), and its cases in [../conformance/](../conformance/) |
+| A probe, or what a real server answered | [captures.md](captures.md) |
 | A command, a flag or an exit code | The user guide |
 | A rule that coding agents must follow | `AGENTS.md` |
 | How to set up, build or check the project | `README.md`, `CONTRIBUTING.md` and the `justfile` |

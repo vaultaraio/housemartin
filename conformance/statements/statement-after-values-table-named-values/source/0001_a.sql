@@ -1,0 +1,2 @@
+INSERT INTO values SELECT 1;
+SELECT 2;

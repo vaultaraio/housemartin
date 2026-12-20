@@ -1,0 +1,19 @@
+{
+  "ok": {
+    "migrations": [
+      {
+        "file": "0001_a.sql",
+        "statements": [
+          "INSERT INTO {t:Identifier} VALUES (1)"
+        ]
+      },
+      {
+        "file": "0002_b.sql",
+        "statements": [
+          "INSERT INTO {t:Identifier} SELECT 1",
+          "INSERT INTO {t:Identifier} SELECT `format` FROM f"
+        ]
+      }
+    ]
+  }
+}

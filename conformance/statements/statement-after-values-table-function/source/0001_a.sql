@@ -1,0 +1,2 @@
+INSERT INTO t SELECT * FROM values('x UInt8', 1, 2);
+SELECT 2;

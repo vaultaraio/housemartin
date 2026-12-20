@@ -1,0 +1,7 @@
+{
+  "error": {
+    "kind": "unclosed-string",
+    "file": "0002_a.sql",
+    "line": 1
+  }
+}

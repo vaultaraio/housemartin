@@ -1,0 +1,2 @@
+INSERT INTO db. 'x' FORMAT CSV
+y

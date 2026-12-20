@@ -1,6 +1,6 @@
 # Contributing
 
-housemartin is at the design stage. `housemartin-core` reads a source and its settings, and gives each migration its checksum. The other three crates are placeholders, and the checks around all four are in place. This file grows with the project.
+housemartin is at the design stage. `housemartin-core` reads a source and its settings, and gives each migration its checksum and its statements. The other three crates are placeholders, and the checks around all four are in place. This file grows with the project.
 
 ## Before you propose a change
 
@@ -13,6 +13,8 @@ housemartin is at the design stage. `housemartin-core` reads a source and its se
 1. Install a current stable Rust toolchain, `just` and `pre-commit`. Nothing else is needed. pre-commit fetches what its hooks use.
 2. Run `just setup` once. It installs the git hooks. When you commit, they check the files, scan what you staged for secrets, and run the format check and the lints. When you push, they run the tests.
 3. Run `just check` before you open a pull request. It runs the hooks on every file, each one once, checks the links in the docs and checks that the version is unchanged.
+
+`just capture` takes new captures of how a real ClickHouse server reads SQL, for the test that checks the splitter against them. It needs a throwaway server and is not part of `just check` or `just ci`.
 
 CI then runs `just ci` on the pull request. That is `just check` plus a secret scan of the whole history, a dependency audit, mutation tests and a check of line coverage. CI installs the tools for those at pinned versions. You can run any of them yourself with its own recipe if you have the tool. `just` lists the recipes and says which tool each one needs.
 

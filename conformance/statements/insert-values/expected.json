@@ -1,0 +1,24 @@
+{
+  "ok": {
+    "migrations": [
+      {
+        "file": "0001_a.sql",
+        "statements": [
+          "INSERT INTO t VALUES (1, 'a;b'), (2, 'c')"
+        ]
+      },
+      {
+        "file": "0002_b.sql",
+        "statements": [
+          "INSERT INTO t (a, b) VALUES (3, 'd')"
+        ]
+      },
+      {
+        "file": "0003_c.sql",
+        "statements": [
+          "insert into t values (4)"
+        ]
+      }
+    ]
+  }
+}

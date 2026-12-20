@@ -98,6 +98,136 @@ pub enum SourceError {
         /// The file name as given.
         file: String,
     },
+    /// A string opened with `'` or `‘` is never closed.
+    #[error(
+        "migration file `{file}` has a string opened on line {line} that is never closed; add the closing quote"
+    )]
+    UnclosedString {
+        /// The file name as given.
+        file: String,
+        /// The line of the opening quote.
+        line: usize,
+    },
+    /// A name opened with a backtick, `"` or `“` is never closed.
+    #[error(
+        "migration file `{file}` has a quoted name opened on line {line} that is never closed; add the closing quote"
+    )]
+    UnclosedQuotedName {
+        /// The file name as given.
+        file: String,
+        /// The line of the opening quote.
+        line: usize,
+    },
+    /// A `/*` comment is never closed, counting the comments inside it.
+    #[error(
+        "migration file `{file}` has a `/*` comment opened on line {line} that is never closed; add `*/`, and one more `*/` for each `/*` inside it"
+    )]
+    UnclosedBlockComment {
+        /// The file name as given.
+        file: String,
+        /// The line of the opening `/*`.
+        line: usize,
+    },
+    /// An opening tag such as `$tag$` has no matching closing tag after it.
+    #[error(
+        "migration file `{file}` has a heredoc tag such as `$tag$` or `$$` on line {line} with no matching tag after it; repeat the tag exactly, letter case included, or remove the `$`"
+    )]
+    UnclosedHeredoc {
+        /// The file name as given.
+        file: String,
+        /// The line of the opening tag.
+        line: usize,
+    },
+    /// A character that ClickHouse cannot read stands outside a string, a quoted name, a comment
+    /// and a heredoc.
+    #[error(
+        "migration file `{file}` has the character U+{:04X} on line {line}, which ClickHouse cannot read there; remove it or write it inside a string or a comment (a `#` starts a comment only before a space or `!`)",
+        u32::from(*.character)
+    )]
+    UnexpectedCharacter {
+        /// The file name as given.
+        file: String,
+        /// The line of the character.
+        line: usize,
+        /// The character itself.
+        character: char,
+    },
+    /// A number is directly followed by `--` or by `$`, a number that starts with a `.` is directly
+    /// followed by a letter, as in `.5VALUES`, or the sign after an exponent letter is not directly
+    /// followed by a digit, as in `1e-a`.
+    #[error(
+        "migration file `{file}` has a number on line {line} that runs into what follows it, as in `1--2`, `1$a`, `.5a` or `1e-a`; write a space after the number"
+    )]
+    AmbiguousNumberEnd {
+        /// The file name as given.
+        file: String,
+        /// The line where the number starts.
+        line: usize,
+    },
+    /// An `INSERT` carries data after `FORMAT`, or calls `input`.
+    #[error(
+        "migration file `{file}` has data after the FORMAT of an INSERT, or a call to input, on line {line}; write the rows as INSERT ... VALUES or INSERT ... SELECT, and keep a comment or SETTINGS before FORMAT"
+    )]
+    InsertFormatData {
+        /// The file name as given.
+        file: String,
+        /// The line of the data, of the call to `input`, or of a `FORMAT` that nothing follows.
+        line: usize,
+    },
+    /// A `'` string in the data after `VALUES` holds `\x` without two hexadecimal digits after it.
+    #[error(
+        "migration file `{file}` has a string after VALUES on line {line} with `\\x` not followed by two hexadecimal digits; write two digits, as in `\\x41`, or write `\\\\x` for a backslash and an x"
+    )]
+    EscapeInValues {
+        /// The file name as given.
+        file: String,
+        /// The line where the string starts.
+        line: usize,
+    },
+    /// A statement follows an `INSERT` that holds data after `VALUES`.
+    #[error(
+        "migration file `{file}` has a statement on line {line} after an INSERT that holds data after VALUES; put the INSERT last, move what follows into the next migration, or write the insert as INSERT ... SELECT without the word VALUES"
+    )]
+    StatementAfterValues {
+        /// The file name as given.
+        file: String,
+        /// The line of the first token of the statement that follows.
+        line: usize,
+    },
+    /// A semicolon stands in the data after `VALUES` inside brackets, or inside a block comment that
+    /// holds another `/*`.
+    #[error(
+        "migration file `{file}` has a semicolon in the data after VALUES on line {line}, inside brackets or inside a comment that holds another `/*`; close every bracket before the semicolon that ends the statement, write any other semicolon in a string with `'`, and put a comment that holds one before the INSERT"
+    )]
+    SemicolonInValues {
+        /// The file name as given.
+        file: String,
+        /// The line where the comment, name, heredoc or string that holds the semicolon starts, or
+        /// of the semicolon itself.
+        line: usize,
+    },
+    /// A `'` stands in the data after `VALUES` inside a comment, a quoted name, a heredoc or a
+    /// typographic string within brackets, or inside a block comment that holds another `/*`.
+    #[error(
+        "migration file `{file}` has a `'` in the data after VALUES on line {line}, inside a comment, a quoted name, a heredoc or a typographic string; write the text as a string with `'` and double each `'` in it, or put the comment before the INSERT"
+    )]
+    QuoteInValues {
+        /// The file name as given.
+        file: String,
+        /// The line where the comment, name, heredoc or string starts.
+        line: usize,
+    },
+    /// A `'` string in the data after `VALUES` is directly followed by a letter, a digit, `_` or
+    /// `$`.
+    #[error(
+        "migration file `{file}` has a string after VALUES on line {line} that is directly followed by a letter, a digit, `_` or `$`; write each value as one string, as in '2020-01-01'"
+    )]
+    StringFollowedByWord {
+        /// The file name as given.
+        file: String,
+        /// The line where the string starts.
+        line: usize,
+    },
     /// Two or more migration files have the same version.
     #[error("version {version} is used by more than one migration file: {}", .files.join(", "))]
     DuplicateVersion {
@@ -133,6 +263,18 @@ impl SourceError {
             Self::VersionZero { .. } => "version-zero",
             Self::VersionTooLarge { .. } => "version-too-large",
             Self::MigrationNotUtf8 { .. } => "migration-not-utf8",
+            Self::UnclosedString { .. } => "unclosed-string",
+            Self::UnclosedQuotedName { .. } => "unclosed-quoted-name",
+            Self::UnclosedBlockComment { .. } => "unclosed-block-comment",
+            Self::UnclosedHeredoc { .. } => "unclosed-heredoc",
+            Self::UnexpectedCharacter { .. } => "unexpected-character",
+            Self::AmbiguousNumberEnd { .. } => "ambiguous-number-end",
+            Self::InsertFormatData { .. } => "insert-format-data",
+            Self::EscapeInValues { .. } => "escape-in-values",
+            Self::StatementAfterValues { .. } => "statement-after-values",
+            Self::SemicolonInValues { .. } => "semicolon-in-values",
+            Self::QuoteInValues { .. } => "quote-in-values",
+            Self::StringFollowedByWord { .. } => "string-followed-by-word",
             Self::DuplicateVersion { .. } => "duplicate-version",
             Self::VersionGap { .. } => "version-gap",
         }
