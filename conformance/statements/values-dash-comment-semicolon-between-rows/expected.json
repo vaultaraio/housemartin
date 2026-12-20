@@ -3,9 +3,10 @@
     "migrations": [
       {
         "file": "0001_a.sql",
-        "statements": [
+        "up": [
           "INSERT INTO t VALUES ('x'), -- a; b\n('y')"
-        ]
+        ],
+        "down": "irreversible"
       }
     ]
   }

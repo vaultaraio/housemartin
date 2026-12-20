@@ -3,10 +3,11 @@
     "migrations": [
       {
         "file": "0001_a.sql",
-        "statements": [
+        "up": [
           "INSERT INTO t SELECT 'values', \"values\", `values`, $$values$$ /* values */ -- values",
           "SELECT 2"
-        ]
+        ],
+        "down": "irreversible"
       }
     ]
   }

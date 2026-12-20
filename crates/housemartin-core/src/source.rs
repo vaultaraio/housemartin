@@ -31,15 +31,15 @@ impl Source {
     /// such as `Housemartin.toml`, is refused, so that settings are never skipped without a
     /// message. Any other file whose name does not end in `.sql`, in any ASCII letter case, is
     /// ignored. Every file whose name does end that way is a migration. It must have a valid name
-    /// and hold UTF-8 text, which is cut into statements.
+    /// and hold UTF-8 text, which is cut into the statements of its up and of its down.
     ///
     /// # Errors
     /// Returns the first problem found, which is always the same one for the same files. The
     /// settings are checked first. Then each file is checked in byte order of its name: its name
-    /// and, for a migration, its version, then its text, then the cut of its text into statements.
-    /// Last, the versions of all migrations are compared with each other: first for a version
-    /// used twice, then, under counter numbering, for a gap. The format document lists the errors
-    /// and the order of the checks.
+    /// and, for a migration, its version, then its text, then the cut of its text into sections and
+    /// statements. Last, the versions of all migrations are compared with each other: first for a
+    /// version used twice, then, under counter numbering, for a gap. The format document lists the
+    /// errors and the order of the checks.
     pub fn read(mut files: BTreeMap<String, Vec<u8>>) -> Result<Self, SourceError> {
         let settings = Settings::read(files.remove(settings::FILE_NAME).as_deref())?;
         let mut migrations = Vec::new();
@@ -52,7 +52,7 @@ impl Source {
                 return Err(SourceError::BadSettingsFileName { file: file_name });
             }
             if is_sql_file(&file_name) {
-                migrations.push(Migration::read(file_name, bytes)?);
+                migrations.push(Migration::read(file_name, bytes, &settings)?);
             }
         }
         // Keep this sort stable: files with the same version stay in byte order of their names,
@@ -133,7 +133,10 @@ mod tests {
     #[test]
     fn a_settings_file_name_in_other_letter_case_is_refused_beside_the_real_one() {
         let files = BTreeMap::from([
-            (String::from("0001_a.sql"), Vec::new()),
+            (
+                String::from("0001_a.sql"),
+                b"SELECT 1;\n-- housemartin:irreversible\n".to_vec(),
+            ),
             (String::from("Housemartin.toml"), Vec::new()),
             (String::from("housemartin.toml"), b"format = 1\n".to_vec()),
         ]);

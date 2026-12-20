@@ -3,11 +3,12 @@
     "migrations": [
       {
         "file": "0001_a.sql",
-        "statements": [
+        "up": [
           "-- leading\nSELECT 1 /* inner */ + 2 -- trailing",
           "SELECT 2 -- note",
           "/* before */ SELECT 3 /* after */"
-        ]
+        ],
+        "down": "irreversible"
       }
     ]
   }

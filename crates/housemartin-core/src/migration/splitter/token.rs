@@ -1,7 +1,8 @@
 //! The tokens of a migration's text. A ClickHouse server may cut a text into other tokens, but it
 //! must find the same top-level semicolons, so every construct that can hold one is one token here.
 
-use super::problem::{Problem, ProblemKind};
+use super::problem::Problem;
+use crate::error::TextProblem;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum TokenKind {
@@ -111,9 +112,9 @@ impl Iterator for Lexer<'_> {
         let (start, line) = (self.position, self.line);
         let (kind, length) = match read_token(first, rest, self.previous) {
             Ok(read) => read,
-            Err(kind) => {
+            Err(problem) => {
                 self.position = self.text.len();
-                return Some(Err(Problem { kind, line }));
+                return Some(Err(problem.on_line(line)));
             }
         };
         self.position += length;
@@ -143,37 +144,37 @@ fn read_token(
     first: char,
     rest: &str,
     previous: Option<TokenKind>,
-) -> Result<(TokenKind, usize), ProblemKind> {
+) -> Result<(TokenKind, usize), TextProblem> {
     Ok(match first {
         c if is_white_space(c) => (TokenKind::WhiteSpace, length_while(rest, is_white_space)),
         '-' if rest.starts_with("--") => line_comment(rest),
         '/' if rest.starts_with("//") => line_comment(rest),
         '#' if rest.starts_with("# ") || rest.starts_with("#!") => line_comment(rest),
-        '#' => return Err(ProblemKind::UnexpectedCharacter('#')),
+        '#' => return Err(TextProblem::UnexpectedCharacter { character: '#' }),
         '/' if rest.starts_with("/*") => (
             TokenKind::BlockComment,
-            block_comment_length(rest).ok_or(ProblemKind::UnclosedBlockComment)?,
+            block_comment_length(rest).ok_or(TextProblem::UnclosedBlockComment)?,
         ),
         '\'' => (
             TokenKind::String(Quote::Plain),
-            quoted_length(rest, '\'').ok_or(ProblemKind::UnclosedString)?,
+            quoted_length(rest, '\'').ok_or(TextProblem::UnclosedString)?,
         ),
         '`' | '"' => (
             TokenKind::QuotedName(Quote::Plain),
-            quoted_length(rest, first).ok_or(ProblemKind::UnclosedQuotedName)?,
+            quoted_length(rest, first).ok_or(TextProblem::UnclosedQuotedName)?,
         ),
         '‘' => (
             TokenKind::String(Quote::Typographic),
-            typographic_length(rest, '’').ok_or(ProblemKind::UnclosedString)?,
+            typographic_length(rest, '’').ok_or(TextProblem::UnclosedString)?,
         ),
         '“' => (
             TokenKind::QuotedName(Quote::Typographic),
-            typographic_length(rest, '”').ok_or(ProblemKind::UnclosedQuotedName)?,
+            typographic_length(rest, '”').ok_or(TextProblem::UnclosedQuotedName)?,
         ),
         '$' => match heredoc_tag(rest) {
             Some(tag) => (
                 TokenKind::Heredoc,
-                heredoc_length(rest, tag).ok_or(ProblemKind::UnclosedHeredoc)?,
+                heredoc_length(rest, tag).ok_or(TextProblem::UnclosedHeredoc)?,
             ),
             None => (TokenKind::Word, length_while(rest, is_word_character)),
         },
@@ -185,18 +186,18 @@ fn read_token(
                 || after.starts_with('$')
                 || is_exponent_sign_without_digit(number, after)
             {
-                return Err(ProblemKind::AmbiguousNumberEnd);
+                return Err(TextProblem::AmbiguousNumberEnd);
             }
             (TokenKind::Number, length)
         }
         '.' if !can_precede_dot(previous) && is_dot_number_before_word(rest) => {
-            return Err(ProblemKind::AmbiguousNumberEnd);
+            return Err(TextProblem::AmbiguousNumberEnd);
         }
         ';' => (TokenKind::Semicolon, 1),
         // A server starts a new token after the `G`, so `\G$$` opens a heredoc.
         '\\' if rest.starts_with("\\G") => (TokenKind::Other(first), "\\G".len()),
         '!'..='~' | '\u{2212}' => (TokenKind::Other(first), first.len_utf8()),
-        other => return Err(ProblemKind::UnexpectedCharacter(other)),
+        other => return Err(TextProblem::UnexpectedCharacter { character: other }),
     })
 }
 

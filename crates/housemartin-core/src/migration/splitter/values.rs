@@ -2,8 +2,9 @@
 //! which the splitter cannot know. So these rules find where the data starts, because no statement
 //! may follow it, and they refuse shapes that a server was seen to read otherwise than the splitter.
 
-use super::problem::{Problem, ProblemKind};
+use super::problem::Problem;
 use super::token::{Quote, Token, TokenKind};
+use crate::error::TextProblem;
 
 /// The rules for the data after `VALUES` in one statement. Give it every token of the statement in
 /// order, the semicolon that ends it included, then call [`ValuesRules::finish`].
@@ -29,7 +30,7 @@ impl ValuesRules {
                 TokenKind::Word | TokenKind::Number | TokenKind::Heredoc
             )
         {
-            return Err(problem(ProblemKind::StringFollowedByWord, line));
+            return Err(TextProblem::StringFollowedByWord.on_line(line));
         }
         self.depth = token.kind.depth_after(self.depth);
         if self.has_data {
@@ -49,12 +50,12 @@ impl ValuesRules {
     }
 
     fn check_data(&mut self, text: &str, token: &Token) -> Result<(), Problem> {
-        if let Some(kind) = refused_in_data(text, token, self.depth) {
-            return Err(problem(kind, token.line));
+        if let Some(problem) = refused_in_data(text, token, self.depth) {
+            return Err(problem.on_line(token.line));
         }
         if token.kind == TokenKind::String(Quote::Plain) {
             if has_incomplete_hex_escape(token.inside(text)) {
-                return Err(problem(ProblemKind::EscapeInValues, token.line));
+                return Err(TextProblem::EscapeInValues.on_line(token.line));
             }
             self.string_line = Some(token.line);
         }
@@ -66,11 +67,11 @@ impl ValuesRules {
 /// read a comment, a quoted name, a heredoc or a typographic string as plain text. A `;` in it can
 /// then end the statement early, and a `'` in it can open a string. Between the rows, a server reads
 /// these as the splitter does or refuses them.
-fn refused_in_data(text: &str, token: &Token, depth: usize) -> Option<ProblemKind> {
+fn refused_in_data(text: &str, token: &Token, depth: usize) -> Option<TextProblem> {
     let is_inside_brackets = depth > 0;
     match token.kind {
         // A server may read this semicolon as part of a value, so the statement may not end here.
-        TokenKind::Semicolon if is_inside_brackets => Some(ProblemKind::SemicolonInValues),
+        TokenKind::Semicolon if is_inside_brackets => Some(TextProblem::SemicolonInValues),
         TokenKind::LineComment
         | TokenKind::QuotedName(_)
         | TokenKind::Heredoc
@@ -89,11 +90,11 @@ fn refused_in_data(text: &str, token: &Token, depth: usize) -> Option<ProblemKin
 }
 
 /// The problem of a token that holds a `;` or a `'`. When it holds both, the `;` is the problem.
-fn refused_mark(token_text: &str) -> Option<ProblemKind> {
+fn refused_mark(token_text: &str) -> Option<TextProblem> {
     if token_text.contains(';') {
-        Some(ProblemKind::SemicolonInValues)
+        Some(TextProblem::SemicolonInValues)
     } else if token_text.contains('\'') {
-        Some(ProblemKind::QuoteInValues)
+        Some(TextProblem::QuoteInValues)
     } else {
         None
     }
@@ -102,10 +103,6 @@ fn refused_mark(token_text: &str) -> Option<ProblemKind> {
 /// Whether a block comment holds another `/*` after its opening one.
 fn nests(comment: &str) -> bool {
     comment["/*".len()..].contains("/*")
-}
-
-fn problem(kind: ProblemKind, line: usize) -> Problem {
-    Problem { kind, line }
 }
 
 /// Whether a string holds a `\x` that is not followed by two hexadecimal digits. The reader of

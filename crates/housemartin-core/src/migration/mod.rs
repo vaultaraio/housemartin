@@ -1,5 +1,5 @@
-//! One migration of a source: its version, its name, its file name, its bytes, its checksum and
-//! its statements.
+//! One migration of a source: its version, its name, its file name, its bytes, its checksum, its
+//! up and its down.
 
 mod checksum;
 mod file;
@@ -9,10 +9,11 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use super::error::SourceError;
+use super::settings::Settings;
 pub use checksum::Checksum;
 pub use file::Version;
 pub(crate) use file::is_sql_file;
-pub use splitter::Statement;
+pub use splitter::{Down, Statement};
 
 /// One migration file of a source.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,7 +23,8 @@ pub struct Migration {
     file_name: String,
     bytes: Vec<u8>,
     checksum: Checksum,
-    statements: Vec<Statement>,
+    up: Vec<Statement>,
+    down: Down,
 }
 
 impl Migration {
@@ -58,21 +60,31 @@ impl Migration {
         self.checksum
     }
 
-    /// The statements of the migration in the order they stand in the file. A migration may have
-    /// none, for example when its text holds only white space and comments.
+    /// The statements of the up, in the order they stand in the file. There is always at least one.
     #[must_use]
-    pub fn statements(&self) -> &[Statement] {
-        &self.statements
+    pub fn up(&self) -> &[Statement] {
+        &self.up
+    }
+
+    /// What undoes the migration: the statements of its down, or the mark that it has none.
+    #[must_use]
+    pub fn down(&self) -> &Down {
+        &self.down
     }
 
     /// Reads one file whose name ends in `.sql` in any ASCII letter case.
-    pub(crate) fn read(file_name: String, bytes: Vec<u8>) -> Result<Self, SourceError> {
+    pub(crate) fn read(
+        file_name: String,
+        bytes: Vec<u8>,
+        settings: &Settings,
+    ) -> Result<Self, SourceError> {
         let (version, name) = file::read_file_name(&file_name)?;
         let name = name.to_string();
         let text = file::decode_text(&bytes).map_err(|_| SourceError::MigrationNotUtf8 {
             file: file_name.clone(),
         })?;
-        let statements = splitter::split(&text).map_err(|problem| problem.in_file(&file_name))?;
+        let sections =
+            splitter::split(&text, settings).map_err(|problem| problem.in_file(&file_name))?;
         let checksum = Checksum::of(&text);
         Ok(Self {
             version,
@@ -80,7 +92,8 @@ impl Migration {
             file_name,
             bytes,
             checksum,
-            statements,
+            up: sections.up,
+            down: sections.down,
         })
     }
 }

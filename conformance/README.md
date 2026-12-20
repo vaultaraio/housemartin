@@ -15,10 +15,10 @@ conformance/
     <case-name>/
       source/        the files of the source
       expected.json  the checksum of each migration
-  statements/        cases for the statements of each migration
+  statements/        cases for the up, the down and the statements of each migration
     <case-name>/
       source/        the files of the source
-      expected.json  the statements of each migration, or the error
+      expected.json  the statements of the up and of the down of each migration, or the error
   captures/          what a real server did with SQL texts
     probes.json      the SQL that was tried, and what the splitter must do with it
     answers.json     the server's answers, with its version and the date
@@ -97,27 +97,32 @@ Each value was confirmed by running `openssl dgst -sha256` on the same text.
 
 ## The expected result of a case in `statements/`
 
-`expected.json` of a case in `statements/` holds one JSON object with one key, as in `read/`. A case only shows the statements, so it does not repeat the settings, the versions and the names, which the cases in `read/` cover.
+`expected.json` of a case in `statements/` holds one JSON object with one key, as in `read/`. A case only shows the up, the down and their statements, so it does not repeat the settings, the versions and the names, which the cases in `read/` cover.
 
-`ok` lists every migration of the source in version order, with its file name and the text of each of its statements, in the order they stand in the file. A migration with no statement has an empty list.
+`ok` lists every migration of the source in version order, with its file name, `up` and `down`. `up` holds the text of each statement of the up, in the order they stand in the file. `down` is either the string `"irreversible"`, or an object `{"statements": [...]}` that holds the text of each statement of the down. The two shapes differ on purpose: an irreversible migration is not a down with no statement, and a down always has at least one statement.
 
 ```json
 {
   "ok": {
     "migrations": [
-      { "file": "0001_create_trades.sql", "statements": ["CREATE TABLE trades (id UInt64) ENGINE = Memory", "SELECT 1"] }
+      {
+        "file": "0001_create_trades.sql",
+        "up": ["CREATE TABLE trades (id UInt64) ENGINE = Memory", "SELECT 1"],
+        "down": { "statements": ["DROP TABLE trades"] }
+      },
+      { "file": "0002_drop_old.sql", "up": ["DROP TABLE old"], "down": "irreversible" }
     ]
   }
 }
 ```
 
-`error` means the source is refused, as in `read/`: its value holds `kind` and the details of that kind. A lexical or INSERT error has the details `file` and `line`, and `unexpected-character` also has `character`, such as `U+1680`.
+`error` means the source is refused, as in `read/`: its value holds `kind` and the details of that kind. Every error in the text of a migration has the details `file` and `line`, and `unexpected-character` also has `character`, such as `U+1680`. A line counts from the start of the file, also in the down.
 
 ```json
 { "error": { "kind": "unclosed-string", "file": "0001_a.sql", "line": 3 } }
 ```
 
-Every file in a case with `ok` ends with the line `-- housemartin:irreversible` after its last semicolon, so that the case stays a valid source when the format adds the up and down sections. That last piece holds only a comment, so it is no statement. Three cases have no such line, for a reason each: `empty-file` has no bytes, `no-final-semicolon` has a last statement with no semicolon, which the line would join, and `insert-format-no-data-at-end` ends with `FORMAT CSV` and white space, because any comment after the format name is data. An INSERT with data after `VALUES` is the last statement of its file in a case that is accepted, because no statement may follow it; a case with several such INSERTs, such as `insert-values`, therefore has one migration file for each of them. No case holds any other comment that starts with `-- housemartin:`.
+An INSERT with data after `VALUES` is the last statement of its section in a case that is accepted, because no statement may follow it in that section. So a case with several such INSERTs, such as `insert-values`, has one migration file for each of them.
 
 ## The captures
 
@@ -131,7 +136,7 @@ A person writes this file. It ends with the `sweep`, one request that asks the s
 | --- | --- |
 | `name` | The name of the probe |
 | `sql` | The SQL, sent as the whole body of the request. It holds no CR and does not start with a byte-order mark, so the splitter reads exactly the bytes that the server got. |
-| `splitter` | What the splitter must give for a source that holds only that SQL, as the file `0001_probe.sql`: `{"statements": [...]}`, or `{"error": {...}}` in the form of `expected.json` |
+| `splitter` | What the splitter must give for that SQL as the whole down of a migration, as [the test of the captures](#the-test-of-the-captures) says: `{"statements": [...]}`, or `{"error": {...}}` in the form of `expected.json` |
 | `table` | `true` if the probe runs in a scratch database with six small tables |
 | `rows` | With `table` only: the rows that the tables must hold afterward, sorted, after the server has written every asynchronous insert that it still held |
 | `request_settings` | Request settings by name, as in `{"async_insert": "1"}`, if the probe needs any. They are sent in the URL of the request. |
@@ -151,6 +156,8 @@ Only the capture command writes this file. It holds the server's version, the da
 The headers of the answer are not kept, because they carry the machine's host name.
 
 ### The test of the captures
+
+The test gives each probe to the splitter as the whole down of a valid migration. It writes the two lines `SELECT 1;` and `-- housemartin:down`, and then the SQL of the probe, as the file `0001_probe.sql`. The statements of the down are the statements that `splitter` expects. The line of an error counts from the first line of the SQL of the probe, so it is the line of the whole file minus 2. A probe with no statement gives the error `empty-down` on line 2, which stands for an empty list of statements. The sweep reads its texts the same way.
 
 The test `the_splitter_agrees_with_every_capture` needs no server. It fails if a probe has no answer, if an answer is for other SQL or other request settings than its probe, or if the splitter disagrees with `splitter`, with the tokens of the server or with the sweep. It also fails if a claim about the answer does not hold, if the server gave a type of token that the test does not know, or if a file has an unknown field.
 
@@ -176,8 +183,9 @@ The command makes a scratch database named `housemartin_capture`, refuses to run
 - A name with a backslash has no case here, because Windows cannot check such a file out. A port must test that rule itself.
 - When `housemartin.toml` and a name such as `Housemartin.toml` are both given, the first is the settings file and the second is refused. No case holds both, because macOS and Windows checkouts would merge the two files, so a port must test that rule itself too.
 - Do not read all the tokens first and check the rules afterward: a check of one token can come before a lexical error in the next.
+- Find a marker with the lexer, not by looking for a line of text: the same line inside a string, a quoted name or a heredoc is no marker. A comment that holds `housemartin:` anywhere, in any ASCII letter case, and is not exactly a marker alone on its line is an error. Never ignore it. Fold only ASCII letters here too: the case `comment-name-long-s` holds the name with a long s `ſ`, and that comment is accepted.
 - `character` in an `unexpected-character` error is a code point, not a UTF-16 code unit. The case `unexpected-character-supplementary` holds one above U+FFFF.
-- The probes in `captures/probes.json` are test data for a port too: `splitter` is the expected result for each `sql`.
+- The probes in `captures/probes.json` are test data for a port too: `splitter` is the expected result for each `sql` once the two lines are added, as [the test of the captures](#the-test-of-the-captures) says.
 
 The rules for statements are in [the format document](../docs/format.md#the-statements-of-a-migration), and they are not repeated here.
 
@@ -186,10 +194,10 @@ The rules for statements are in [the format document](../docs/format.md#the-stat
 - Name the folder for the rule it shows, in lowercase words joined with hyphens.
 - A migration file in a case in `read/` holds plain ASCII SQL with LF line endings, such as `SELECT 1;`, with a different number in each file, unless the case is about the text. The core decodes every migration file as UTF-8 and hashes its text, so the bytes matter. The files of a case in `checksum/` hold the bytes that their rule needs, and may hold the same text.
 - The files under `source/` keep their bytes exactly. `.gitattributes` stops git from converting line endings there, and the commit hooks that fix whitespace skip them. Write such a file with a tool that writes bytes, such as `printf`, and not with an editor.
-- Each migration file of a case in `checksum/`, except the empty one, also has a down section after a `-- housemartin:down` line, as [the record on marker lines](../docs/adr/0018-marker-lines.md) says, so the case stays a valid source when the format adds the up and down sections.
+- The format refuses a file with no [marker](../docs/format.md#the-sections-of-a-migration). So a migration file needs one wherever an implementation reads it to its end: in every accepted case, and in a refused case whose problem is found only after that file, such as `order-lowest-duplicate` in `read/`. Where the case is not about the down, write the line `-- housemartin:irreversible` after the last semicolon.
 - Two names in one case must not differ only in letter case, because macOS and Windows checkouts would merge them.
 - A `.md` file in a case holds no link, because `just links` reads every Markdown file in the repository.
-- A migration file of a case in `statements/` is plain SQL, and every file of a case that is accepted ends with the marker line, as the section on `statements/` says. Write the files of a case about a character with a tool that writes bytes, and keep the file as plain ASCII unless the case is about other characters.
+- A migration file of a case in `statements/` is plain SQL. Write the files of a case about a character with a tool that writes bytes, and keep the file as plain ASCII unless the case is about other characters.
 - Add every new error kind to the format document and give it at least one case.
 
 ## The Rust test

@@ -6,7 +6,7 @@ license.workspace = true
 repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
-description = "The rules of housemartin, a migration tool for ClickHouse: reads a source and its settings, and gives each migration its checksum and its statements, with no input or output. Not released yet: the 0.0.0 release is a placeholder."
+description = "The rules of housemartin, a migration tool for ClickHouse: reads a source and its settings, and gives each migration its checksum and the statements of its up and its down, with no input or output. Not released yet: the 0.0.0 release is a placeholder."
 readme = "README.md"
 
 [dependencies]

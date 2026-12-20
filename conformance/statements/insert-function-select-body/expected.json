@@ -3,10 +3,11 @@
     "migrations": [
       {
         "file": "0001_a.sql",
-        "statements": [
+        "up": [
           "INSERT INTO FUNCTION null('s String') SELECT format FROM f",
           "INSERT INTO FUNCTION ('s String') SELECT format FROM f"
-        ]
+        ],
+        "down": "irreversible"
       }
     ]
   }

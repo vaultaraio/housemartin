@@ -3,10 +3,11 @@
     "migrations": [
       {
         "file": "0001_a.sql",
-        "statements": [
+        "up": [
           "INSERT t FORMAT CSV",
           "INSERT t SELECT * FROM input('s String')"
-        ]
+        ],
+        "down": "irreversible"
       }
     ]
   }

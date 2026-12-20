@@ -3,10 +3,11 @@
     "migrations": [
       {
         "file": "0001_a.sql",
-        "statements": [
+        "up": [
           "INSERT INTO t SELECT 1 FORMAT JSON",
           "INSERT INTO t SELECT 1 FORMAT CSV -- c"
-        ]
+        ],
+        "down": "irreversible"
       }
     ]
   }

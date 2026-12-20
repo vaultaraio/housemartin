@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-use crate::conformance::expected::ExpectedError;
+use crate::conformance::error::ExpectedError;
 
 /// `probes.json`: SQL texts, and what the splitter must do with each.
 #[derive(Debug, Deserialize)]
@@ -19,7 +19,7 @@ pub(super) struct Probes {
 #[serde(deny_unknown_fields)]
 pub(super) struct Probe {
     pub(super) name: String,
-    /// The whole body of the request, and the text that the splitter reads.
+    /// The whole body of the request. The splitter reads it as the whole down of a migration.
     pub(super) sql: String,
     /// The probe runs in the scratch database, and its answer lists the rows of its tables.
     #[serde(default)]
@@ -39,7 +39,8 @@ pub(super) struct Probe {
     pub(super) rows: Option<Vec<String>>,
 }
 
-/// What the splitter must give for a source that holds only the text of the probe.
+/// What the splitter must give for the SQL of a probe, read as the whole down of a migration. An
+/// error names its line in the SQL alone.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(super) enum Splitter {

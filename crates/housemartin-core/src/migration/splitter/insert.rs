@@ -2,8 +2,9 @@
 //! format, so a semicolon in it is data and no splitter can find where it ends. These rules refuse
 //! the data before it is read.
 
-use super::problem::{Problem, ProblemKind};
+use super::problem::Problem;
 use super::token::{Token, TokenKind, is_white_space};
+use crate::error::TextProblem;
 
 /// How far the reader is in the head of an INSERT, which is the part from `INTO` up to its body.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -78,9 +79,9 @@ impl InsertRules {
     pub(super) fn finish(&mut self, text: &str) -> Result<(), Problem> {
         let mut ended = core::mem::take(self);
         ended.start_body_at_function_name(text);
-        ended
-            .format_line
-            .map_or(Ok(()), |line| Err(data_after_format(line)))
+        ended.format_line.map_or(Ok(()), |line| {
+            Err(TextProblem::InsertFormatData.on_line(line))
+        })
     }
 
     fn read(&mut self, text: &str, token: &Token) -> Result<(), Problem> {
@@ -91,7 +92,7 @@ impl InsertRules {
             return if is_name(token) {
                 check_nothing_follows(text, token)
             } else {
-                Err(data_after_format(token.line))
+                Err(TextProblem::InsertFormatData.on_line(token.line))
             };
         }
         self.depth = token.kind.depth_after(self.depth);
@@ -103,7 +104,7 @@ impl InsertRules {
             self.has_insert = true;
             self.insert_depth = self.depth;
             return match self.input_call_line {
-                Some(line) => Err(data_after_format(line)),
+                Some(line) => Err(TextProblem::InsertFormatData.on_line(line)),
                 None => Ok(()),
             };
         }
@@ -132,7 +133,7 @@ impl InsertRules {
             return Ok(());
         }
         if self.has_insert {
-            return Err(data_after_format(name.line));
+            return Err(TextProblem::InsertFormatData.on_line(name.line));
         }
         self.input_call_line.get_or_insert(name.line);
         Ok(())
@@ -262,13 +263,6 @@ impl InsertRules {
     }
 }
 
-fn data_after_format(line: usize) -> Problem {
-    Problem {
-        kind: ProblemKind::InsertFormatData,
-        line,
-    }
-}
-
 fn is_name(token: &Token) -> bool {
     matches!(token.kind, TokenKind::Word | TokenKind::QuotedName(_))
 }
@@ -309,7 +303,7 @@ fn check_nothing_follows(text: &str, name: &Token) -> Result<(), Problem> {
     match after.find(|character| !is_white_space(character)) {
         Some(offset) if !after[offset..].starts_with(';') => {
             let line = name.line + text[name.start..name.end + offset].matches('\n').count();
-            Err(data_after_format(line))
+            Err(TextProblem::InsertFormatData.on_line(line))
         }
         _ => Ok(()),
     }

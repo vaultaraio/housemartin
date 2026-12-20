@@ -13,8 +13,8 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 **Numbering** — how a source numbers its versions: counter (1 to n with no gap, the default) or timestamp (gaps allowed).
 **Target** — the ClickHouse server or cluster that the migrations are applied to. _Avoid_: instance, environment.
 **Checksum** — the SHA-256 of a migration's text, written as 64 lowercase hexadecimal characters. The ledger records it when the migration is applied. _Avoid_: fingerprint, digest.
-**Statement** — one SQL statement inside a migration: the text between two top-level semicolons, with the white space around it removed and everything inside it kept as written, comments included. The runner sends one statement in each request and the ledger records each one. A piece that holds only white space and comments is not a statement. _Avoid_: query, command.
-**Piece** — the text between two top-level semicolons, before the white space around it is removed. A piece with no SQL in it is not a statement.
+**Statement** — one SQL statement inside the up or the down of a migration: the text of a piece, with the white space around it removed and everything inside it kept as written, comments included. The runner sends one statement in each request and the ledger records each one. A piece that holds only white space and comments is not a statement. _Avoid_: query, command.
+**Piece** — one of the parts into which the top-level semicolons and the markers cut a text, before the white space around it is removed. A piece with no SQL in it is not a statement.
 **Top level** — outside a string, a quoted name, a comment and a heredoc. Only a semicolon at the top level ends a statement.
 **Token** — one unit of a migration's text that the splitter reads: white space, a comment, a string, a quoted name, a heredoc, a word, a number, a semicolon, one other character, or the pair `\G`.
 **Significant token** — a token that is neither white space nor a comment.
@@ -29,13 +29,16 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 **Head** (of an `INSERT`) — what follows its `INTO`, up to its body: the insert table or the table function, the column list and the `SETTINGS` clause.
 **Body** (of an `INSERT`) — what follows its head: a values body (`VALUES`), a select body (`SELECT` or `WITH`) or a format body (anything else, such as `FORMAT CSV`).
 **Data after FORMAT** — what an `INSERT` carries after `FORMAT` and its format name, read by the rules of that format. A migration cannot carry it, because a `;` in it is data.
-**Data after VALUES** — what an `INSERT` carries from its word `VALUES` to the end of its statement. A server reads it by the type of each column, so the splitter never cuts after it: a statement that holds it must be the last statement of its text.
+**Data after VALUES** — what an `INSERT` carries from its word `VALUES` to the end of its statement. A server reads it by the type of each column, so the splitter never cuts after it: a statement that holds it must be the last statement of its section.
 **Inside brackets** — said of a token in the data after VALUES: the depth is 1 or more where it starts.
 **Between the rows** — said of a token in the data after VALUES: the depth is 0 where it starts. That includes before the first row and after the last one.
 **Up** — the SQL in a migration that makes the change. Also the command that applies pending migrations. _Avoid_: upgrade.
 **Down** — the SQL in a migration that undoes its up. Also the command that runs it. _Avoid_: downgrade, rollback.
-**Irreversible** — marked by its author as having no down.
-**Section** — the up or the down part of a migration. The line `-- housemartin:down` separates them. _Avoid_: section for a folder that groups cases, such as `read/`; write folder.
+**Irreversible** — marked by its author, with the marker `-- housemartin:irreversible`, as having no down.
+**Marker** — the line `-- housemartin:down` or `-- housemartin:irreversible`: a line comment at the top level, alone on its line, that ends the up. A marker is never part of a statement. A comment that holds `housemartin:` and is not a marker is an error. _Avoid_: separator, delimiter.
+**One-statement rule** — the setting `one_statement_per_migration`: when it is true, the up and the down each hold at most one statement.
+**Section** — the up or the down part of a migration. A marker ends the up. _Avoid_: section for a folder that groups cases, such as `read/`, or for a part of a document; write folder or part.
+**Text problem** — what makes the splitter refuse the text of a migration, at one line of it, such as a string that is never closed. Each text problem has an error kind of its own (see Error kind).
 
 ## What the tool records
 
@@ -56,7 +59,7 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 
 **Plan** — the ordered list of steps the tool will take, worked out in full before anything runs.
 **Core** — the part that holds the rules: reading the source, ordering, checksums, planning. It does no input or output.
-**Splitter** — the part of the core that cuts the text of a migration into its statements, and refuses a text it cannot cut with certainty.
+**Splitter** — the part of the core that cuts the text of a migration into its up and its down, and each into statements, and refuses a text it cannot cut with certainty.
 **Lexer** — the part of the splitter that reads the text one token at a time. A server has a lexer of its own, which the captures compare with it.
 **Runner** — the part that carries out a plan against a target. _Avoid_: executor, driver.
 **Lock** — what stops two runners from applying migrations to one target at the same time.

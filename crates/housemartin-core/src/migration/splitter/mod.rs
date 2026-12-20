@@ -1,84 +1,55 @@
-//! The splitter: it cuts the text of a migration into its statements, and refuses a text that it
-//! cannot cut with certainty.
+//! The splitter: it cuts the text of a migration into its up and its down, each into statements,
+//! and refuses a text that it cannot cut with certainty.
 
 mod insert;
+mod marker;
 mod problem;
+mod sections;
 mod token;
 mod values;
 
-use alloc::string::{String, ToString};
-use alloc::vec::Vec;
-
+use crate::settings::Settings;
 use insert::InsertRules;
-use problem::{Problem, ProblemKind};
-use token::{Lexer, TokenKind, is_white_space};
+use problem::Problem;
+pub use sections::{Down, Statement};
+use sections::{SectionReader, Sections};
+use token::{Lexer, TokenKind};
 use values::ValuesRules;
 
-/// One SQL statement of a migration: the text between two top-level semicolons, with the white
-/// space around it removed and everything inside it kept as written, comments included.
+/// Cuts the text of a migration into its up and its down. A marker line ends the up. A statement
+/// ends at a top-level semicolon, and the last one of the down may end at the end of the text. A
+/// piece that holds only white space and comments is not a statement.
 ///
-/// The text may end inside a line comment, as in `SELECT 1 -- note`. Never add text after it,
-/// such as a `FORMAT` clause or settings, because the comment would swallow the added text.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Statement {
-    text: String,
-}
-
-impl Statement {
-    /// The text of the statement, without the semicolon that ended it.
-    #[must_use]
-    pub fn text(&self) -> &str {
-        &self.text
-    }
-}
-
-/// Cuts the text of a migration at every top-level semicolon. A piece that holds only white
-/// space and comments is not a statement, so the result may be empty.
-///
-/// A statement that holds data after `VALUES` must be the last one: after it only white space,
-/// comments and semicolons may come.
+/// A statement that holds data after `VALUES` must be the last one of its section: after it, only
+/// white space, comments and semicolons may come there.
 ///
 /// Fails with the first problem met when the text is read from the start.
-pub(super) fn split(text: &str) -> Result<Vec<Statement>, Problem> {
-    let mut statements = Vec::new();
+pub(super) fn split(text: &str, settings: &Settings) -> Result<Sections, Problem> {
+    let mut reader = SectionReader::new(settings);
     let mut insert_rules = InsertRules::default();
     let mut values_rules = ValuesRules::default();
     let mut piece_start = 0;
-    let mut has_sql = false;
-    let mut is_after_values = false;
     for token in Lexer::new(text) {
         let token = token?;
+        if let Some(marker) = marker::read(text, &token)? {
+            reader.read_marker(marker, &token)?;
+            piece_start = token.end;
+            continue;
+        }
         if token.kind == TokenKind::Semicolon {
             values_rules.feed(text, &token)?;
             insert_rules.finish(text)?;
-            is_after_values |= values_rules.finish();
-            if has_sql {
-                statements.push(statement_of(&text[piece_start..token.start]));
-            }
+            reader.end_piece(&text[piece_start..token.start], values_rules.finish());
             piece_start = token.end;
-            has_sql = false;
             continue;
         }
-        let is_sql = token.kind.is_significant();
-        if is_sql && is_after_values {
-            return Err(Problem {
-                kind: ProblemKind::StatementAfterValues,
-                line: token.line,
-            });
+        if token.kind.is_significant() {
+            reader.read_significant(&token)?;
         }
         values_rules.feed(text, &token)?;
         insert_rules.feed(text, &token)?;
-        has_sql |= is_sql;
     }
     insert_rules.finish(text)?;
-    if has_sql {
-        statements.push(statement_of(&text[piece_start..]));
-    }
-    Ok(statements)
-}
-
-fn statement_of(piece: &str) -> Statement {
-    Statement {
-        text: piece.trim_matches(is_white_space).to_string(),
-    }
+    reader.end_piece(&text[piece_start..], values_rules.finish());
+    reader.finish(text)
 }

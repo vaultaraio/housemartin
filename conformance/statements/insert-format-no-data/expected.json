@@ -3,13 +3,14 @@
     "migrations": [
       {
         "file": "0001_a.sql",
-        "statements": [
+        "up": [
           "INSERT INTO t FORMAT CSV",
           "INSERT INTO t FORMAT CSV",
           "INSERT INTO t FORMAT CSV",
           "INSERT INTO t FORMAT CSV",
           "INSERT INTO t FORMAT /* c */ CSV"
-        ]
+        ],
+        "down": "irreversible"
       }
     ]
   }

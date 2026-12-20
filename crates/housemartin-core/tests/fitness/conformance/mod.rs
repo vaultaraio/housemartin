@@ -8,6 +8,7 @@
 mod captures;
 mod case;
 mod checksum;
+mod error;
 mod expected;
 mod read;
 mod statements;
@@ -20,14 +21,15 @@ use housemartin_core::{Source, SourceError};
 
 use case::{Failure, entries, read_case};
 use checksum::{ExpectedChecksums, checksum_problems};
-use expected::{Expected, KINDS, refused_problems};
+use error::KINDS;
+use expected::{Expected, refused_problems};
 use read::{ExpectedSource, accepted_problems};
 use statements::{ExpectedStatements, statements_problems};
 
 #[derive(Default)]
 struct Run {
     failures: Vec<String>,
-    kinds_expected: BTreeSet<&'static str>,
+    kinds_expected: BTreeSet<String>,
 }
 
 impl Run {
@@ -113,7 +115,7 @@ impl Run {
         accepted_problems: impl FnOnce(&Source, &A) -> Vec<String>,
     ) -> Vec<String> {
         if let Expected::Refused(refused) = &expected {
-            self.kinds_expected.insert(refused.kind());
+            self.kinds_expected.insert(refused.kind().to_string());
         }
         match (result, expected) {
             (Ok(source), Expected::Accepted(expected)) => accepted_problems(&source, &expected),
@@ -160,7 +162,7 @@ impl Run {
         let unknown: Vec<_> = self
             .kinds_expected
             .iter()
-            .filter(|kind| !KINDS.contains(kind))
+            .filter(|kind| !KINDS.contains(&kind.as_str()))
             .collect();
         if !unknown.is_empty() {
             self.failures.push(format!(

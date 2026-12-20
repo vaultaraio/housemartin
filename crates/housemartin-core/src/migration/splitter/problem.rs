@@ -1,56 +1,33 @@
-//! What can be wrong inside the text of a migration, the line where it starts, and the error that
-//! it becomes for a file.
+//! A problem in the text of a migration and its line, before the text is tied to a file.
 
 use alloc::string::ToString;
 
-use crate::error::SourceError;
+use crate::error::{SourceError, TextProblem};
 
-/// A problem found while the text of a migration is split into statements.
+/// A problem found while the text of a migration is cut into its sections and statements.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Problem {
-    pub(super) kind: ProblemKind,
-    /// The line where the problem starts. Line 1 is the first line of the text.
-    pub(super) line: usize,
+    text_problem: TextProblem,
+    /// The line that the problem is on. Line 1 is the first line of the text.
+    line: usize,
 }
 
 impl Problem {
     /// The error for this problem in the text of the file `file`.
     pub(crate) fn in_file(self, file: &str) -> SourceError {
-        let file = file.to_string();
-        let line = self.line;
-        match self.kind {
-            ProblemKind::UnclosedString => SourceError::UnclosedString { file, line },
-            ProblemKind::UnclosedQuotedName => SourceError::UnclosedQuotedName { file, line },
-            ProblemKind::UnclosedBlockComment => SourceError::UnclosedBlockComment { file, line },
-            ProblemKind::UnclosedHeredoc => SourceError::UnclosedHeredoc { file, line },
-            ProblemKind::UnexpectedCharacter(character) => SourceError::UnexpectedCharacter {
-                file,
-                line,
-                character,
-            },
-            ProblemKind::AmbiguousNumberEnd => SourceError::AmbiguousNumberEnd { file, line },
-            ProblemKind::InsertFormatData => SourceError::InsertFormatData { file, line },
-            ProblemKind::EscapeInValues => SourceError::EscapeInValues { file, line },
-            ProblemKind::StatementAfterValues => SourceError::StatementAfterValues { file, line },
-            ProblemKind::SemicolonInValues => SourceError::SemicolonInValues { file, line },
-            ProblemKind::QuoteInValues => SourceError::QuoteInValues { file, line },
-            ProblemKind::StringFollowedByWord => SourceError::StringFollowedByWord { file, line },
+        SourceError::BadText {
+            file: file.to_string(),
+            line: self.line,
+            problem: self.text_problem,
         }
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ProblemKind {
-    UnclosedString,
-    UnclosedQuotedName,
-    UnclosedBlockComment,
-    UnclosedHeredoc,
-    UnexpectedCharacter(char),
-    AmbiguousNumberEnd,
-    InsertFormatData,
-    EscapeInValues,
-    StatementAfterValues,
-    SemicolonInValues,
-    QuoteInValues,
-    StringFollowedByWord,
+impl TextProblem {
+    pub(super) fn on_line(self, line: usize) -> Problem {
+        Problem {
+            text_problem: self,
+            line,
+        }
+    }
 }
