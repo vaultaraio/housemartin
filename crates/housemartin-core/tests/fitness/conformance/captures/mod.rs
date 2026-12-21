@@ -74,11 +74,8 @@ fn is_deliberate_refusal(error: &SourceError) -> bool {
         SourceError::BadText {
             problem: TextProblem::UnclosedHeredoc
                 | TextProblem::AmbiguousNumberEnd
-                | TextProblem::EscapeInValues
                 | TextProblem::StatementAfterValues
                 | TextProblem::SemicolonInValues
-                | TextProblem::QuoteInValues
-                | TextProblem::StringFollowedByWord
                 | TextProblem::InsertFormatData,
             ..
         }

@@ -179,23 +179,14 @@ pub enum TextProblem {
     /// An `INSERT` carries data after `FORMAT`, or calls `input`. The line is that of the data, of
     /// the call to `input`, or of a `FORMAT` that nothing follows.
     InsertFormatData,
-    /// A `'` string in the data after `VALUES` holds `\x` without two hexadecimal digits after it.
-    /// The line is where the string starts.
-    EscapeInValues,
     /// A statement follows an `INSERT` that holds data after `VALUES`, in the same section. The
     /// line is that of the first token of the statement that follows.
     StatementAfterValues,
-    /// A semicolon stands in the data after `VALUES` inside brackets, or inside a block comment
-    /// that holds another `/*`. The line is where the comment, name, heredoc or string that holds
-    /// the semicolon starts, or that of the semicolon itself.
+    /// The data after `VALUES` holds a `;` other than the one that ends the statement: in a
+    /// string, a quoted name, a comment or a heredoc, or as a semicolon token inside brackets. The
+    /// line is where the comment, name, heredoc or string that holds the semicolon starts, or that
+    /// of the semicolon itself.
     SemicolonInValues,
-    /// A `'` stands in the data after `VALUES` inside a comment, a quoted name, a heredoc or a
-    /// typographic string within brackets, or inside a block comment that holds another `/*`. The
-    /// line is where the comment, name, heredoc or string starts.
-    QuoteInValues,
-    /// A `'` string in the data after `VALUES` is directly followed by a letter, a digit, `_` or
-    /// `$`. The line is where the string starts.
-    StringFollowedByWord,
     /// A migration has no marker line, so its text does not say where the up ends or that there is
     /// no down. The line is the last one of the text, where a marker would be written.
     MissingMarker,
@@ -229,11 +220,8 @@ impl TextProblem {
             Self::UnexpectedCharacter { .. } => "unexpected-character",
             Self::AmbiguousNumberEnd => "ambiguous-number-end",
             Self::InsertFormatData => "insert-format-data",
-            Self::EscapeInValues => "escape-in-values",
             Self::StatementAfterValues => "statement-after-values",
             Self::SemicolonInValues => "semicolon-in-values",
-            Self::QuoteInValues => "quote-in-values",
-            Self::StringFollowedByWord => "string-followed-by-word",
             Self::MissingMarker => "missing-marker",
             Self::BadMarker => "bad-marker",
             Self::DuplicateMarker => "duplicate-marker",
@@ -270,20 +258,11 @@ impl TextProblem {
             Self::InsertFormatData => format!(
                 "has data after the FORMAT of an INSERT, or a call to input, on line {line}; write the rows as INSERT ... VALUES or INSERT ... SELECT, put SETTINGS before FORMAT, and put a comment or a marker after the semicolon that ends the statement"
             ),
-            Self::EscapeInValues => format!(
-                "has a string after VALUES on line {line} with `\\x` not followed by two hexadecimal digits; write two digits, as in `\\x41`, or write `\\\\x` for a backslash and an x"
-            ),
             Self::StatementAfterValues => format!(
                 "has a statement on line {line} after an INSERT that holds data after VALUES; put the INSERT last in its section, move what follows into the next migration, or write the insert as INSERT ... SELECT without the word VALUES"
             ),
             Self::SemicolonInValues => format!(
-                "has a semicolon in the data after VALUES on line {line}, inside brackets or inside a comment that holds another `/*`; close every bracket before the semicolon that ends the statement, write any other semicolon in a string with `'`, and put a comment that holds one before the INSERT"
-            ),
-            Self::QuoteInValues => format!(
-                "has a `'` in the data after VALUES on line {line}, inside a comment, a quoted name, a heredoc or a typographic string; write the text as a string with `'` and double each `'` in it, or put the comment before the INSERT"
-            ),
-            Self::StringFollowedByWord => format!(
-                "has a string after VALUES on line {line} that is directly followed by a letter, a digit, `_` or `$`; write each value as one string, as in '2020-01-01'"
+                "has a semicolon in the data after VALUES on line {line} that does not end the statement; write a semicolon inside a value as `\\x3B` in a string with `'`"
             ),
             Self::MissingMarker => format!(
                 "ends on line {line} without a marker; after the semicolon of the last up statement, add the line `-- housemartin:down` and the statements that undo the up, or the line `-- housemartin:irreversible`"

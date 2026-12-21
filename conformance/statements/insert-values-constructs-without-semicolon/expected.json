@@ -4,7 +4,7 @@
       {
         "file": "0001_a.sql",
         "up": [
-          "INSERT INTO t VALUES ('a'), -- first\n  ('b') /* second */, (‘c’), ($$d$$), (\"e\"), (`f`), ('g''h')"
+          "INSERT INTO t VALUES ('a'), -- first\n  ('b') /* second */, (‘c’), ($$d$$), (\"e\"), (`f`), ('g''h'),\n  (1, /* don't */ 2), ('i'j), ('\\x'), (“it's”)"
         ],
         "down": "irreversible"
       }

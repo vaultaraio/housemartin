@@ -5,7 +5,7 @@ use housemartin_core::{SourceError, TextProblem};
 use serde::Deserialize;
 
 /// Every error kind of the format. Each one needs at least one case.
-pub(super) const KINDS: [&str; 34] = [
+pub(super) const KINDS: [&str; 31] = [
     "settings-not-toml",
     "unknown-setting",
     "setting-wrong-type",
@@ -25,11 +25,8 @@ pub(super) const KINDS: [&str; 34] = [
     "unexpected-character",
     "ambiguous-number-end",
     "insert-format-data",
-    "escape-in-values",
     "statement-after-values",
     "semicolon-in-values",
-    "quote-in-values",
-    "string-followed-by-word",
     "missing-marker",
     "bad-marker",
     "duplicate-marker",
@@ -177,11 +174,8 @@ impl From<&SourceError> for ExpectedError {
                 | TextProblem::UnclosedHeredoc
                 | TextProblem::AmbiguousNumberEnd
                 | TextProblem::InsertFormatData
-                | TextProblem::EscapeInValues
                 | TextProblem::StatementAfterValues
                 | TextProblem::SemicolonInValues
-                | TextProblem::QuoteInValues
-                | TextProblem::StringFollowedByWord
                 | TextProblem::MissingMarker
                 | TextProblem::BadMarker
                 | TextProblem::DuplicateMarker
