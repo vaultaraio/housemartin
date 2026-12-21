@@ -5,7 +5,7 @@ use housemartin_core::SourceError;
 use serde::Deserialize;
 
 /// Every error kind of the format. Each one needs at least one case.
-pub(super) const KINDS: [&str; 26] = [
+pub(super) const KINDS: [&str; 23] = [
     "settings-not-toml",
     "unknown-setting",
     "setting-wrong-type",
@@ -25,11 +25,8 @@ pub(super) const KINDS: [&str; 26] = [
     "unexpected-character",
     "ambiguous-number-end",
     "insert-format-data",
-    "escape-in-values",
     "statement-after-values",
     "semicolon-in-values",
-    "quote-in-values",
-    "string-followed-by-word",
     "duplicate-version",
     "version-gap",
 ];
@@ -112,23 +109,11 @@ pub(super) enum ExpectedError {
         file: String,
         line: usize,
     },
-    EscapeInValues {
-        file: String,
-        line: usize,
-    },
     StatementAfterValues {
         file: String,
         line: usize,
     },
     SemicolonInValues {
-        file: String,
-        line: usize,
-    },
-    QuoteInValues {
-        file: String,
-        line: usize,
-    },
-    StringFollowedByWord {
         file: String,
         line: usize,
     },
@@ -163,11 +148,8 @@ impl ExpectedError {
             Self::UnexpectedCharacter { .. } => "unexpected-character",
             Self::AmbiguousNumberEnd { .. } => "ambiguous-number-end",
             Self::InsertFormatData { .. } => "insert-format-data",
-            Self::EscapeInValues { .. } => "escape-in-values",
             Self::StatementAfterValues { .. } => "statement-after-values",
             Self::SemicolonInValues { .. } => "semicolon-in-values",
-            Self::QuoteInValues { .. } => "quote-in-values",
-            Self::StringFollowedByWord { .. } => "string-followed-by-word",
             Self::DuplicateVersion { .. } => "duplicate-version",
             Self::VersionGap { .. } => "version-gap",
         }
@@ -195,11 +177,8 @@ impl ExpectedError {
             | Self::UnclosedHeredoc { file, line }
             | Self::AmbiguousNumberEnd { file, line }
             | Self::InsertFormatData { file, line }
-            | Self::EscapeInValues { file, line }
             | Self::StatementAfterValues { file, line }
-            | Self::SemicolonInValues { file, line }
-            | Self::QuoteInValues { file, line }
-            | Self::StringFollowedByWord { file, line } => vec![file.clone(), line.to_string()],
+            | Self::SemicolonInValues { file, line } => vec![file.clone(), line.to_string()],
             Self::UnexpectedCharacter {
                 file,
                 line,
@@ -272,23 +251,11 @@ impl From<&SourceError> for ExpectedError {
                 file: file.clone(),
                 line: *line,
             },
-            SourceError::EscapeInValues { file, line } => Self::EscapeInValues {
-                file: file.clone(),
-                line: *line,
-            },
             SourceError::StatementAfterValues { file, line } => Self::StatementAfterValues {
                 file: file.clone(),
                 line: *line,
             },
             SourceError::SemicolonInValues { file, line } => Self::SemicolonInValues {
-                file: file.clone(),
-                line: *line,
-            },
-            SourceError::QuoteInValues { file, line } => Self::QuoteInValues {
-                file: file.clone(),
-                line: *line,
-            },
-            SourceError::StringFollowedByWord { file, line } => Self::StringFollowedByWord {
                 file: file.clone(),
                 line: *line,
             },

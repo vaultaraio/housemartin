@@ -46,11 +46,8 @@ fn is_deliberate_refusal(splitter: &Splitter) -> bool {
         Splitter::Error(
             ExpectedError::UnclosedHeredoc { .. }
                 | ExpectedError::AmbiguousNumberEnd { .. }
-                | ExpectedError::EscapeInValues { .. }
                 | ExpectedError::StatementAfterValues { .. }
                 | ExpectedError::SemicolonInValues { .. }
-                | ExpectedError::QuoteInValues { .. }
-                | ExpectedError::StringFollowedByWord { .. }
                 | ExpectedError::InsertFormatData { .. }
         )
     )

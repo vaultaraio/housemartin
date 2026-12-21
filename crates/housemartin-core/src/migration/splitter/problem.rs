@@ -30,11 +30,8 @@ impl Problem {
             },
             ProblemKind::AmbiguousNumberEnd => SourceError::AmbiguousNumberEnd { file, line },
             ProblemKind::InsertFormatData => SourceError::InsertFormatData { file, line },
-            ProblemKind::EscapeInValues => SourceError::EscapeInValues { file, line },
             ProblemKind::StatementAfterValues => SourceError::StatementAfterValues { file, line },
             ProblemKind::SemicolonInValues => SourceError::SemicolonInValues { file, line },
-            ProblemKind::QuoteInValues => SourceError::QuoteInValues { file, line },
-            ProblemKind::StringFollowedByWord => SourceError::StringFollowedByWord { file, line },
         }
     }
 }
@@ -48,9 +45,6 @@ pub(super) enum ProblemKind {
     UnexpectedCharacter(char),
     AmbiguousNumberEnd,
     InsertFormatData,
-    EscapeInValues,
     StatementAfterValues,
     SemicolonInValues,
-    QuoteInValues,
-    StringFollowedByWord,
 }

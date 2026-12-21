@@ -258,23 +258,48 @@ A request setting overrides the profile, and the statement's own `SETTINGS` over
 
 Nothing runs after such a statement. But a server that answers before it parses answers success, so a statement that was cut short can be recorded as done.
 
-## Rules 5b to 5e: what the data after VALUES may hold
+## Rule 5b: a semicolon in the data after VALUES
 
-Rules: [Rules 5b to 5e](format.md#rules-5b-to-5e-what-the-data-after-values-may-hold).
+Rules: [Rule 5b](format.md#rule-5b-a-semicolon-in-the-data-after-values).
 
-### Text that the server reads as the splitter does
+### A server reads a ; otherwise than the splitter
 
-These shapes have no rule, because nothing is hidden in them.
+In each of these texts, the server read a `;` otherwise than the splitter does. Where it stopped at the `;`, it answered 200, stored the rows before it and ignored the rest, such as `; SELECT 2; (`.
+
+| The text | What the server did | Probes |
+| --- | --- | --- |
+| A `;` in a quoted name, a `--` comment, a heredoc or a typographic string inside the brackets of a `Dynamic` value | Read the opening mark as plain text, ended the value at its bracket, and stopped at the `;` | `swallow-dynamic-{double-quote-name,backtick-name,dash-comment,heredoc,typographic-string,typographic-name}` |
+| A `;` in a block comment that nests, between the rows | Ended the comment at the first `*/`, and stopped at the `;` | `swallow-nested-block-comment`, `swallow-nested-block-comment-dynamic` |
+| `(["'"]), (']); SELECT 2; ')` in a `Dynamic` column | Read the `'` in the name as the start of a string, so the quotes paired otherwise than for the splitter. Stored one row, `["'"]), (']`, and stopped at the `;` that the splitter reads inside a string | `swallow-dynamic-quote-in-double-quote-name` |
+| The same through a backtick name, a `--` comment, a heredoc, a typographic string and a typographic name | Stored one row, and stopped at the same `;` | `swallow-dynamic-quote-in-{backtick-name,dash-comment,heredoc,typographic-string,typographic-name}` |
+| `('2020'01-01'); SELECT 2; SELECT '` in a `Date` column | Read the quotes as delimiters. Stored 2020-01-01, and stopped at the `;` that the splitter reads inside a string | `swallow-date-quote-delimiter` |
+| `('\x'), ('); SELECT 2; (')` in a `String` column | Took the `'` after `\x` into the escape. Stored one row, and stopped at the `;` that the splitter reads inside a string | `swallow-hex-escape` |
+| `([)) -- ]); SELECT 2; ('x')` in a `Dynamic` column, and the same with a block comment | Counted only the kind of bracket that opened its value, so it ended the value at the `]` after the comment mark. Stored one row, `[)) -- ]` or `[)) /* ]`, and stopped at the `;` that the splitter reads inside a comment | `swallow-dynamic-bracket-mismatch-then-{dash,block}-comment` |
+| `([; -- ])` in a `Dynamic` column. The splitter would end the statement inside the value | Stored `[; -- ]` | `values-semicolon-inside-brackets` |
+| ``([`]), ('x') -- `; SELECT 2``, and the same with `"`. The splitter reads a name that runs over the rows, and then a `;` inside brackets | Read a `--` comment there, with the `;` in it. Stored both rows | `dynamic-{backtick,double-quote}-inside-brackets-then-comment` |
+
+**Counterexamples.** These texts are close to the shapes above, and the server refused them.
+
+| The text | What the server did | What the splitter does | Probes |
+| --- | --- | --- | --- |
+| `(["'"]), ('); SELECT 2; ')`, and the same with backticks | Code 47, an unknown name | Rule 5b, for the `;` in the string | `counterexample-{double-quote,backtick}-name-then-string` |
+| `('a') /* x /* y */ ($$; SELECT 2; $$) */` | Code 27, the data cannot be parsed | Rule 5b, for the `;` in the comment | `counterexample-nested-block-comment-heredoc` |
+
+### Text that a server reads as the splitter does
 
 | The text | What the server did | Probes |
 | --- | --- | --- |
 | A `'` string with a `;`, a doubled quote or an escaped quote | Stored as the splitter reads it | `values-string*`, `dynamic-string-*`, `dynamic-doubled-quote-inside-brackets` |
-| A comment in a row, with neither mark in it | Stored every row | `values-{block,dash}-comment-inside-row` |
+| A heredoc or a typographic string with a `;` as a whole value | Stored the text in it | `values-typographic-string`, `values-heredoc-{empty-tag,tag}`, `dynamic-typographic-string`, `dynamic-heredoc` |
+| `(["a;b"])` in a `Dynamic` column | Stored `["a;b"]` as plain text | `dynamic-double-quote-name-inside-brackets` |
+| `(['\x'])`, `('y')` and `(['z'])` in a `Dynamic` column | Kept `\x` as it is written. Stored the three rows | `dynamic-escape-inside-brackets` |
+| `('\X'), ('); SELECT 2; (')`. `\X` is no escape | Stored `); SELECT 2; (` and `\X` | `values-uppercase-escape-semicolon-in-string` |
+| A comment in a row, with neither a `;` nor a `'` in it | Stored every row | `values-{block,dash}-comment-inside-row` |
 | A quoted function name, and a quoted name in a subquery | Stored every row | `values-{backtick,double-quote}-function-name`, `values-quoted-name-in-subquery` |
 | A quoted name as a value | An unknown name: code 47 | `values-{backtick,double-quote}-name` |
 | A `'` in a comment before `VALUES`, in a comment after the `;` that ends the statement, or in a select body | Stored every row | `insert-comment-with-quote-before-values`, `insert-values-comment-with-quote-after-semicolon`, `insert-select-quote-in-name-and-comment` |
 
-Between the rows, a `--` comment and a block comment that does not nest may hold anything:
+In these places between the rows, a server read a `--` comment and a block comment that does not nest as the splitter does, whatever they held:
 
 | The text | What the server did | Probes |
 | --- | --- | --- |
@@ -283,9 +308,11 @@ Between the rows, a `--` comment and a block comment that does not nest may hold
 | A `--` comment with a `;` or a `'`, after the last row | Stored every row | `values-dash-comment-after-row`, `values-dash-comment-quote-after-last-row` |
 | A block comment with a `;`, a `'`, both or neither, before the first row or between the rows | Stored every row | `values-block-comment-{between-rows,semicolon,quote-between-rows,marks-before-rows}`, `dynamic-block-comment-marks-between-rows` |
 
+Rule 5b still refuses each of these texts whose data holds a `;` other than the one that ends the statement, because the splitter does not know the column.
+
 ### Text between the rows that the server refuses
 
-These shapes have no rule either, because the server stores nothing.
+The server stored nothing for these. Rule 5b refuses the ones that hold a `;`.
 
 | The text | What the server did | Probes |
 | --- | --- | --- |
@@ -293,78 +320,40 @@ These shapes have no rule either, because the server stores nothing.
 | A `//` or a `#` comment | Code 27, the data cannot be parsed | `values-{slash,hash}-comment`, `values-{slash,hash}-comment-{semicolon,marks-between-rows}` |
 | A comma after a comment that follows a row | Code 27: it takes no comma there | `values-dash-comment-semicolon-then-row`, `dynamic-dash-comment-after-row-then-comma` |
 | A heredoc, a quoted name or a typographic string | Code 27 | `values-{heredoc,backtick-name,double-quote-name,typographic-string,typographic-name}-marks-between-rows` |
-| A block comment that nests and holds neither mark | Code 27 | `values-nested-block-comment-without-marks`, `swallow-nested-block-comment-then-heredoc` |
+| A block comment that nests and holds neither a `;` nor a `'` | Code 27 | `values-nested-block-comment-without-marks`, `swallow-nested-block-comment-then-heredoc` |
 
-### Rule 5b: a semicolon
+### The way around
 
-In the first two rows, the server stored one row and ignored the rest, such as `; SELECT 2; (`. Without this rule, the splitter would take each whole text as one statement.
-
-| The text | What the server did | Probes |
-| --- | --- | --- |
-| A `;` in a quoted name, a `--` comment, a heredoc or a typographic string inside the brackets of a `Dynamic` value | Read the opening mark as plain text, ended the value at its bracket, and stopped at the `;` | `swallow-dynamic-{double-quote-name,backtick-name,dash-comment,heredoc,typographic-string,typographic-name}` |
-| A `;` in a block comment that nests, between the rows | Ended the comment at the first `*/`, and stopped at the `;` | `swallow-nested-block-comment`, `swallow-nested-block-comment-dynamic` |
-| A heredoc or a typographic string with a `;` as a whole value | Stored the text in it. Refused all the same, because the splitter does not know the column | `values-typographic-string`, `values-heredoc-{empty-tag,tag}`, `dynamic-typographic-string`, `dynamic-heredoc` |
-| `(["a;b"])` in a `Dynamic` column | Stored `["a;b"]` as plain text | `dynamic-double-quote-name-inside-brackets` |
-| `([; -- ])` in a `Dynamic` column. The splitter would end the statement inside the value | Stored `[; -- ]` | `values-semicolon-inside-brackets` |
-
-### Rule 5c: a string followed by a word
+What the server did with a hex escape in a `'` string, which is the way around rule 5b:
 
 | The text | What the server did | Probes |
 | --- | --- | --- |
-| `('2020'01-01'); SELECT 2; SELECT '` in a `Date` column, which would be one statement without this rule | Stored 2020-01-01, and ignored the rest | `swallow-date-quote-delimiter` |
-| A string directly followed by a letter, a digit, `_`, `$` or a heredoc, in a `String` column | Code 62 | `string-followed-by-*` |
-
-No SQL literal is written this way, so the rule costs an author nothing.
-
-### Rule 5d: an incomplete escape
-
-| The text | What the server did | Probes |
-| --- | --- | --- |
-| `('\x'), ('); SELECT 2; (')`, which would be one statement without this rule | Took the `'` after `\x` as part of the escape. Stored one row, and ignored the rest | `swallow-hex-escape` |
-| `('\x'), ('), ('b')` | Stored two rows, the second one `b` | `values-hex-escape-swallows-quote` |
-| The same in a `Dynamic` column | Code 62 | `dynamic-incomplete-hex-escape-swallows-quote` |
-| `('\x'), ('a')` and `('\x4')` in a `String` column | Code 62: it cannot parse the value | `values-incomplete-hex-escape`, `values-incomplete-hex-escape-one-digit` |
-| `(['\x'])` in a `Dynamic` column | Kept `\x` as it is written. Refused all the same, because the splitter does not know the column | `dynamic-escape-inside-brackets` |
 | `\x` with two digits | The character. `'a\x3Bb'` is the text `a;b` | `values-hex-escape`, `values-hex-escape-two`, `values-hex-escaped-semicolon` |
 | `\\x`, an escaped backslash and an `x` | A backslash and an `x` | `values-escaped-backslash-then-x` |
-| `\X` | No hex escape. The string ends where the splitter ends it | `values-uppercase-escape`, `values-uppercase-escape-semicolon-in-string`, `values-uppercase-escape-does-not-swallow` |
+| `\X` | No hex escape. Stored `\X41` as it is written, so the escape needs a lowercase `x` | `values-uppercase-escape` |
 
-### Rule 5e: a quote
+### Text with no ; that a server reads otherwise
 
-In a `Dynamic` value in brackets, the server reads a `'` as the start of a string, also inside a token that is a name, a comment, a heredoc or a typographic string for the splitter. The two then pair the later quotes differently.
+These texts hold no `;` except the one that ends the statement, if there is one, so rule 5b does not refuse them. A server reads each of them otherwise than the splitter does.
 
 | The text | What the server did | Probes |
 | --- | --- | --- |
-| `(["'"]), (']); SELECT 2; ')`, which would be one statement without this rule | Stored one row, `["'"]), (']`, and ignored the rest | `swallow-dynamic-quote-in-double-quote-name` |
-| The same through a backtick name, a `--` comment, a heredoc, a typographic string and a typographic name | Stored one row, and ignored the rest | `swallow-dynamic-quote-in-{backtick-name,dash-comment,heredoc,typographic-string,typographic-name}` |
-| ``([`]), ('x') -- `; SELECT 2``, and the same with `"`. The splitter reads a name that runs over the rows and holds the `'` of `'x'` | Read a `--` comment there. Stored two rows, and ignored the rest | `dynamic-{backtick,double-quote}-inside-brackets-then-comment` |
-| A block comment that nests, between the rows, with the row `('m2')` in its outer part | Ended the comment at the first `*/`. Stored `m1` and `m2` | `values-block-comment-nested` |
+| `INSERT INTO d VALUES (["]), -- "]), ('z')`. The splitter reads the quoted name `"]), -- "` where the server reads a `--` comment after the first row | Stored `["]` and answered 200, so the row `('z')` was lost without a message | `dynamic-double-quote-then-comment-between-rows` |
+| A block comment that nests, between the rows, with the row `('m2')` in its outer part | Ended the comment at the first `*/`. Stored `m1` and `m2`, so a row that the splitter reads inside the comment was stored | `values-block-comment-nested` |
+| A heredoc, a typographic string, a typographic name, a `--` comment or a backtick name that the splitter reads as one token over three rows, as in ``([`]), ('x'), ([`])`` | Read the opening mark as raw text in its value. Stored three rows, `('x')` among them | `dynamic-{heredoc,typographic-string,typographic-name,dash-comment,backtick}-inside-brackets` |
+| `('\x'), ('), ('b')` in a `String` column | Took the `'` after `\x` into the escape and stored two rows, the second one `b`. The splitter refuses the text with `unclosed-string`, because its last string is not closed | `values-hex-escape-swallows-quote` |
 
-Five more texts show the same raw reading with no tail ignored. In each, the splitter reads one token that runs over three rows and holds the `'` of the middle one, `'x'`. The server stored three rows.
+One more text, whose only `;` ends the statement for the splitter, is read differently because of the brackets, and rule 5a refuses it. In `dynamic-mixed-brackets-then-comment`, the server stored one row, `[)) -- '` with `']` on the next line, and read `; SELECT 2` inside a comment. The splitter counts `([))` as a closed row, so it reads a comment after it, then the string `'])  -- '`, and cuts at the `;`. A statement follows, so the file is refused.
 
-| The token that the splitter reads | Probe |
-| --- | --- |
-| A heredoc, `([$$]), ('x'), ([$$])` | `dynamic-heredoc-inside-brackets` |
-| A typographic string, `([‘]), ('x'), ([’])` | `dynamic-typographic-string-inside-brackets` |
-| A typographic name, `([“]), ('x'), ([”])` | `dynamic-typographic-name-inside-brackets` |
-| A `--` comment, `([1, -- ]), ('x'), ([`, with `2])` on the next line | `dynamic-dash-comment-inside-brackets` |
-| A backtick name, ``([`]), ('x'), ([`])`` | `dynamic-backtick-inside-brackets` |
+A column type whose reader was not captured can read the data otherwise too, and by rule 5a nothing runs after the data that the author did not write as a statement.
 
-Without brackets of its own, the value is no raw text, and the server refused the same idea: a heredoc that fills a row, and a `--` comment after a word (`dynamic-heredoc-fills-row`, `dynamic-dash-comment-after-word`: code 62).
+### Text with no ; that a server refuses
 
-### Shapes without a rule
-
-Rules 5b to 5e close the direction in which a server stops early and silently ignores a tail, but only for the shapes above. A column type whose reader was not captured can still stop at a `;` that the splitter reads inside a token.
-
-**Two known shapes have no rule.** In the first, the splitter counts `(`, `[` and `{` together, and a `Dynamic` column counts only the kind of bracket that its value starts with. `INSERT INTO d VALUES ([)) -- ]); SELECT 2; ('x')` is one statement for the splitter, with a comment after the rows. The server stored one row, `[)) -- ]`, and ignored the rest. The same happens with a block comment (`swallow-dynamic-bracket-mismatch-then-{dash,block}-comment`). The ignored text is a comment for the splitter, and by rule 5a no statement may follow it.
-
-In the second, `INSERT INTO d VALUES (["]), -- "]), ('z')`, the splitter reads the quoted name `"]), -- "` where the server reads a `--` comment after the first row. The splitter accepts the text. The server stored `["]` and answered 200, so the row `('z')` was lost without a message (`dynamic-double-quote-then-comment-between-rows`).
-
-One more text is read differently because of the brackets, and rule 5a refuses it. In `dynamic-mixed-brackets-then-comment`, the server stored one row, `[)) -- '` with `']` on the next line, and read `; SELECT 2` inside a comment. The splitter counts `([))` as a closed row, so it reads a comment after it, then the string `'])  -- '`, and cuts at the `;`. A statement follows, so the file is refused.
-
-**Counterexamples.** These texts are close to the refused shapes, and the server refused them, so they led to no rule of their own.
-
-| The text | What the server did | What the splitter does | Probes |
-| --- | --- | --- | --- |
-| `(["'"]), ('); SELECT 2; ')`, and the same with backticks | Code 47, an unknown name | Rule 5e, for the `'` in the name | `counterexample-{double-quote,backtick}-name-then-string` |
-| `('a') /* x /* y */ ($$; SELECT 2; $$) */` | Code 27, the data cannot be parsed | Rule 5b, for the `;` in the comment | `counterexample-nested-block-comment-heredoc` |
+| The text | What the server did | Probes |
+| --- | --- | --- |
+| A string directly followed by a letter, a digit, `_`, `$` or a heredoc, in a `String` column | Code 62 | `string-followed-by-{letter,digit,underscore,dollar,heredoc}` |
+| `('\x'), ('a')` and `('\x4')` in a `String` column | Code 62: it cannot parse the value | `values-incomplete-hex-escape`, `values-incomplete-hex-escape-one-digit` |
+| `('\x'), ('), ('b')` in a `Dynamic` column | Code 62 | `dynamic-incomplete-hex-escape-swallows-quote` |
+| `('\X'), ('), ('b')` | Code 62. `\X` is no escape, so the string ends where the splitter ends it | `values-uppercase-escape-does-not-swallow` |
+| A heredoc that fills a row, and a `--` comment after a word, in a `Dynamic` column | Code 62 | `dynamic-heredoc-fills-row`, `dynamic-dash-comment-after-word` |
+| The text of `values-block-comment-nested` after `SETTINGS VALUES` | Code 62 | `insert-settings-values-as-name` |

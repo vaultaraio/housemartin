@@ -164,14 +164,14 @@ The characters of `unexpected-character` are a `#` that is not followed by a spa
 
 ### The rules for INSERT
 
-The splitter cannot find where the data of an INSERT ends, because a `;` in it can be data. So it [refuses data after `FORMAT`](adr/0024-data-after-format-is-refused.md) (rules 1 to 4), and allows data after `VALUES` only at the end of the text (rule 5).
+The splitter cannot find where the data of an INSERT ends, because a `;` in it can be data. So it [refuses data after `FORMAT`](adr/0024-data-after-format-is-refused.md) (rules 1 to 4), and [allows data after `VALUES`](adr/0032-data-after-values-ends-its-section.md) only at the end of the text, with no `;` in it but the one that ends it (rule 5).
 
 - The *next* token is the next significant token. *Directly* means with nothing between, not even white space.
 - The *depth* is a counter that each `(`, `[` and `{` raises by one and each `)`, `]` and `}` lowers by one. It starts at zero in each statement and never goes below zero.
 - A *group* is an opening bracket and every token after it, up to and including the one that brings the depth back to its value before the opening, or up to the end of the statement.
 - A *name* is a word or a quoted name, not a number. A keyword such as `INSERT` is a word in any ASCII letter case, never a quoted name.
 
-The first problem met is the error. A token is checked after the lexer has read it, so a lexical error in it or before it comes first. Only rule 3 looks ahead of the lexer. When one token breaks rule 5 (5a to 5e) and another rule at once, the problem of rule 5 is the error.
+The first problem met is the error. A token is checked after the lexer has read it, so a lexical error in it or before it comes first. Only rule 3 looks ahead of the lexer. When one token breaks rule 5 (5a or 5b) and another rule at once, the problem of rule 5 is the error.
 
 ### Data after FORMAT
 
@@ -213,35 +213,15 @@ Why: a server reads the data by the type of each column, which the splitter does
 
 **For features that send statements:** the last statement can still end inside a value, as `VALUES ([))` does in `VALUES ([)); -- ])`. A server that parses before it answers refuses it. For asynchronous inserts that do not wait, and for an INSERT after `EXPLAIN AST`, `EXPLAIN SYNTAX` or `EXPLAIN PIPELINE`, it answers success, because it has not parsed the data.
 
-### Rules 5b to 5e: what the data after VALUES may hold
+### Rule 5b: a semicolon in the data after VALUES
 
-A server can read this data differently from the splitter, stop at a `;` that the splitter reads inside a token, and silently ignore the rest. These rules refuse the captured shapes, except the two at the end.
+**Rule 5b, `semicolon-in-values`.** In the data after `VALUES`, the only `;` allowed is the semicolon token at depth 0 that ends the statement. Every other `;` is refused, at the line where its token starts: a `;` in a string, a typographic string, a quoted name, a comment of any kind or a heredoc, and a semicolon token at depth 1 or more.
 
-A token is *inside brackets* when the depth is 1 or more where it starts, as all the data of an INSERT in parentheses is. Otherwise it is *between the rows*, which includes before the first row and after the last one.
+Why: a server reads the data by the type of each column, which the splitter does not know. A server was seen to stop at a `;` that the splitter read inside a token, and to ignore the rest of the text without a message. With no `;` in the data, a server cannot end the data early at one.
 
-| Token | Inside brackets | Between the rows |
-| --- | --- | --- |
-| A `'` string | any text, within rules 5c and 5d | the same |
-| A line comment, or a block comment with no other `/*` in it | no `;` and no `'` | any text |
-| A block comment with another `/*` in it | no `;` and no `'` | no `;` and no `'` |
-| A quoted name, a heredoc or a typographic string | no `;` and no `'` | any text, but a server refuses it |
-| A semicolon token | refused | ends the statement |
+The way around: write a semicolon in a value as `\x3B` in a `'` string, as in `'a\x3Bb'`, which a `String` column stores as `a;b`. Put a comment that holds a `;` before the INSERT, and close every bracket before the `;` that ends the statement. An `INSERT ... SELECT` holds no data after `VALUES` unless it uses the word `VALUES`.
 
-- **Rule 5b, `semicolon-in-values`.** A `;` where the table allows none is refused, at the line where its token starts.
-- **Rule 5c, `string-followed-by-word`.** A `'` string directly followed by a word, a number or a heredoc is refused, at the line where the string starts. The error is found when the lexer has read that token: after a lexical error in it, before an error of rule 5b or 5e in it. A `Date` column reads `'2020'01-01'` as a date, and then pairs later quotes differently from the splitter.
-- **Rule 5d, `escape-in-values`.** A `'` string that holds `\x` without two hexadecimal digits directly after it is refused, at the line where the string starts. A server takes the next two bytes whatever they are, a closing quote included. `\X` and an escaped backslash before an `x`, `\\x`, are allowed.
-- **Rule 5e, `quote-in-values`.** A `'` where the table allows none is refused, at the line where its token starts. If the token holds a `;` too, rule 5b gives the error. A `Dynamic` column reads `VALUES (["'"]), (']); SELECT 2; ')` as one row, `["'"]), (']`, and ignores the rest.
-
-| Refused with | The text | What to write instead |
-| --- | --- | --- |
-| 5b, 5e | A comment inside brackets with a `;` or a `'` in it | The comment before the INSERT |
-| 5b, 5e | A quoted name, a heredoc or a typographic string inside brackets with a `;` or a `'` in it, as in `($$a;b$$)` | A `'` string, with each `'` in it doubled |
-| 5b, 5e | A block comment with another `/*` in it, and a `;` or a `'` | The comment before the INSERT |
-| 5b | A semicolon token inside brackets | Every bracket closed before the `;`, or the value as a `'` string |
-| 5c | `'2020'01-01'` | One string for each value, as in `'2020-01-01'` |
-| 5d | `'\x'` or `'\x4'` | Two digits, as in `'\x41'`, or `'\\x'` for a backslash and an `x` |
-
-**These rules close only captured shapes, and two known shapes have no rule.** In `VALUES ([)) -- ]); SELECT 2; ('x')` the splitter reads a comment where the server reads the end of the value, because the splitter counts every kind of bracket, and a `Dynamic` column only the kind that opened its value. In `VALUES (["]), -- "]), ('z')` the splitter reads a quoted name where the server reads a comment. A server can then silently ignore a tail or a row, but by rule 5a nothing runs that the author did not write as a statement.
+What the rule does not cover: it does not make a server read the data as the splitter does. Known shapes with no `;` in them are still read otherwise, so a row can be lost or added, as in these two. In `VALUES (["]), -- "]), ('z')`, a `Dynamic` column reads a comment where the splitter reads a quoted name, and the row `('z')` is lost. In `VALUES ('m1') /* x /* y */ ('m2') -- */`, a server ends the comment at the first `*/` and stores the row `('m2')`, which the splitter reads inside the comment. By rule 5a, nothing runs after such data that the author did not write as a statement.
 
 ## The settings file
 
@@ -302,10 +282,7 @@ Each error has a stable kind name. A program that must tell errors apart uses th
 | `ambiguous-number-end` | A number is directly followed by `--` or `$`, a number that ends in an exponent letter is directly followed by a sign that no digit follows, or a number that starts with a `.` is directly followed by a letter | `file`, `line` |
 | `insert-format-data` | An INSERT carries data after `FORMAT`, or calls `input` | `file`, `line` |
 | `statement-after-values` | A statement follows an INSERT that holds data after `VALUES` | `file`, `line` (the first token of the statement that follows) |
-| `semicolon-in-values` | In the data after `VALUES`, a `;` inside brackets (also in a comment, a quoted name, a heredoc or a typographic string there), or inside a block comment that holds another `/*` | `file`, `line` |
-| `quote-in-values` | In the data after `VALUES`, a `'` inside a comment, a quoted name, a heredoc or a typographic string inside brackets, or inside a block comment that holds another `/*` | `file`, `line` |
-| `string-followed-by-word` | A `'` string in the data after `VALUES` is directly followed by a letter, a digit, `_` or `$` | `file`, `line` |
-| `escape-in-values` | A `'` string in the data after `VALUES` holds `\x` without two hexadecimal digits after it | `file`, `line` |
+| `semicolon-in-values` | In the data after `VALUES`, a `;` other than the one that ends the statement: in a string, a quoted name, a comment or a heredoc, or a semicolon token at depth 1 or more | `file`, `line` |
 | `duplicate-version` | Two or more migrations have the same version | `version`, `files` |
 | `version-gap` | With counter numbering, a version is missing | `missing` |
 
