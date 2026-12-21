@@ -3,21 +3,24 @@
     "migrations": [
       {
         "file": "0001_a.sql",
-        "statements": [
+        "up": [
           "INSERT INTO t VALUES (1, 'a\\x3Bb'), (2, 'c')"
-        ]
+        ],
+        "down": "irreversible"
       },
       {
         "file": "0002_b.sql",
-        "statements": [
+        "up": [
           "INSERT INTO t (a, b) VALUES (3, 'd')"
-        ]
+        ],
+        "down": "irreversible"
       },
       {
         "file": "0003_c.sql",
-        "statements": [
+        "up": [
           "insert into t values (4)"
-        ]
+        ],
+        "down": "irreversible"
       }
     ]
   }

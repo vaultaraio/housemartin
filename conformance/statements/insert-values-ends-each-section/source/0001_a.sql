@@ -1,0 +1,5 @@
+SELECT 1;
+INSERT INTO t VALUES (1), (2);
+-- housemartin:down
+ALTER TABLE t DELETE WHERE x = 1;
+INSERT INTO t VALUES (3);

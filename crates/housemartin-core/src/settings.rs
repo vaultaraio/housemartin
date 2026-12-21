@@ -35,7 +35,8 @@ impl Settings {
         self.numbering
     }
 
-    /// Whether each migration may hold only one statement. Reading this setting does not enforce it.
+    /// Whether the up and the down of a migration may each hold only one statement. When this is
+    /// true, reading a source refuses a second statement in either one.
     #[must_use]
     pub fn one_statement_per_migration(&self) -> bool {
         self.one_statement_per_migration

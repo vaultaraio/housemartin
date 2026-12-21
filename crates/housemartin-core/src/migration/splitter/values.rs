@@ -1,9 +1,10 @@
 //! The rules for the data after `VALUES`. A server reads that data by the type of each column,
 //! which the splitter cannot know. So these rules find where the data starts, because no statement
-//! may follow it, and refuse every `;` in it but the one that ends the statement.
+//! may follow it in its section, and refuse every `;` in it but the one that ends the statement.
 
-use super::problem::{Problem, ProblemKind};
+use super::problem::Problem;
 use super::token::{Token, TokenKind};
+use crate::error::TextProblem;
 
 /// The rules for the data after `VALUES` in one statement. Give it every token of the statement in
 /// order, the semicolon that ends it included, then call [`ValuesRules::finish`].
@@ -33,7 +34,7 @@ impl ValuesRules {
     }
 
     /// Ends the statement and starts over for the next one. Tells whether the statement held data
-    /// after `VALUES`, in which case no statement may follow it.
+    /// after `VALUES`, in which case no statement may follow it in its section.
     pub(super) fn finish(&mut self) -> bool {
         core::mem::take(self).has_data
     }
@@ -47,10 +48,7 @@ impl ValuesRules {
             _ => token.text(text).contains(';'),
         };
         if is_refused {
-            return Err(Problem {
-                kind: ProblemKind::SemicolonInValues,
-                line: token.line,
-            });
+            return Err(TextProblem::SemicolonInValues.on_line(token.line));
         }
         Ok(())
     }

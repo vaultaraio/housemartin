@@ -1,13 +1,14 @@
 //! The ways reading a source can fail. Each has a stable kind name that every implementation shares.
 
+use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 /// Why a source cannot be read.
 ///
 /// The text of a message is for people and may change. [`SourceError::kind`] is the error's
-/// stable name in the format, so a program that must tell errors apart matches on the variant or
-/// on the kind.
+/// stable name in the format, so a program that must tell errors apart matches on the variant, and
+/// for [`SourceError::BadText`] on its `problem` too, or on the kind.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SourceError {
     /// `housemartin.toml` is not UTF-8 text, or it is not valid TOML.
@@ -98,103 +99,16 @@ pub enum SourceError {
         /// The file name as given.
         file: String,
     },
-    /// A string opened with `'` or `‘` is never closed.
-    #[error(
-        "migration file `{file}` has a string opened on line {line} that is never closed; add the closing quote"
-    )]
-    UnclosedString {
+    /// The text of a migration breaks a rule of the format, and `problem` says which one.
+    #[error("migration file `{file}` {}", .problem.message(*line))]
+    BadText {
         /// The file name as given.
         file: String,
-        /// The line of the opening quote.
+        /// The line that the problem is on, counted from 1. Each [`TextProblem`] says which line
+        /// that is.
         line: usize,
-    },
-    /// A name opened with a backtick, `"` or `“` is never closed.
-    #[error(
-        "migration file `{file}` has a quoted name opened on line {line} that is never closed; add the closing quote"
-    )]
-    UnclosedQuotedName {
-        /// The file name as given.
-        file: String,
-        /// The line of the opening quote.
-        line: usize,
-    },
-    /// A `/*` comment is never closed, counting the comments inside it.
-    #[error(
-        "migration file `{file}` has a `/*` comment opened on line {line} that is never closed; add `*/`, and one more `*/` for each `/*` inside it"
-    )]
-    UnclosedBlockComment {
-        /// The file name as given.
-        file: String,
-        /// The line of the opening `/*`.
-        line: usize,
-    },
-    /// An opening tag such as `$tag$` has no matching closing tag after it.
-    #[error(
-        "migration file `{file}` has a heredoc tag such as `$tag$` or `$$` on line {line} with no matching tag after it; repeat the tag exactly, letter case included, or remove the `$`"
-    )]
-    UnclosedHeredoc {
-        /// The file name as given.
-        file: String,
-        /// The line of the opening tag.
-        line: usize,
-    },
-    /// A character that ClickHouse cannot read stands outside a string, a quoted name, a comment
-    /// and a heredoc.
-    #[error(
-        "migration file `{file}` has the character U+{:04X} on line {line}, which ClickHouse cannot read there; remove it or write it inside a string or a comment (a `#` starts a comment only before a space or `!`)",
-        u32::from(*.character)
-    )]
-    UnexpectedCharacter {
-        /// The file name as given.
-        file: String,
-        /// The line of the character.
-        line: usize,
-        /// The character itself.
-        character: char,
-    },
-    /// A number is directly followed by `--` or by `$`, a number that starts with a `.` is directly
-    /// followed by a letter, as in `.5VALUES`, or the sign after an exponent letter is not directly
-    /// followed by a digit, as in `1e-a`.
-    #[error(
-        "migration file `{file}` has a number on line {line} that runs into what follows it, as in `1--2`, `1$a`, `.5a` or `1e-a`; write a space after the number"
-    )]
-    AmbiguousNumberEnd {
-        /// The file name as given.
-        file: String,
-        /// The line where the number starts.
-        line: usize,
-    },
-    /// An `INSERT` carries data after `FORMAT`, or calls `input`.
-    #[error(
-        "migration file `{file}` has data after the FORMAT of an INSERT, or a call to input, on line {line}; write the rows as INSERT ... VALUES or INSERT ... SELECT, and keep a comment or SETTINGS before FORMAT"
-    )]
-    InsertFormatData {
-        /// The file name as given.
-        file: String,
-        /// The line of the data, of the call to `input`, or of a `FORMAT` that nothing follows.
-        line: usize,
-    },
-    /// A statement follows an `INSERT` that holds data after `VALUES`.
-    #[error(
-        "migration file `{file}` has a statement on line {line} after an INSERT that holds data after VALUES; put the INSERT last, move what follows into the next migration, or write the insert as INSERT ... SELECT without the word VALUES"
-    )]
-    StatementAfterValues {
-        /// The file name as given.
-        file: String,
-        /// The line of the first token of the statement that follows.
-        line: usize,
-    },
-    /// The data after `VALUES` holds a `;` other than the one that ends the statement: in a string,
-    /// a quoted name, a comment or a heredoc, or as a semicolon token inside brackets.
-    #[error(
-        "migration file `{file}` has a semicolon in the data after VALUES on line {line} that does not end the statement; write a semicolon inside a value as `\\x3B` in a string with `'`"
-    )]
-    SemicolonInValues {
-        /// The file name as given.
-        file: String,
-        /// The line where the comment, name, heredoc or string that holds the semicolon starts, or
-        /// of the semicolon itself.
-        line: usize,
+        /// What is wrong there.
+        problem: TextProblem,
     },
     /// Two or more migration files have the same version.
     #[error("version {version} is used by more than one migration file: {}", .files.join(", "))]
@@ -231,17 +145,149 @@ impl SourceError {
             Self::VersionZero { .. } => "version-zero",
             Self::VersionTooLarge { .. } => "version-too-large",
             Self::MigrationNotUtf8 { .. } => "migration-not-utf8",
-            Self::UnclosedString { .. } => "unclosed-string",
-            Self::UnclosedQuotedName { .. } => "unclosed-quoted-name",
-            Self::UnclosedBlockComment { .. } => "unclosed-block-comment",
-            Self::UnclosedHeredoc { .. } => "unclosed-heredoc",
-            Self::UnexpectedCharacter { .. } => "unexpected-character",
-            Self::AmbiguousNumberEnd { .. } => "ambiguous-number-end",
-            Self::InsertFormatData { .. } => "insert-format-data",
-            Self::StatementAfterValues { .. } => "statement-after-values",
-            Self::SemicolonInValues { .. } => "semicolon-in-values",
+            Self::BadText { problem, .. } => problem.kind(),
             Self::DuplicateVersion { .. } => "duplicate-version",
             Self::VersionGap { .. } => "version-gap",
+        }
+    }
+}
+
+/// What is wrong in the text of a migration, and which line [`SourceError::BadText`] gives for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TextProblem {
+    /// A string opened with `'` or `‘` is never closed. The line is that of the opening quote.
+    UnclosedString,
+    /// A name opened with a backtick, `"` or `“` is never closed. The line is that of the opening
+    /// quote.
+    UnclosedQuotedName,
+    /// A `/*` comment is never closed, counting the comments inside it. The line is that of the
+    /// opening `/*`.
+    UnclosedBlockComment,
+    /// An opening tag such as `$tag$` has no matching closing tag after it. The line is that of the
+    /// opening tag.
+    UnclosedHeredoc,
+    /// A character that ClickHouse cannot read stands outside a string, a quoted name, a comment
+    /// and a heredoc. The line is that of the character.
+    UnexpectedCharacter {
+        /// The character itself.
+        character: char,
+    },
+    /// A number is directly followed by `--` or by `$`, a number that starts with a `.` is directly
+    /// followed by a letter, as in `.5VALUES`, or the sign after an exponent letter is not directly
+    /// followed by a digit, as in `1e-a`. The line is where the number starts.
+    AmbiguousNumberEnd,
+    /// An `INSERT` carries data after `FORMAT`, or calls `input`. The line is that of the data, of
+    /// the call to `input`, or of a `FORMAT` that nothing follows.
+    InsertFormatData,
+    /// A statement follows an `INSERT` that holds data after `VALUES`, in the same section. The
+    /// line is that of the first token of the statement that follows.
+    StatementAfterValues,
+    /// The data after `VALUES` holds a `;` other than the one that ends the statement: in a
+    /// string, a quoted name, a comment or a heredoc, or as a semicolon token inside brackets. The
+    /// line is where the comment, name, heredoc or string that holds the semicolon starts, or that
+    /// of the semicolon itself.
+    SemicolonInValues,
+    /// A migration has no marker line, so its text does not say where the up ends or that there is
+    /// no down. The line is the last one of the text, where a marker would be written.
+    MissingMarker,
+    /// A comment holds `housemartin:` but is not exactly a marker alone on its line. The line is
+    /// where the comment starts.
+    BadMarker,
+    /// A migration has a second marker. The line is that of the second marker.
+    DuplicateMarker,
+    /// A marker stands inside a statement, which no semicolon has ended yet. The line is that of
+    /// the marker.
+    MarkerInStatement,
+    /// No statement stands before the first marker. The line is that of the marker.
+    EmptyUp,
+    /// No statement follows `-- housemartin:down`. The line is that of the marker.
+    EmptyDown,
+    /// A statement follows `-- housemartin:irreversible`. The line is that of the first token of
+    /// the statement.
+    StatementAfterIrreversible,
+    /// With `one_statement_per_migration`, the up or the down holds a second statement. The line is
+    /// that of the first token of the second statement.
+    SecondStatement,
+}
+
+impl TextProblem {
+    fn kind(self) -> &'static str {
+        match self {
+            Self::UnclosedString => "unclosed-string",
+            Self::UnclosedQuotedName => "unclosed-quoted-name",
+            Self::UnclosedBlockComment => "unclosed-block-comment",
+            Self::UnclosedHeredoc => "unclosed-heredoc",
+            Self::UnexpectedCharacter { .. } => "unexpected-character",
+            Self::AmbiguousNumberEnd => "ambiguous-number-end",
+            Self::InsertFormatData => "insert-format-data",
+            Self::StatementAfterValues => "statement-after-values",
+            Self::SemicolonInValues => "semicolon-in-values",
+            Self::MissingMarker => "missing-marker",
+            Self::BadMarker => "bad-marker",
+            Self::DuplicateMarker => "duplicate-marker",
+            Self::MarkerInStatement => "marker-in-statement",
+            Self::EmptyUp => "empty-up",
+            Self::EmptyDown => "empty-down",
+            Self::StatementAfterIrreversible => "statement-after-irreversible",
+            Self::SecondStatement => "second-statement",
+        }
+    }
+
+    /// What the message of the error says after the name of the file.
+    fn message(self, line: usize) -> String {
+        match self {
+            Self::UnclosedString => format!(
+                "has a string opened on line {line} that is never closed; add the closing quote"
+            ),
+            Self::UnclosedQuotedName => format!(
+                "has a quoted name opened on line {line} that is never closed; add the closing quote"
+            ),
+            Self::UnclosedBlockComment => format!(
+                "has a `/*` comment opened on line {line} that is never closed; add `*/`, and one more `*/` for each `/*` inside it"
+            ),
+            Self::UnclosedHeredoc => format!(
+                "has a heredoc tag such as `$tag$` or `$$` on line {line} with no matching tag after it; repeat the tag exactly, letter case included, or remove the `$`"
+            ),
+            Self::UnexpectedCharacter { character } => format!(
+                "has the character U+{:04X} on line {line}, which ClickHouse cannot read there; remove it or write it inside a string or a comment (a `#` starts a comment only before a space or `!`)",
+                u32::from(character)
+            ),
+            Self::AmbiguousNumberEnd => format!(
+                "has a number on line {line} that runs into what follows it, as in `1--2`, `1$a`, `.5a` or `1e-a`; write a space after the number"
+            ),
+            Self::InsertFormatData => format!(
+                "has data after the FORMAT of an INSERT, or a call to input, on line {line}; write the rows as INSERT ... VALUES or INSERT ... SELECT, put SETTINGS before FORMAT, and put a comment or a marker after the semicolon that ends the statement"
+            ),
+            Self::StatementAfterValues => format!(
+                "has a statement on line {line} after an INSERT that holds data after VALUES; put the INSERT last in its section, move what follows into the next migration, or write the insert as INSERT ... SELECT without the word VALUES"
+            ),
+            Self::SemicolonInValues => format!(
+                "has a semicolon in the data after VALUES on line {line} that does not end the statement; write a semicolon inside a value as `\\x3B` in a string with `'`, put a comment that holds one before the INSERT, and close every bracket before the semicolon that ends the statement"
+            ),
+            Self::MissingMarker => format!(
+                "ends on line {line} without a marker; after the semicolon of the last up statement, add the line `-- housemartin:down` and the statements that undo the up, or the line `-- housemartin:irreversible`"
+            ),
+            Self::BadMarker => format!(
+                "has a comment that starts on line {line} and holds `housemartin:` but is not a marker; write exactly `-- housemartin:down` or `-- housemartin:irreversible`, alone on its line, or leave `housemartin:` out of the comment"
+            ),
+            Self::DuplicateMarker => format!(
+                "has a second marker on line {line}; keep one `-- housemartin:down` or one `-- housemartin:irreversible`"
+            ),
+            Self::MarkerInStatement => format!(
+                "has a marker on line {line} inside a statement; end the statement before it with a semicolon"
+            ),
+            Self::EmptyUp => format!(
+                "has no statement before the marker on line {line}; write the statements of the up before it"
+            ),
+            Self::EmptyDown => format!(
+                "has no statement after the marker on line {line}; write the statements that undo the up after it, or use `-- housemartin:irreversible`"
+            ),
+            Self::StatementAfterIrreversible => format!(
+                "has a statement on line {line} after `-- housemartin:irreversible`; move it before the marker, or write `-- housemartin:down` if it undoes the up"
+            ),
+            Self::SecondStatement => format!(
+                "has a second statement in one section on line {line}, and `one_statement_per_migration` is true in housemartin.toml; move it into a migration of its own"
+            ),
         }
     }
 }

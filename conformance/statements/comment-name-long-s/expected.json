@@ -1,0 +1,14 @@
+{
+  "ok": {
+    "migrations": [
+      {
+        "file": "0001_a.sql",
+        "up": [
+          "SELECT 1",
+          "-- houſemartin:down\nSELECT 2"
+        ],
+        "down": "irreversible"
+      }
+    ]
+  }
+}

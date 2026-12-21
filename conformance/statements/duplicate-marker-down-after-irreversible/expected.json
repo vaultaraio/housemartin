@@ -1,0 +1,7 @@
+{
+  "error": {
+    "kind": "duplicate-marker",
+    "file": "0001_a.sql",
+    "line": 3
+  }
+}

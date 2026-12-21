@@ -1,6 +1,6 @@
 # The captures
 
-What a real ClickHouse server did with the SQL texts behind the rules in [The statements of a migration](format.md#the-statements-of-a-migration). Each section below has the name of the section there. The rules are in [format.md](format.md) alone. This document is their evidence, and an implementation does not need it.
+What a real ClickHouse server did with the SQL texts behind the rules in [The statements of a migration](format.md#the-statements-of-a-migration). Each heading below has the name of a heading there. The rules are in [format.md](format.md) alone. This document is their evidence, and an implementation does not need it.
 
 ## How to read this document
 
@@ -238,11 +238,11 @@ What the server did with a statement after the data, in one request:
 - A `Dynamic` column reads a value in brackets as raw text, up to the matching bracket of its own kind. `INSERT INTO d VALUES ([)); SELECT 2; SELECT [1]])` is one row, `[)); SELECT 2; SELECT [1]]` (`bracket-field-holds-semicolons`). A splitter that cut at each `;` would make three statements of it. The server refuses the first of them, `INSERT INTO d VALUES ([))` (`bracket-field-first-piece`: code 62), but not when it answers before it parses. The next part would then run as a statement. The whole text, sent with asynchronous inserts that do not wait, was stored as one row (`async-insert-cut-then-statement`). After `EXPLAIN AST`, it was answered with 200 (`explain-insert-cut-then-statement`).
 - A `Date` column reads a `'` and a `;` between its parts as delimiters. `('2020'01-01')` stores 2020-01-01 (`date-quote-delimiter`), and `('2020'01;01'), ('2020'01;01')` stores two rows (`date-semicolon-delimiter`). The first part of a cut there, `('2020'01`, is refused (`date-semicolon-delimiter-first-piece`: code 62).
 
-A splitter that followed the reader of every column type would be a copy of the server. Rule 5a needs none of them. Nothing is sent after the data, whatever the wrapper, the settings and the types of the columns. The statements before the data hold neither data after `VALUES` nor data after `FORMAT`, so the lexer cuts them where the server does.
+A splitter that followed the reader of every column type would be a copy of the server. Rule 5a needs none of them. Nothing is sent after the data in its section, whatever the wrapper, the settings and the types of the columns. The statements before the data hold neither data after `VALUES` nor data after `FORMAT`, so the lexer cuts them where the server does.
 
 ### For features that send statements
 
-The last statement of a text can end inside a value that the server reads whole. In `INSERT INTO d VALUES ([)); -- ])` the splitter cuts at the `;`, and only a comment follows. So the runner sends `INSERT INTO d VALUES ([))`. These probes hold a value that is cut short like that one, `VALUES ([)`:
+The last statement of a section can end inside a value that the server reads whole. In `INSERT INTO d VALUES ([)); -- ])` the splitter cuts at the `;`, and only a comment follows. So the runner sends `INSERT INTO d VALUES ([))`. These probes hold a value that is cut short like that one, `VALUES ([)`:
 
 | How it was sent | What the server did | Probes |
 | --- | --- | --- |
@@ -345,7 +345,7 @@ These texts hold no `;` except the one that ends the statement, if there is one,
 
 One more text, whose only `;` ends the statement for the splitter, is read differently because of the brackets, and rule 5a refuses it. In `dynamic-mixed-brackets-then-comment`, the server stored one row, `[)) -- '` with `']` on the next line, and read `; SELECT 2` inside a comment. The splitter counts `([))` as a closed row, so it reads a comment after it, then the string `'])  -- '`, and cuts at the `;`. A statement follows, so the file is refused.
 
-A column type whose reader was not captured can read the data otherwise too, and by rule 5a nothing runs after the data that the author did not write as a statement.
+A column type whose reader was not captured can read the data otherwise too. [Rule 5a](format.md#data-after-values) says what still holds.
 
 ### Text with no ; that a server refuses
 

@@ -3,10 +3,11 @@
     "migrations": [
       {
         "file": "0001_a.sql",
-        "statements": [
+        "up": [
           "SELECT 'a\\\\'",
           "SELECT 2"
-        ]
+        ],
+        "down": "irreversible"
       }
     ]
   }

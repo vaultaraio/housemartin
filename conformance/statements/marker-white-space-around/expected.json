@@ -1,0 +1,24 @@
+{
+  "ok": {
+    "migrations": [
+      {
+        "file": "0001_a.sql",
+        "up": [
+          "SELECT 1"
+        ],
+        "down": {
+          "statements": [
+            "SELECT 2"
+          ]
+        }
+      },
+      {
+        "file": "0002_b.sql",
+        "up": [
+          "SELECT 3"
+        ],
+        "down": "irreversible"
+      }
+    ]
+  }
+}

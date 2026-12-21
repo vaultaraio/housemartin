@@ -3,8 +3,9 @@
 
 use std::collections::BTreeSet;
 
+use housemartin_core::{SourceError, TextProblem};
+
 use super::files::ServerToken;
-use crate::conformance::expected::ExpectedError;
 
 /// The file name that a probe's source has, as the probes' expectations name it.
 pub(super) const PROBE_FILE: &str = "0001_probe.sql";
@@ -124,7 +125,7 @@ pub(super) fn has_refused_literal(sql: &str, tokens: &[ServerToken]) -> bool {
 
 /// The error that the splitter must give, if the server's tokens hold an error token that the
 /// splitter refuses. The first such token decides.
-fn first_error(sql: &str, tokens: &[ServerToken]) -> Option<ExpectedError> {
+fn first_error(sql: &str, tokens: &[ServerToken]) -> Option<SourceError> {
     for token in tokens {
         if class_of(&token.kind) != Some(Class::Error) {
             continue;
@@ -132,27 +133,28 @@ fn first_error(sql: &str, tokens: &[ServerToken]) -> Option<ExpectedError> {
         let Some(character) = sql.get(token.begin..).and_then(|rest| rest.chars().next()) else {
             continue;
         };
-        let file = PROBE_FILE.to_string();
         let line = 1 + sql[..token.begin].matches('\n').count();
-        return match character {
-            '\'' | '\u{2018}' => Some(ExpectedError::UnclosedString { file, line }),
-            '`' | '"' | '\u{201c}' => Some(ExpectedError::UnclosedQuotedName { file, line }),
-            '/' => Some(ExpectedError::UnclosedBlockComment { file, line }),
-            '#' => Some(unexpected(file, line, character)),
+        let problem = match character {
+            '\'' | '\u{2018}' => TextProblem::UnclosedString,
+            '`' | '"' | '\u{201c}' => TextProblem::UnclosedQuotedName,
+            '/' => TextProblem::UnclosedBlockComment,
+            '#' => TextProblem::UnexpectedCharacter { character },
             character if character.is_ascii_control() || !character.is_ascii() => {
-                Some(unexpected(file, line, character))
+                TextProblem::UnexpectedCharacter { character }
             }
             _ => continue,
         };
+        return Some(error_in_probe(line, problem));
     }
     None
 }
 
-fn unexpected(file: String, line: usize, character: char) -> ExpectedError {
-    ExpectedError::UnexpectedCharacter {
-        file,
+/// The error that the splitter gives for a problem in the SQL of a probe.
+pub(super) fn error_in_probe(line: usize, problem: TextProblem) -> SourceError {
+    SourceError::BadText {
+        file: PROBE_FILE.to_string(),
         line,
-        character: format!("U+{:04X}", u32::from(character)),
+        problem,
     }
 }
 
@@ -164,7 +166,7 @@ pub(super) fn reading(
     sql: &str,
     tokens: &[ServerToken],
     white_space: &BTreeSet<char>,
-) -> Result<Vec<String>, ExpectedError> {
+) -> Result<Vec<String>, SourceError> {
     if let Some(error) = first_error(sql, tokens) {
         return Err(error);
     }

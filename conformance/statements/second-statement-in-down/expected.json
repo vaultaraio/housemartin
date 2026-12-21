@@ -1,0 +1,7 @@
+{
+  "error": {
+    "kind": "second-statement",
+    "file": "0001_a.sql",
+    "line": 4
+  }
+}

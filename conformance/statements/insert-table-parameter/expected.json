@@ -3,16 +3,18 @@
     "migrations": [
       {
         "file": "0001_a.sql",
-        "statements": [
+        "up": [
           "INSERT INTO {t:Identifier} VALUES (1)"
-        ]
+        ],
+        "down": "irreversible"
       },
       {
         "file": "0002_b.sql",
-        "statements": [
+        "up": [
           "INSERT INTO {t:Identifier} SELECT 1",
           "INSERT INTO {t:Identifier} SELECT `format` FROM f"
-        ]
+        ],
+        "down": "irreversible"
       }
     ]
   }

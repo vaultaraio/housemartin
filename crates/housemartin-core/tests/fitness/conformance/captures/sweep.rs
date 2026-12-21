@@ -3,8 +3,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::tokens::PROBE_FILE;
-use crate::conformance::expected::ExpectedError;
+use housemartin_core::{SourceError, TextProblem};
+
+use super::tokens::error_in_probe;
 
 /// The characters that the server reads as white space, and what is wrong with the sweep's answer
 /// or with how the splitter reads the code points in it.
@@ -15,10 +16,7 @@ pub(super) struct Sweep {
 
 /// Reads the sweep's answer and checks the splitter against it. `split` gives the splitter's
 /// result for a text.
-pub(super) fn check(
-    body: &str,
-    split: impl Fn(&str) -> Result<Vec<String>, ExpectedError>,
-) -> Sweep {
+pub(super) fn check(body: &str, split: impl Fn(&str) -> Result<Vec<String>, SourceError>) -> Sweep {
     let (listed, mut problems) = parse(body);
     let mut white_space: BTreeSet<char> = ['\t', '\n', '\u{b}', '\u{c}', '\r', ' ']
         .into_iter()
@@ -63,9 +61,8 @@ fn parse(body: &str) -> (BTreeMap<char, &str>, Vec<String>) {
 fn listed_problem(
     character: char,
     kind: &str,
-    split: impl Fn(&str) -> Result<Vec<String>, ExpectedError>,
+    split: impl Fn(&str) -> Result<Vec<String>, SourceError>,
 ) -> Option<String> {
-    let error_of = |kind: fn(String, usize) -> ExpectedError| Err(kind(PROBE_FILE.to_string(), 1));
     let (text, expected) = match kind {
         "Whitespace" if character == '\r' => return None,
         "Whitespace" => {
@@ -74,11 +71,11 @@ fn listed_problem(
         }
         "ErrorSingleQuoteIsNotClosed" => (
             format!("SELECT 1;{character}abcd"),
-            error_of(|file, line| ExpectedError::UnclosedString { file, line }),
+            Err(error_in_probe(1, TextProblem::UnclosedString)),
         ),
         "ErrorDoubleQuoteIsNotClosed" => (
             format!("SELECT 1;{character}abcd"),
-            error_of(|file, line| ExpectedError::UnclosedQuotedName { file, line }),
+            Err(error_in_probe(1, TextProblem::UnclosedQuotedName)),
         ),
         "Minus" => (
             format!("SELECT 2{character}1"),
@@ -104,7 +101,7 @@ fn listed_problem(
 /// error for the server, so the splitter must refuse it.
 fn unlisted_problems(
     listed: &BTreeMap<char, &str>,
-    split: impl Fn(&str) -> Result<Vec<String>, ExpectedError>,
+    split: impl Fn(&str) -> Result<Vec<String>, SourceError>,
 ) -> Vec<String> {
     let mut problems = Vec::new();
     let others = (0..0x20_u32)
@@ -114,11 +111,10 @@ fn unlisted_problems(
         .filter(|character| !listed.contains_key(character));
     for character in others {
         let text = format!("SELECT 1;{character}");
-        let expected = Err(ExpectedError::UnexpectedCharacter {
-            file: PROBE_FILE.to_string(),
-            line: 1,
-            character: format!("U+{:04X}", u32::from(character)),
-        });
+        let expected = Err(error_in_probe(
+            1,
+            TextProblem::UnexpectedCharacter { character },
+        ));
         let actual = split(&text);
         if actual != expected {
             problems.push(format!(

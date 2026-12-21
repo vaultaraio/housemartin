@@ -17,39 +17,68 @@ mod tokens;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use housemartin_core::Source;
+use housemartin_core::{Down, Source, SourceError, TextProblem};
 
 use super::case::{entries, read_json};
-use super::expected::ExpectedError;
+use super::error::ExpectedError;
 use files::{Answer, Answers, Probe, Probes, Splitter};
 use tokens::{PROBE_FILE, has_refused_literal, kind_problems, reading};
 
-/// What the splitter gives for a source that holds only this text as a migration.
-fn split(sql: &str) -> Result<Vec<String>, ExpectedError> {
-    let files = BTreeMap::from([(PROBE_FILE.to_string(), sql.as_bytes().to_vec())]);
+/// The two lines that stand before the SQL of a probe, so that the probe is the whole down of a
+/// valid migration: an up with one statement, then the marker.
+const BEFORE_PROBE: &str = "SELECT 1;\n-- housemartin:down\n";
+const LINES_BEFORE_PROBE: usize = 2;
+
+/// What the splitter gives for the SQL of a probe, read as the whole down of a migration: the
+/// statements of that down, or the error with its line counted in the SQL alone. A probe that
+/// holds no statement is the error `empty-down`, which stands for an empty list here.
+fn split(sql: &str) -> Result<Vec<String>, SourceError> {
+    let text = format!("{BEFORE_PROBE}{sql}");
+    let files = BTreeMap::from([(PROBE_FILE.to_string(), text.into_bytes())]);
     match Source::read(files) {
         Ok(source) => Ok(source
             .migrations()
             .iter()
-            .flat_map(|migration| migration.statements())
+            .flat_map(|migration| match migration.down() {
+                Down::Statements(statements) => statements.as_slice(),
+                Down::Irreversible => unreachable!("the lines before a probe hold a down marker"),
+            })
             .map(|statement| statement.text().to_string())
             .collect()),
-        Err(error) => Err(ExpectedError::from(&error)),
+        Err(SourceError::BadText {
+            line: LINES_BEFORE_PROBE,
+            problem: TextProblem::EmptyDown,
+            ..
+        }) => Ok(Vec::new()),
+        Err(error) => Err(with_line_in_probe(error)),
     }
+}
+
+/// The error with its line counted from the start of the probe's SQL, not from the lines before it.
+fn with_line_in_probe(mut error: SourceError) -> SourceError {
+    if let SourceError::BadText { line, .. } = &mut error {
+        assert!(
+            *line > LINES_BEFORE_PROBE,
+            "the lines before a probe gave an error: {error:?}"
+        );
+        *line -= LINES_BEFORE_PROBE;
+    }
+    error
 }
 
 /// A refusal that the server's tokens cannot confirm, because the server reads valid tokens
 /// there. Its evidence is a claim about the answer.
-fn is_deliberate_refusal(splitter: &Splitter) -> bool {
+fn is_deliberate_refusal(error: &SourceError) -> bool {
     matches!(
-        splitter,
-        Splitter::Error(
-            ExpectedError::UnclosedHeredoc { .. }
-                | ExpectedError::AmbiguousNumberEnd { .. }
-                | ExpectedError::StatementAfterValues { .. }
-                | ExpectedError::SemicolonInValues { .. }
-                | ExpectedError::InsertFormatData { .. }
-        )
+        error,
+        SourceError::BadText {
+            problem: TextProblem::UnclosedHeredoc
+                | TextProblem::AmbiguousNumberEnd
+                | TextProblem::StatementAfterValues
+                | TextProblem::SemicolonInValues
+                | TextProblem::InsertFormatData,
+            ..
+        }
     )
 }
 
@@ -68,7 +97,7 @@ fn probe_problems(probe: &Probe, answer: &Answer, white_space: &BTreeSet<char>) 
     let actual = split(&probe.sql);
     match (&probe.splitter, &actual) {
         (Splitter::Statements(expected), Ok(statements)) if expected == statements => {}
-        (Splitter::Error(expected), Err(error)) if expected == error => {}
+        (Splitter::Error(expected), Err(error)) if *expected == ExpectedError::from(error) => {}
         (expected, actual) => {
             problems.push(format!(
                 "the splitter gives {actual:?}, but the probe expects {expected:?}"
@@ -76,7 +105,7 @@ fn probe_problems(probe: &Probe, answer: &Answer, white_space: &BTreeSet<char>) 
         }
     }
     problems.extend(claim_problems(probe, answer));
-    problems.extend(token_problems(probe, answer, white_space));
+    problems.extend(token_problems(probe, answer, &actual, white_space));
     problems
 }
 
@@ -144,9 +173,16 @@ fn claim_problems(probe: &Probe, answer: &Answer) -> Vec<String> {
 
 /// Whether the server's own tokens of the probe agree with what the probe expects of the
 /// splitter. A refusal that the tokens cannot confirm needs a claim about the answer instead.
-fn token_problems(probe: &Probe, answer: &Answer, white_space: &BTreeSet<char>) -> Vec<String> {
+fn token_problems(
+    probe: &Probe,
+    answer: &Answer,
+    actual: &Result<Vec<String>, SourceError>,
+    white_space: &BTreeSet<char>,
+) -> Vec<String> {
     let mut problems = kind_problems(&probe.sql, &answer.tokens);
-    if is_deliberate_refusal(&probe.splitter) || has_refused_literal(&probe.sql, &answer.tokens) {
+    if actual.as_ref().is_err_and(is_deliberate_refusal)
+        || has_refused_literal(&probe.sql, &answer.tokens)
+    {
         if probe.answer_contains.is_empty()
             && probe.answer_status.is_none()
             && probe.answer_code.is_none()
@@ -161,7 +197,8 @@ fn token_problems(probe: &Probe, answer: &Answer, white_space: &BTreeSet<char>) 
         let from_tokens = reading(&probe.sql, &answer.tokens, white_space);
         match (&probe.splitter, from_tokens) {
             (Splitter::Statements(expected), Ok(statements)) if *expected == statements => {}
-            (Splitter::Error(expected), Err(error)) if *expected == error => {}
+            (Splitter::Error(expected), Err(error)) if *expected == ExpectedError::from(&error) => {
+            }
             (expected, from_tokens) => problems.push(format!(
                 "the server's tokens give {from_tokens:?}, but the probe expects {expected:?}"
             )),

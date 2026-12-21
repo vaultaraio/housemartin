@@ -3,15 +3,17 @@
     "migrations": [
       {
         "file": "0001_a.sql",
-        "statements": [
+        "up": [
           "-- it's the seed\nINSERT INTO t /* don't */ VALUES ('a')"
-        ]
+        ],
+        "down": "irreversible"
       },
       {
         "file": "0002_b.sql",
-        "statements": [
+        "up": [
           "INSERT INTO t SELECT 'it''s' AS `it's` -- don't"
-        ]
+        ],
+        "down": "irreversible"
       }
     ]
   }

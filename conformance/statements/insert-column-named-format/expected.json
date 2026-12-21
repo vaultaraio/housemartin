@@ -3,17 +3,19 @@
     "migrations": [
       {
         "file": "0001_a.sql",
-        "statements": [
+        "up": [
           "INSERT INTO f (format) VALUES ('x')"
-        ]
+        ],
+        "down": "irreversible"
       },
       {
         "file": "0002_b.sql",
-        "statements": [
+        "up": [
           "INSERT INTO t SELECT format FROM f",
           "INSERT INTO t SELECT 'x' AS format",
           "INSERT INTO t SELECT 'a', format FROM f"
-        ]
+        ],
+        "down": "irreversible"
       }
     ]
   }
