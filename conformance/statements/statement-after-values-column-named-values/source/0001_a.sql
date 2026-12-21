@@ -1,0 +1,2 @@
+INSERT INTO t SELECT values FROM f;
+SELECT 2;

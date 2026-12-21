@@ -1,0 +1,3 @@
+INSERT INTO t
+SELECT * FROM input('s String') FORMAT CSV
+x

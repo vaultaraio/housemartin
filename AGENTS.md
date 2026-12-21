@@ -67,4 +67,5 @@ Read `docs/README.md` first. It lists every file and what each one holds.
 - For a design choice, load the `clickhouse-architecture-advisor` skill. For the local server, load the `infra-clickhouse` skill.
 - Tests that need a server use a local ClickHouse, through `clickhousectl local` or Docker. Read its address from configuration, never from the code.
 - No test needs ClickHouse Cloud. Do not create a cloud service.
+- `just capture` takes new captures of how a real server reads the probes in `conformance/captures/`. It needs a throwaway local server, whose address is in `CLICKHOUSE_HOST` and `CLICKHOUSE_HTTP_PORT`, and it is not part of `just check` or `just ci`.
 - The skills for the JavaScript client, chDB, Postgres and ClickStack do not apply to this project.

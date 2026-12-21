@@ -1,0 +1,9 @@
+INSERT INTO t FORMAT CSV ;
+INSERT INTO t FORMAT CSV;
+INSERT INTO t FORMAT CSV
+;
+INSERT INTO t FORMAT CSV  	
+ 
+;
+INSERT INTO t FORMAT /* c */ CSV;
+-- housemartin:irreversible

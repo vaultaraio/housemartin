@@ -51,7 +51,7 @@ CI runs `just ci` on every pull request. That adds a secret scan of the history,
 | `CONTEXT.md` | The words the project uses, with one meaning each |
 | `justfile` | The everyday commands |
 
-`housemartin-core` reads a source and its settings, and gives each migration its checksum. The other three crates are placeholders today.
+`housemartin-core` reads a source and its settings, and gives each migration its checksum and its statements. The other three crates are placeholders today.
 
 ## Design
 

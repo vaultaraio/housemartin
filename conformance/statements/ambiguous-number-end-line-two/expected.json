@@ -1,0 +1,7 @@
+{
+  "error": {
+    "kind": "ambiguous-number-end",
+    "file": "0001_a.sql",
+    "line": 2
+  }
+}

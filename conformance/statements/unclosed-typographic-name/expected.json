@@ -1,0 +1,7 @@
+{
+  "error": {
+    "kind": "unclosed-quoted-name",
+    "file": "0001_a.sql",
+    "line": 2
+  }
+}

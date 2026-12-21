@@ -1,0 +1,2 @@
+INSERT INTO format FORMAT CSV
+x;y

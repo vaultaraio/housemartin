@@ -31,14 +31,15 @@ impl Source {
     /// such as `Housemartin.toml`, is refused, so that settings are never skipped without a
     /// message. Any other file whose name does not end in `.sql`, in any ASCII letter case, is
     /// ignored. Every file whose name does end that way is a migration. It must have a valid name
-    /// and hold UTF-8 text.
+    /// and hold UTF-8 text, which is cut into statements.
     ///
     /// # Errors
     /// Returns the first problem found, which is always the same one for the same files. The
     /// settings are checked first. Then each file is checked in byte order of its name: its name
-    /// and, for a migration, its version and then its text. Last, the versions of all migrations
-    /// are compared with each other: first for a version used twice, then, under counter
-    /// numbering, for a gap. The format document lists the errors and the order of the checks.
+    /// and, for a migration, its version, then its text, then the cut of its text into statements.
+    /// Last, the versions of all migrations are compared with each other: first for a version
+    /// used twice, then, under counter numbering, for a gap. The format document lists the errors
+    /// and the order of the checks.
     pub fn read(mut files: BTreeMap<String, Vec<u8>>) -> Result<Self, SourceError> {
         let settings = Settings::read(files.remove(settings::FILE_NAME).as_deref())?;
         let mut migrations = Vec::new();

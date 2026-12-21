@@ -1,0 +1,1 @@
+SELECT 1e-a$$;DROP TABLE t$$;

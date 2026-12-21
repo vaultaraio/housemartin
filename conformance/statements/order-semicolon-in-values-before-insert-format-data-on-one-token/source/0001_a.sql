@@ -1,0 +1,1 @@
+EXPLAIN AST (INSERT INTO {t:Identifier} VALUES (1) FORMAT `a;b`);

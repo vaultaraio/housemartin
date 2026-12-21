@@ -1,0 +1,14 @@
+{
+  "ok": {
+    "migrations": [
+      {
+        "file": "0001_a.sql",
+        "statements": [
+          "CREATE TABLE t\n(\n    a UInt8\n)\nENGINE = Memory",
+          "ALTER TABLE t ADD COLUMN b UInt8",
+          "INSERT INTO t VALUES (1, 2)"
+        ]
+      }
+    ]
+  }
+}

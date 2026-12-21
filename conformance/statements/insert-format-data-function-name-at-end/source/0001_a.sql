@@ -1,0 +1,2 @@
+INSERT INTO FUNCTION format
+;

@@ -1,0 +1,2 @@
+INSERT INTO t SETTINGS param_x = a.with FORMAT CSV
+x; DROP TABLE t

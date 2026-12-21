@@ -1,0 +1,17 @@
+{
+  "ok": {
+    "migrations": [
+      {
+        "file": "0001_a.sql",
+        "statements": [
+          "SELECT (1",
+          "2)",
+          "SELECT [1",
+          "2]",
+          "SELECT {1",
+          "2}"
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "error": {
+    "kind": "migration-not-utf8",
+    "file": "0001_a.sql"
+  }
+}

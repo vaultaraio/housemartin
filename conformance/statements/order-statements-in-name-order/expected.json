@@ -1,0 +1,7 @@
+{
+  "error": {
+    "kind": "unclosed-block-comment",
+    "file": "10_a.sql",
+    "line": 1
+  }
+}
