@@ -17,8 +17,10 @@ check: hooks links version
 # Run every check a pull request must pass. CI runs exactly this recipe.
 ci: check secrets deny mutants coverage
 
+# The secret hook is left out of the recipe below. It reads only what is staged for a commit, so it
+# runs when you commit, and `just secrets` scans the whole history.
+
 # Run the git hooks on every file, each one once: file checks, format, lints, then tests.
-# The secret hook is left out here. It reads only what is staged for a commit, so it runs when you commit.
 hooks:
     SKIP=gitleaks pre-commit run --all-files --hook-stage pre-commit
     pre-commit run --all-files --hook-stage pre-push

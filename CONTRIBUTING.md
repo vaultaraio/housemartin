@@ -12,7 +12,7 @@ housemartin is at the design stage. `housemartin-core` reads a source and its se
 
 1. Install a current stable Rust toolchain, `just` and `pre-commit`. Nothing else is needed. pre-commit fetches what its hooks use.
 2. Run `just setup` once. It installs the git hooks. When you commit, they check the files, scan what you staged for secrets, and run the format check and the lints. When you push, they run the tests.
-3. Run `just check` before you open a pull request. It runs the hooks on every file, each one once, checks the links in the docs and checks that the version is unchanged.
+3. Run `just check` before you open a pull request. It runs the hooks on every file, each one once, apart from the secret scan, which reads only what you stage for a commit. It also checks the links in the docs and checks that the version is unchanged.
 
 `just capture` takes new captures of how a real ClickHouse server reads SQL, for the test that checks the splitter against them. It needs a throwaway server and is not part of `just check` or `just ci`.
 
