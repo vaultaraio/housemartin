@@ -262,7 +262,7 @@ impl TextProblem {
                 "has a statement on line {line} after an INSERT that holds data after VALUES; put the INSERT last in its section, move what follows into the next migration, or write the insert as INSERT ... SELECT without the word VALUES"
             ),
             Self::SemicolonInValues => format!(
-                "has a semicolon in the data after VALUES on line {line} that does not end the statement; write a semicolon inside a value as `\\x3B` in a string with `'`"
+                "has a semicolon in the data after VALUES on line {line} that does not end the statement; write a semicolon inside a value as `\\x3B` in a string with `'`, put a comment that holds one before the INSERT, and close every bracket before the semicolon that ends the statement"
             ),
             Self::MissingMarker => format!(
                 "ends on line {line} without a marker; after the semicolon of the last up statement, add the line `-- housemartin:down` and the statements that undo the up, or the line `-- housemartin:irreversible`"

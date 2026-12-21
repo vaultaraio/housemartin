@@ -1,6 +1,6 @@
 //! The rules for the data after `VALUES`. A server reads that data by the type of each column,
 //! which the splitter cannot know. So these rules find where the data starts, because no statement
-//! may follow it, and refuse every `;` in it but the one that ends the statement.
+//! may follow it in its section, and refuse every `;` in it but the one that ends the statement.
 
 use super::problem::Problem;
 use super::token::{Token, TokenKind};
@@ -34,7 +34,7 @@ impl ValuesRules {
     }
 
     /// Ends the statement and starts over for the next one. Tells whether the statement held data
-    /// after `VALUES`, in which case no statement may follow it.
+    /// after `VALUES`, in which case no statement may follow it in its section.
     pub(super) fn finish(&mut self) -> bool {
         core::mem::take(self).has_data
     }
