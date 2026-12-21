@@ -1,0 +1,7 @@
+{
+  "error": {
+    "kind": "insert-format-data",
+    "file": "0001_a.sql",
+    "line": 3
+  }
+}

@@ -1,2 +1,0 @@
-INSERT INTO db.t FORMAT CSV
-x

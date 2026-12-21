@@ -1,2 +1,0 @@
-INSERT INTO t (format) FORMAT CSV
-x

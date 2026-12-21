@@ -1,4 +1,2 @@
 INSERT INTO t SELECT 1 FORMAT JSON;
-INSERT INTO t SELECT 1 FORMAT CSV -- c
-;
 -- housemartin:irreversible

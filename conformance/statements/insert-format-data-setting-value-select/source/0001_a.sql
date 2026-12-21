@@ -1,2 +1,0 @@
-INSERT INTO t SETTINGS param_x = select FORMAT CSV
-x; DROP TABLE t

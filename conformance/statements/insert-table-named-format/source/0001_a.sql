@@ -1,2 +1,2 @@
-INSERT INTO format VALUES (1);
+INSERT INTO format (s) VALUES ('x');
 -- housemartin:irreversible

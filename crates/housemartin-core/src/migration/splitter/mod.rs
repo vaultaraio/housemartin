@@ -38,7 +38,7 @@ pub(super) fn split(text: &str, settings: &Settings) -> Result<Sections, Problem
         }
         if token.kind == TokenKind::Semicolon {
             values_rules.feed(text, &token)?;
-            insert_rules.finish(text)?;
+            insert_rules.finish()?;
             reader.end_piece(&text[piece_start..token.start], values_rules.finish());
             piece_start = token.end;
             continue;
@@ -49,7 +49,7 @@ pub(super) fn split(text: &str, settings: &Settings) -> Result<Sections, Problem
         values_rules.feed(text, &token)?;
         insert_rules.feed(text, &token)?;
     }
-    insert_rules.finish(text)?;
+    insert_rules.finish()?;
     reader.end_piece(&text[piece_start..], values_rules.finish());
     reader.finish(text)
 }

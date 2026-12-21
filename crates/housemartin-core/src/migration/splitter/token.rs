@@ -9,8 +9,8 @@ pub(super) enum TokenKind {
     WhiteSpace,
     LineComment,
     BlockComment,
-    String(Quote),
-    QuotedName(Quote),
+    String,
+    QuotedName,
     Heredoc,
     Word,
     Number,
@@ -40,15 +40,6 @@ impl TokenKind {
     }
 }
 
-/// Which quotes stand around a string or a quoted name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Quote {
-    /// `'`, a backtick or `"`. A backslash and a doubled quote escape inside it.
-    Plain,
-    /// `‘` and `’`, or `“` and `”`. Nothing escapes inside it.
-    Typographic,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Token {
     pub(super) kind: TokenKind,
@@ -69,17 +60,6 @@ impl Token {
     /// name or a comment that holds the same letters is not.
     pub(super) fn is_word(&self, text: &str, keyword: &str) -> bool {
         self.kind == TokenKind::Word && self.text(text).eq_ignore_ascii_case(keyword)
-    }
-
-    /// What a string or a quoted name holds between its quotes, exactly as written.
-    pub(super) fn inside<'a>(&self, text: &'a str) -> &'a str {
-        let quote_width = match self.kind {
-            TokenKind::String(Quote::Typographic) | TokenKind::QuotedName(Quote::Typographic) => {
-                TYPOGRAPHIC_QUOTE_LENGTH
-            }
-            _ => 1,
-        };
-        &text[self.start + quote_width..self.end - quote_width]
     }
 }
 
@@ -156,19 +136,19 @@ fn read_token(
             block_comment_length(rest).ok_or(TextProblem::UnclosedBlockComment)?,
         ),
         '\'' => (
-            TokenKind::String(Quote::Plain),
+            TokenKind::String,
             quoted_length(rest, '\'').ok_or(TextProblem::UnclosedString)?,
         ),
         '`' | '"' => (
-            TokenKind::QuotedName(Quote::Plain),
+            TokenKind::QuotedName,
             quoted_length(rest, first).ok_or(TextProblem::UnclosedQuotedName)?,
         ),
         '‘' => (
-            TokenKind::String(Quote::Typographic),
+            TokenKind::String,
             typographic_length(rest, '’').ok_or(TextProblem::UnclosedString)?,
         ),
         '“' => (
-            TokenKind::QuotedName(Quote::Typographic),
+            TokenKind::QuotedName,
             typographic_length(rest, '”').ok_or(TextProblem::UnclosedQuotedName)?,
         ),
         '$' => match heredoc_tag(rest) {
@@ -245,7 +225,7 @@ fn can_precede_dot(previous: Option<TokenKind>) -> bool {
         Some(
             TokenKind::Word
                 | TokenKind::Number
-                | TokenKind::QuotedName(_)
+                | TokenKind::QuotedName
                 | TokenKind::Other(')' | ']')
         )
     )

@@ -112,7 +112,7 @@ The checksum covers the whole text, so the marker line and the down are part of 
 
 ## The statements of a migration
 
-An implementation cuts the text of each migration into SQL statements, so that the runner can send one statement in each request. [The sections of a migration](#the-sections-of-a-migration) says which of them are the up and which are the down. A wrong cut would run the wrong SQL, so where the splitter cannot be sure how a server reads a text, it refuses the file, even if a server accepts it. The rules were checked against ClickHouse 27.1.1.785 on 20 December 2026, and [captures.md](captures.md) has the evidence, under the same headings.
+An implementation cuts the text of each migration into SQL statements, so that the runner can send one statement in each request. [The sections of a migration](#the-sections-of-a-migration) says which of them are the up and which are the down. A wrong cut would run the wrong SQL, so where the splitter cannot be sure how a server reads a text, it refuses the file, even if a server accepts it. The rules were checked against ClickHouse 27.1.1.785 on 21 December 2026, and [captures.md](captures.md) has the evidence, under the same headings.
 
 ### What a statement is
 
@@ -164,38 +164,29 @@ The characters of `unexpected-character` are a `#` that is not followed by a spa
 
 ### The rules for INSERT
 
-The splitter cannot find where the data of an INSERT ends, because a `;` in it can be data. So it [refuses data after `FORMAT`](adr/0024-data-after-format-is-refused.md) (rules 1 to 4), and [allows data after `VALUES`](adr/0032-data-after-values-ends-its-section.md) only at the end of a section, with no `;` in it but the one that ends it (rule 5).
+The splitter cannot find where the data of an INSERT ends, because a `;` in it can be data. So it [refuses data after `FORMAT`](adr/0024-data-after-format-is-refused.md) by [a rule on words](adr/0033-insert-data-is-found-by-words.md), and [allows data after `VALUES`](adr/0032-data-after-values-ends-its-section.md) only at the end of a section, with no `;` in it but the one that ends it (rule 5).
 
 - The *next* token is the next significant token. *Directly* means with nothing between, not even white space.
 - The *depth* is a counter that each `(`, `[` and `{` raises by one and each `)`, `]` and `}` lowers by one. It starts at zero in each statement and never goes below zero.
-- A *group* is an opening bracket and every token after it, up to and including the one that brings the depth back to its value before the opening, or up to the end of the statement.
 - A *name* is a word or a quoted name, not a number. A keyword such as `INSERT` is a word in any ASCII letter case, never a quoted name.
 
 [The order of the rules](#the-order-of-the-rules) says which problem is the error when a text has more than one.
 
 ### Data after FORMAT
 
-1. **Find each INSERT.** It starts where the next token after `INSERT` is `INTO`, at any depth. Rule 2 then starts after that `INTO`. If the body of an earlier INSERT (rule 3) has not started before that `INTO`, the earlier INSERT is given up. From then on, the *depth of the INSERT* is the depth at that `INTO`.
-2. **Read the head**, in these steps. A step whose token does not come next is left out.
-   1. Skip the word `TABLE`.
-   2. Skip the word `FUNCTION`. Then skip a name whose next token is `(`, and that group, or skip a group that starts with `(`. If neither comes next, the head ends.
-   3. If there was no `FUNCTION`, skip a name, the *insert table*. If a `.` comes next, skip it and the name after it, which is then the insert table. If no name comes after the `.`, the head ends.
-   4. Skip a group that starts with `(`, the column list.
-   5. Skip the word `SETTINGS` and every token after it, up to a `VALUES`, `SELECT`, `WITH` or `FORMAT` at the depth of the INSERT or less. Such a word does not end the clause when the token before it is that `SETTINGS`, or a token of token rule 10 other than `)`, `]` and `}`. It is then the name or the value of a setting, as in `SETTINGS param_x = select FORMAT CSV`.
-3. **Check the body**, which starts at the next token after the head. If that is `VALUES`, `SELECT` or `WITH`, this INSERT has no data after `FORMAT`, so `INSERT INTO t SELECT 1 FORMAT JSON` is valid. Any other token starts a *format body*. From there to the end of the statement, also through a later INSERT, the next token after each `FORMAT` at the depth of the INSERT or less must be a name, and after that name only white space may come, up to a `;` or the end of the text. This check looks ahead of the lexer, so it comes [before every other problem in what follows the name](#the-order-of-the-rules). If that name is `format`, it is not checked as a `FORMAT`. The error is `insert-format-data`, at the line of the first other character after the name, of the next token if it is not a name, or of `FORMAT` if the statement ends there.
-4. **Refuse a call to `input`**, which reads the data after `FORMAT`. A call is a name whose next token is `(`, at any depth, unless the name is the insert table. It calls `input` when it is the word `input`, or a quoted name whose text between the quotes, as written, is `input` or has a `\` in it. The ASCII letter case of `input` does not matter. In a statement with an `INSERT INTO`, such a call is refused with `insert-format-data`, at the line of the name. A call before the first `INSERT INTO` is refused when the lexer has read that `INTO`, and the first such call gives the line.
+The rule starts at the first word `INSERT` of a statement, at any depth, and ends with that statement: the next one starts afresh. It checks every word `FORMAT` after that `INSERT`, at any depth, unless its next token is `(`. A `FORMAT` before the first `INSERT`, or in a statement with no `INSERT`, is not checked. The next token of a checked `FORMAT` must be a name, and after the name only white space may come, up to a `;` or the end of the text. The name is not checked as a `FORMAT`. Anything else is `insert-format-data`, at the line of the first other character after the name, of the next token if it is not a name, or of `FORMAT` if it is the last significant token of its statement.
 
-`INSERT INTO t FORMAT CSV` with nothing after it but white space, up to a `;` or the end of the text, is valid and inserts nothing.
+Why: [a server takes text as data](adr/0033-insert-data-is-found-by-words.md) only after `VALUES`, or after `FORMAT` and a format name, in an INSERT, and the word `INSERT` always stands before them. A format name is never `(`. A call to `input` takes data from the text of a statement only after such a `FORMAT` clause, so the rule covers it.
+
+`INSERT INTO t FORMAT CSV` with nothing after it is valid and inserts nothing.
 
 | Refused with `insert-format-data` | What to write instead |
 | --- | --- |
 | Data after the format name, in any format, `Values` included | `INSERT ... VALUES` or `INSERT ... SELECT` |
-| A comment after the format name, also on a later line, and a marker line too: it is data | The comment before `FORMAT`, or after the semicolon |
-| `SETTINGS` after the format name: it is data | The settings first, as in `INSERT INTO t SETTINGS async_insert = 0 FORMAT CSV` |
-| A call to `input`, also as `INPUT(...)`, as `system.input(...)` or by a quoted name with a `\` | `INSERT ... SELECT` from a table, or `INSERT ... VALUES` |
-| An INSERT in parentheses with a `FORMAT`, as in `EXPLAIN AST (INSERT INTO t FORMAT CSV)`: the `)` is data | The INSERT without the parentheses |
-| A column `format` in a format body, as in `INSERT INTO FUNCTION f(...) PARTITION BY format` | The column in backticks |
-| A column `format` in a SELECT after a table that rule 2 does not read, such as `{t:Identifier}` or `db.2024_events` | The column in backticks |
+| A comment after the format name, also on a later line, a marker line included | The comment before `FORMAT`, or after the semicolon |
+| `SETTINGS` or another clause after the format name | The clause before `FORMAT` |
+| An INSERT in parentheses with a `FORMAT`, as in `EXPLAIN AST (INSERT INTO t FORMAT CSV)` | The INSERT without the parentheses |
+| A column, an alias, a table or a setting named `format`, as in `SELECT format FROM f`, `(format)` or `SETTINGS format = 'CSV'` | The name in backticks |
 
 ### Data after VALUES
 
@@ -266,11 +257,11 @@ The text is read from its start, token by token, and the first problem met is th
 1. A lexical error in the token.
 2. The rules of this part. For a comment: `bad-marker`, `duplicate-marker`, `marker-in-statement`, `empty-up`, in this order. For the first token of a statement: `statement-after-irreversible` or `second-statement`, which never both fit.
 3. Rule 5 of [the rules for INSERT](#the-rules-for-insert).
-4. The other rules for INSERT.
+4. The rule on data after `FORMAT`.
 
 So `second-statement` comes before `statement-after-values`, and `bad-marker` comes before rule 5b on a comment in the data after `VALUES`.
 
-There is one exception. When a format name has passed these checks, rule 3 for INSERT looks ahead of the lexer at what follows the name. Its error comes before every other problem there, a lexical error or a marker included: `INSERT INTO t FORMAT CSV`, LF, `-- housemartin:down` is `insert-format-data` on line 2, and `INSERT INTO t FORMAT CSV -- housemartin:donw` is `insert-format-data` on line 1.
+There is one exception. When a format name has passed these checks, the rule on data after `FORMAT` looks ahead of the lexer at what follows the name. Its error comes before every other problem there, a lexical error or a marker included: `INSERT INTO t FORMAT CSV`, LF, `-- housemartin:down` is `insert-format-data` on line 2, and `INSERT INTO t FORMAT CSV -- housemartin:donw` is `insert-format-data` on line 1.
 
 At the end of the text, the rules for INSERT check the last statement first. Then comes `missing-marker` or `empty-down`.
 
@@ -331,7 +322,7 @@ Each error has a stable kind name. A program that must tell errors apart uses th
 | `unclosed-heredoc` | An opening tag such as `$tag$` has no matching closing tag | `file`, `line` |
 | `unexpected-character` | A character that the server's lexer reads as an error stands outside a string, a quoted name, a comment and a heredoc | `file`, `line`, `character` |
 | `ambiguous-number-end` | A number is directly followed by `--` or `$`, a number that ends in an exponent letter is directly followed by a sign that no digit follows, or a number that starts with a `.` is directly followed by a letter | `file`, `line` |
-| `insert-format-data` | An INSERT carries data after `FORMAT`, or calls `input` | `file`, `line` |
+| `insert-format-data` | In a statement with the word `INSERT`, a later `FORMAT` is followed neither by `(` nor by a name and then the end of the statement | `file`, `line` |
 | `statement-after-values` | A statement follows an INSERT that holds data after `VALUES`, in the same section | `file`, `line` (the first token of the statement that follows) |
 | `semicolon-in-values` | In the data after `VALUES`, a `;` other than the one that ends the statement: in a string, a quoted name, a comment or a heredoc, or a semicolon token at depth 1 or more | `file`, `line` |
 | `missing-marker` | The text has no marker | `file`, `line` (the last line of the text) |

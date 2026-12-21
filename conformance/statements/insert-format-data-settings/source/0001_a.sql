@@ -1,2 +1,0 @@
-INSERT INTO t SETTINGS async_insert = 0 FORMAT CSV
-x
