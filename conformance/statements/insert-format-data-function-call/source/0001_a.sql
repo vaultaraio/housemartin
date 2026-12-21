@@ -1,2 +1,0 @@
-INSERT INTO FUNCTION null('s String') FORMAT CSV
-x;y

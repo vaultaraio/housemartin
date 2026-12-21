@@ -1,3 +1,0 @@
-SELECT 1;
-WITH (SELECT 1 FROM input('s String')) AS x
-INSERT INTO t SELECT x;

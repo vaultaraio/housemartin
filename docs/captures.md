@@ -6,7 +6,7 @@ What a real ClickHouse server did with the SQL texts behind the rules in [The st
 
 A *probe* is one SQL text that was sent to the server. [probes.json](../conformance/captures/probes.json) holds the SQL of each one, and [answers.json](../conformance/captures/answers.json) holds what the server answered. [The conformance README](../conformance/README.md#the-captures) describes both files and how to capture again. A test checks the splitter against every probe, without a server.
 
-- Every fact here comes from ClickHouse 27.1.1.785, captured on 20 December 2026.
+- Every fact here comes from ClickHouse 27.1.1.785, captured on 21 December 2026.
 - In the name of a probe, `*` stands for any text, and `{a,b}` for `a` or `b`. So `heredoc-{tag,digit-tag}*` is every probe whose name starts with `heredoc-tag` or `heredoc-digit-tag`.
 - "200" is the HTTP status of success. "Code 62" is the error code of the server, which is a syntax error. The other codes are named where they come up.
 - "Stored" names the rows that the tables held afterward. "Ignored" means that the server answered 200 and gave no sign that it left out a part of the text.
@@ -64,6 +64,7 @@ Rules: [Tokens](format.md#tokens). The first column is the number of the token r
 | 7 | A keyword as a name, `SELECT select` | A name | `keywords-are-names` |
 | 8 | `1.5`, `0x1F`, `1e3`, `.5` and `1_000` | One number each | `number-forms` |
 | 8 | A space between a number and `--` | A number, then a comment | `number-dash-space` |
+| 8 | `max_threads = 1.0.FORMAT CSV` in an INSERT, then text. For the splitter, `1.0.FORMAT` is one number | The number `1.0`, a `.` of its own and the word `FORMAT`. Its parser stops at the `.`, so it reads no `FORMAT` clause either. Code 62 | `insert-settings-number-dot-then-format` |
 | 10 | Every other printable ASCII character, alone and in pairs such as `!=` and `->` | `&`, a lone `!` and a `\` that is not before `G` are error tokens. None of them holds a `;`, so reading them one at a time gives the same statements | `other-characters`, `other-characters-pairs` |
 | 10 | U+2212 | A minus sign. Two of them start no comment | `unicode-minus`, `unicode-minus-twice` |
 | 10 | `\G$$;$$` | The token `\G`, then a heredoc | `vertical-delimiter-then-heredoc` |
@@ -116,65 +117,23 @@ The four kinds `unclosed-string`, `unclosed-quoted-name`, `unclosed-block-commen
 
 Rules: [Data after FORMAT](format.md#data-after-format).
 
-### Rule 1: find each INSERT
+### Data after a format name
+
+The splitter refuses every row, although the server accepted these texts.
 
 | The text | What the server did | Probes |
 | --- | --- | --- |
-| An INSERT after a `WITH` clause, with data after `FORMAT` | Stored the data | `insert-with-prefix` |
-| `EXPLAIN AST INSERT INTO t FORMAT CSV`, then data | 200. It did not read the data as SQL | `insert-explain` |
-| A second INSERT after `PARALLEL WITH`, with `FORMAT` and then data | Code 62: it read the data as SQL | `insert-parallel-with-insert` |
-| `INSERT` without `INTO` | Code 62 | `insert-without-into`, `insert-without-into-input` |
-
-An INSERT in parentheses, with `FORMAT`:
-
-| The text | What the server did | Probes |
-| --- | --- | --- |
-| After `EXPLAIN AST`, with data after the `)` | 200. Everything after the format name is data for it, the `)` and any `;` included | `explain-ast-parenthesized-insert-{format-data,format-data-same-line,settings-format-data}` |
-| After `EXPLAIN AST`, with nothing after the `)` | 200 | `explain-ast-parenthesized-insert-format-nothing` |
-| After `EXPLAIN AST`, with data before the `)` | Code 62 | `explain-ast-parenthesized-insert-data-before-bracket` |
-| After `EXPLAIN AST`, in two pairs of parentheses | Code 62 | `explain-ast-two-parentheses-insert-format-data` |
-| After `EXPLAIN SYNTAX`, after `CREATE HANDLER ... AS`, or alone | Code 62 | `explain-syntax-parenthesized-insert-format-data`, `create-handler-parenthesized-insert-format-data`, `insert-parenthesized` |
-| With a select body, and the `FORMAT` of the `EXPLAIN` after the `)` | 200 | `explain-ast-parenthesized-insert-select-then-format` |
-| With a select body and a `FORMAT` inside the parentheses | Code 62: it read what follows as SQL | `explain-ast-parenthesized-insert-select-format-inside` |
-
-The splitter refuses every row of the last table except its last two.
-
-### Rule 2: read the head
-
-| The text | What the server did | Probes |
-| --- | --- | --- |
-| A table named `format`, also after `TABLE` | A table. Stored the data | `insert-table-named-format-data`, `insert-table-named-format-values`, `insert-table-keyword-then-format-table`, `insert-table-keyword-then-format-table-select` |
-| `INSERT INTO table FORMAT CSV` and `INSERT INTO function FORMAT CSV` | `TABLE` and `FUNCTION` are always keywords there. Code 62 | `insert-table-keyword-is-always-keyword`, `insert-function-keyword` |
-| `FUNCTION` with a name and no `(`, or with a string | Code 62 | `insert-function-name-without-call`, `insert-function-string-name` |
-| A table function with arguments | 200. The function in these probes, `null`, keeps no row | `insert-function-{call-then-format,select-body,values}` |
-| `FUNCTION ('s String')`, with no name | Code 62 | `insert-function-without-name-select-body` |
-| `INSERT INTO format.t` | The database `format`, which does not exist: code 81 | `insert-database-table-format` |
-| No table, or no name after the `.` | Code 62 | `insert-missing-table`, `insert-missing-name-after-dot`, `insert-name-missing-after-dot-string` |
-| A column list before `FORMAT`, or a column named `format` in it | Stored the data | `insert-column-list-then-format`, `insert-column-named-format-values` |
-| `SETTINGS` before `FORMAT`, with one or two settings, with `true`, or with a setting named `select` | Stored the data | `insert-settings-{before-format,true-value,two,name-select}` |
-| A setting with no value, `SETTINGS async_insert FORMAT CSV` | Stored the data | `insert-settings-name-without-value-then-format` |
-| `values`, `select`, `with` or `format` as the value of an ordinary setting | Code 62 | `insert-settings-value-word-{values,select,with,format}` |
-| `SETTINGS param_x = select FORMAT CSV`, and the same with `a.with` | The name is the value of a query parameter. Stored the data | `insert-settings-parameter-value-{select,dotted-name}` |
-| `SETTINGS param_x = VALUES VALUES ('b')` | The second `VALUES` ends the clause. Stored `b` | `insert-settings-parameter-value-values` |
-| A keyword where the name of a setting belongs, or a number there | Code 62 | `insert-settings-{trailing-comma,format-as-name,values-as-name}`, `insert-setting-without-name` |
-
-### Rule 3: check the body
-
-Data after the format name, which the splitter refuses:
-
-| The text | What the server did | Probes |
-| --- | --- | --- |
-| Rows of CSV that hold a `;` | Stored with the `;` | `insert-format-csv-data` |
+| `FORMAT CSV`, then rows that hold a `;` | Stored with the `;` | `insert-format-csv-data` |
 | `FORMAT Values ('v1'), ('v2')` | Stored both rows | `insert-format-values-data` |
-| Keywords in lowercase, and a format name in backticks or double quotes or with typographic quotes | Stored the data | `insert-format-lowercase`, `insert-format-{double-quoted,backtick,typographic}-name` |
-| A comment between `FORMAT` and the name, then data | Stored the data | `insert-format-comment-before-name` |
-| `RETURNING (SELECT 1)` before `FORMAT`, then data | Stored the data | `insert-returning-then-format` |
+| Keywords in lowercase, a format name in backticks, double quotes or typographic quotes, or a comment between `FORMAT` and the name | Stored the data | `insert-format-lowercase`, `insert-format-{double-quoted,backtick,typographic}-name`, `insert-format-comment-before-name` |
 | A comment after the name, on the same line or the next | Stored the comment as a row | `insert-format-csv-{dash-comment,comment-next-line,block-comment}` |
 | `SETTINGS` after the name | Stored the clause as a row | `insert-format-csv-settings-after-name` |
-| A format name as a string, or no name | Code 62 | `insert-format-{string-name,no-name,no-name-at-end}` |
-| `FROM INFILE 'x' FORMAT CSV`, then data | Code 62 | `insert-from-infile` |
+| Before the `FORMAT`: `WITH`, `RETURNING`, a column list, a table function or `SETTINGS` | Stored the data. The table function, `null`, keeps no row | `insert-with-prefix`, `insert-returning-then-format`, `insert-column-list-then-format`, `insert-function-call-then-format`, `insert-settings-{before-format,true-value,two,name-select,name-without-value-then-format}`, `insert-settings-parameter-value-{select,dotted-name}` |
+| `EXPLAIN AST` before the INSERT | 200. It did not read the data as SQL | `insert-explain` |
 
-No data after the format name, which the splitter accepts:
+### No data after the format name
+
+The splitter accepts every row. The last two do no harm, because neither the `;` nor the white space before it is part of the text of the statement. A runner that sends the text never sends them.
 
 | The text | What the server did | Probes |
 | --- | --- | --- |
@@ -182,27 +141,75 @@ No data after the format name, which the splitter accepts:
 | A `;` directly after the name | Code 62, "excessive ';' symbol before data" | `insert-format-csv-semicolon` |
 | White space and then a `;` after the name | Stored the `;` as a row | `insert-format-csv-{space-semicolon,line-feed-semicolon}` |
 
-The last two rows do no harm, because neither the `;` nor the white space before it is part of the text of the statement. A runner that sends the text never sends them.
+### A FORMAT that no name follows
 
-A body that the head leads to:
+The splitter refuses the first row. It does not check a `FORMAT` before `(`, and the server read no data after one.
 
 | The text | What the server did | Probes |
 | --- | --- | --- |
-| A column or an alias named `format` in a select body | A name | `insert-select-column-named-format`, `insert-select-alias-named-format`, `insert-select-alias-named-format-from` |
-| A body that starts with `WITH` | Stored the row | `insert-select-with` |
-| `FORMAT` after a SELECT, alone or with a comment | Stored the row of the SELECT. The comment is a comment | `insert-select-format-{json,comment}` |
-| `FORMAT CSV` after a SELECT, then more text | Read the text as SQL. Code 62 | `insert-select-format-{then-select,extra-line}`, `insert-select-comma-then-format` |
+| A format name as a string, or nothing after `FORMAT` | Code 62 | `insert-format-{string-name,no-name-at-end}` |
+| `(` after `FORMAT`, with or without a space, also after a SELECT from `input` | Code 62, "Expected identifier" | `insert-format-no-name`, `insert-format-parenthesized-name`, `insert-format-parenthesized-name-no-space`, `insert-input-call-format-parenthesized-name` |
+
+### The word format as a name
+
+The splitter accepts the first three rows and refuses the others, although the server reads a name in them.
+
+| The text | What the server did | Probes |
+| --- | --- | --- |
+| The function `format(...)` in an INSERT ... SELECT | Stored the text that it made | `insert-select-format-function` |
+| A table named `format` before a column list | A table. Stored `x` | `insert-table-named-format-column-list` |
+| `format` before the word `INSERT` | A name. Stored `x` | `format-word-before-insert` |
+| A table named `format` before `FORMAT`, `VALUES` or `SELECT`, also after `TABLE` | A table. Stored the data | `insert-table-named-format-{data,values}`, `insert-table-keyword-then-format-table*` |
+| `INSERT INTO format.t` | The database `format`, which does not exist: code 81 | `insert-database-table-format` |
+| A column named `format` in a column list | Stored `x` | `insert-column-named-format-values` |
+| A column or an alias named `format` in a SELECT | A name | `insert-select-column-named-format`, `insert-select-alias-named-format*`, `insert-function-select-body` |
 | `PARTITION BY format FORMAT CSV` in a table function | Read `format` as a column. Code 48, not supported by that function | `insert-function-partition-by-format-column` |
-| A table as a query parameter, `{t:Identifier}`, with each kind of body | Parsed the text, the column named `format` included. Code 456, the parameter is not set | `insert-table-parameter-{values,format-data,column-named-format}` |
 
-### Rule 4: refuse a call to input
+### FORMAT after a SELECT, and calls to input
+
+In a statement with `INSERT`, the splitter refuses each text with something other than white space or a `;` after a format name, a comment too, which the server reads as a comment. It accepts the others.
 
 | The text | What the server did | Probes |
 | --- | --- | --- |
-| `input(...)`, also in each kind of quotes, with a space or a comment before the `(`, or in a subquery | Stored the data after `FORMAT` | `insert-input-call`, `insert-input-call-{backtick,double-quote,typographic,space,comment,subquery}` |
-| `` `\x69nput`(...) ``, which is `input` with an escape | Stored the data after `FORMAT` | `insert-input-call-escaped-name` |
-| `INPUT(...)`, `system.input(...)` and `` `in\put`(...) `` | Not the function `input`. Code 62 | `insert-input-call-{upper-case,database-prefix,other-escape}` |
-| `input` in an INSERT in parentheses after `EXPLAIN AST` | 200 | `explain-ast-parenthesized-insert-input` |
+| A SELECT that starts with `WITH` | Stored the row | `insert-select-with` |
+| `FORMAT` after a SELECT, alone or with a comment | Stored the row of the SELECT | `insert-select-format-{json,comment}` |
+| `FORMAT CSV` after a SELECT, then more text | Read the text as SQL. Code 62 | `insert-select-format-{then-select,extra-line}`, `insert-select-comma-then-format` |
+| `input(...)` and data after `FORMAT`, also in each kind of quotes, with a space or a comment before the `(`, in a subquery, or as `` `\x69nput` `` | Stored the data | `insert-input-call`, `insert-input-call-{backtick,double-quote,typographic,space,comment,subquery,escaped-name}` |
+| `INPUT(...)`, `system.input(...)` or `` `in\put`(...) ``, then data | Not the function `input`. Code 62 | `insert-input-call-{upper-case,database-prefix,other-escape}` |
+| `input` with nothing after the format name | 200. Stored nothing | `insert-input-call-format-nothing` |
+| `input` with no `FORMAT` clause, then text | Code 477, "FORMAT must be specified for function input()" | `insert-input-call-without-format` |
+| The same with `SETTINGS input_format = 'CSV'`, which gives the format | Read the text as SQL. Code 62 | `insert-input-call-format-from-setting` |
+| `FORMAT CSV` after a SELECT with no INSERT, then text | Read the text as SQL. Code 62 | `format-word-without-insert` |
+| `COPY t FROM STDIN`, then text. `COPY` is a keyword of this server, and the statement has no word `INSERT` | Read the text as SQL. Code 62 at the `;`. So a COPY statement takes no data from the text after it: only an INSERT does | `copy-from-stdin` |
+
+### An INSERT in parentheses
+
+The splitter refuses every row except the one with the `FORMAT` of the `EXPLAIN` after the `)`, also where the server answered 200.
+
+| The text | What the server did | Probes |
+| --- | --- | --- |
+| After `EXPLAIN AST`, with data after the `)` | 200. Everything after the format name is data for it, the `)` and any `;` included | `explain-ast-parenthesized-insert-{format-data,format-data-same-line,settings-format-data,input}` |
+| After `EXPLAIN AST`, with nothing after the `)` | 200 | `explain-ast-parenthesized-insert-format-nothing` |
+| After `EXPLAIN AST`, with data before the `)` | Code 62 | `explain-ast-parenthesized-insert-data-before-bracket` |
+| After `EXPLAIN AST`, in two pairs of parentheses | Code 62 | `explain-ast-two-parentheses-insert-format-data` |
+| After `EXPLAIN SYNTAX`, after `CREATE HANDLER ... AS`, or alone | Code 62 | `explain-syntax-parenthesized-insert-format-data`, `create-handler-parenthesized-insert-format-data`, `insert-parenthesized` |
+| With a SELECT, and the `FORMAT` of the `EXPLAIN` after the `)` | 200 | `explain-ast-parenthesized-insert-select-then-format` |
+| With a SELECT and a `FORMAT` inside the parentheses | Code 62: it read what follows as SQL | `explain-ast-parenthesized-insert-select-format-inside` |
+
+### Texts that a server refuses anyway
+
+The splitter refuses each of these texts that has more than a format name after a `FORMAT`, and accepts the rest.
+
+| The text | What the server did | Probes |
+| --- | --- | --- |
+| `INSERT` without `INTO` | Code 62 | `insert-without-into`, `insert-without-into-input` |
+| A second INSERT after `PARALLEL WITH`, with `FORMAT` and then data | Code 62: it read the data as SQL | `insert-parallel-with-insert` |
+| `INSERT INTO table FORMAT CSV` and `INSERT INTO function FORMAT CSV`, where both words are always keywords | Code 62 | `insert-table-keyword-is-always-keyword`, `insert-function-keyword` |
+| `FUNCTION` with a name and no `(`, with a string, or with no name | Code 62 | `insert-function-name-without-call`, `insert-function-string-name`, `insert-function-without-name-select-body` |
+| No table, or no name after the `.` | Code 62 | `insert-missing-table`, `insert-missing-name-after-dot`, `insert-name-missing-after-dot-string` |
+| A keyword or a number where the name of a setting belongs, or `values`, `select`, `with` or `format` as the value of an ordinary setting | Code 62 | `insert-settings-{trailing-comma,format-as-name,values-as-name}`, `insert-setting-without-name`, `insert-settings-value-word-{values,select,with,format}` |
+| `FROM INFILE 'x' FORMAT CSV`, then data | Code 62 | `insert-from-infile` |
+| A table as a query parameter, `{t:Identifier}` | Parsed the text, a column named `format` included. Code 456, the parameter is not set | `insert-table-parameter-{values,format-data,column-named-format}` |
 | A table named `input` with a column list | A table, which does not exist: code 60 | `insert-table-named-input` |
 
 ## Data after VALUES
@@ -218,6 +225,7 @@ Rules: [Data after VALUES](format.md#data-after-values).
 | `INSERT INTO values VALUES ('tv')` | A table named `values`. Stored `tv` | `insert-into-table-named-values` |
 | A table `` `values` ``, with a statement after it. A quoted name is no keyword, so the splitter accepts it | Two statements | `insert-into-quoted-table-named-values-then-statement` |
 | `VALUES` before the first `INSERT`, which does not count, alone and with a statement after it | Stored the row. Two statements | `values-word-before-insert`, `values-word-before-insert-then-statement` |
+| `VALUES` after the setting `param_x = VALUES`, and in a table function | Stored `b`. The table function, `null`, keeps no row | `insert-settings-parameter-value-values`, `insert-function-values` |
 | `PARTITION BY s VALUES (1)` in a table function | Code 48, not supported by that function | `insert-function-partition-by-values-data` |
 
 ### Rule 5a: the last statement
@@ -297,7 +305,7 @@ In each of these texts, the server read a `;` otherwise than the splitter does. 
 | A comment in a row, with neither a `;` nor a `'` in it | Stored every row | `values-{block,dash}-comment-inside-row` |
 | A quoted function name, and a quoted name in a subquery | Stored every row | `values-{backtick,double-quote}-function-name`, `values-quoted-name-in-subquery` |
 | A quoted name as a value | An unknown name: code 47 | `values-{backtick,double-quote}-name` |
-| A `'` in a comment before `VALUES`, in a comment after the `;` that ends the statement, or in a select body | Stored every row | `insert-comment-with-quote-before-values`, `insert-values-comment-with-quote-after-semicolon`, `insert-select-quote-in-name-and-comment` |
+| A `'` in a comment before `VALUES`, in a comment after the `;` that ends the statement, or in a SELECT | Stored every row | `insert-comment-with-quote-before-values`, `insert-values-comment-with-quote-after-semicolon`, `insert-select-quote-in-name-and-comment` |
 
 In these places between the rows, a server read a `--` comment and a block comment that does not nest as the splitter does, whatever they held:
 

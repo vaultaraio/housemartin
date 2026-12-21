@@ -176,8 +176,10 @@ pub enum TextProblem {
     /// followed by a letter, as in `.5VALUES`, or the sign after an exponent letter is not directly
     /// followed by a digit, as in `1e-a`. The line is where the number starts.
     AmbiguousNumberEnd,
-    /// An `INSERT` carries data after `FORMAT`, or calls `input`. The line is that of the data, of
-    /// the call to `input`, or of a `FORMAT` that nothing follows.
+    /// In a statement with the word `INSERT`, a later `FORMAT` is followed neither by `(` nor by a
+    /// name and then the end of the statement. The line is that of the first character after the
+    /// name that is not white space, of the token after `FORMAT` if it is not a name, or of
+    /// `FORMAT` if the statement ends there.
     InsertFormatData,
     /// A statement follows an `INSERT` that holds data after `VALUES`, in the same section. The
     /// line is that of the first token of the statement that follows.
@@ -256,7 +258,7 @@ impl TextProblem {
                 "has a number on line {line} that runs into what follows it, as in `1--2`, `1$a`, `.5a` or `1e-a`; write a space after the number"
             ),
             Self::InsertFormatData => format!(
-                "has data after the FORMAT of an INSERT, or a call to input, on line {line}; write the rows as INSERT ... VALUES or INSERT ... SELECT, put SETTINGS before FORMAT, and put a comment or a marker after the semicolon that ends the statement"
+                "has a FORMAT in a statement with INSERT that is followed by no format name, or by a format name and then more text, on line {line}; write the rows as INSERT ... VALUES or INSERT ... SELECT, put a comment or SETTINGS before FORMAT, and write a column or a table named format in backticks"
             ),
             Self::StatementAfterValues => format!(
                 "has a statement on line {line} after an INSERT that holds data after VALUES; put the INSERT last in its section, move what follows into the next migration, or write the insert as INSERT ... SELECT without the word VALUES"

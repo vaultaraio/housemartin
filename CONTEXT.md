@@ -24,10 +24,6 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 **Name** (in a statement) — a word or a quoted name. A number is not a name. Not the name of a migration (see Name).
 **Heredoc** — text between two equal tags such as `$tag$` and `$tag$`, or `$$` and `$$`. A heredoc may hold a semicolon.
 **Depth** — how many parentheses, square brackets and braces are open at a place in a statement.
-**Group** — an opening parenthesis, square bracket or brace and every token after it, up to and including the one that brings the depth back to its value before the opening, or up to the end of the statement.
-**Insert table** — the table that an `INSERT` names after `INTO`. _Avoid_: target, which is the server (see Target).
-**Head** (of an `INSERT`) — what follows its `INTO`, up to its body: the insert table or the table function, the column list and the `SETTINGS` clause.
-**Body** (of an `INSERT`) — what follows its head: a values body (`VALUES`), a select body (`SELECT` or `WITH`) or a format body (anything else, such as `FORMAT CSV`).
 **Data after FORMAT** — what an `INSERT` carries after `FORMAT` and its format name, read by the rules of that format. A migration cannot carry it, because a `;` in it is data.
 **Data after VALUES** — what an `INSERT` carries from its word `VALUES` to the end of its statement. A server reads it by the type of each column, so the splitter never cuts after it: a statement that holds it must be the last statement of its section.
 **Inside brackets** — said of a token in the data after VALUES: the depth is 1 or more where it starts.
