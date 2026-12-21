@@ -18,8 +18,12 @@ repos:
       - id: check-yaml
       - id: detect-private-key
       - id: end-of-file-fixer
+        # The files of a case are test data and keep their bytes exactly.
+        exclude: ^conformance/[^/]+/[^/]+/source/
         stages: [pre-commit]
       - id: trailing-whitespace
+        # The files of a case are test data and keep their bytes exactly.
+        exclude: ^conformance/[^/]+/[^/]+/source/
         stages: [pre-commit]
 
   - repo: https://github.com/gitleaks/gitleaks

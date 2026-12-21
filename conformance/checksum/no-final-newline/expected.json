@@ -1,0 +1,8 @@
+{
+  "migrations": [
+    {
+      "file": "0001_no_newline.sql",
+      "checksum": "021c8a81dff0f60d350012cdf3f847501c607ba9a0844430f2f2d3d376d3ae4a"
+    }
+  ]
+}

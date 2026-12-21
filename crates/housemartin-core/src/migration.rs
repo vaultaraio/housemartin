@@ -1,10 +1,12 @@
-//! One migration of a source: its version, its name and its bytes, and the rules for its file name.
+//! One migration of a source: its version, its name, its file name, its bytes and its checksum, and
+//! the rules for its file name and its text.
 
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::num::NonZeroU64;
 
-use crate::error::SourceError;
+use super::checksum::Checksum;
+use super::error::SourceError;
 
 /// A migration's version: a positive whole number that puts the migration in order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -25,6 +27,7 @@ pub struct Migration {
     name: String,
     file_name: String,
     bytes: Vec<u8>,
+    checksum: Checksum,
 }
 
 impl Migration {
@@ -52,6 +55,14 @@ impl Migration {
         &self.bytes
     }
 
+    /// The SHA-256 of the migration's text: the file read as UTF-8, with one byte-order mark at the
+    /// start dropped and every CRLF and every lone CR made LF. Two files that differ only in their
+    /// line endings have the same checksum.
+    #[must_use]
+    pub fn checksum(&self) -> Checksum {
+        self.checksum
+    }
+
     /// Reads one file whose name ends in `.sql` in any ASCII letter case.
     pub(crate) fn read(file_name: String, bytes: Vec<u8>) -> Result<Self, SourceError> {
         let bad_name = || SourceError::BadFileName {
@@ -73,13 +84,25 @@ impl Migration {
                     file: file_name.clone(),
                 })?;
         let name = name.to_string();
+        let text = decode_text(&bytes).map_err(|_| SourceError::MigrationNotUtf8 {
+            file: file_name.clone(),
+        })?;
+        let checksum = Checksum::of(&text);
         Ok(Self {
             version,
             name,
             file_name,
             bytes,
+            checksum,
         })
     }
+}
+
+/// The text of a migration, which its checksum covers.
+fn decode_text(bytes: &[u8]) -> Result<String, core::str::Utf8Error> {
+    let text = core::str::from_utf8(bytes)?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    Ok(text.replace("\r\n", "\n").replace('\r', "\n"))
 }
 
 /// Whether a file is a migration. The suffix `.sql` is compared without regard to ASCII letter

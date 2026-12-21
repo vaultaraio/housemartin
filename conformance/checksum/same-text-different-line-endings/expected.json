@@ -1,0 +1,16 @@
+{
+  "migrations": [
+    {
+      "file": "0001_lf.sql",
+      "checksum": "2c864cf522252455a89c2825dc9090fc98de95b61acab78abb48e4a8b4b06dce"
+    },
+    {
+      "file": "0002_crlf.sql",
+      "checksum": "2c864cf522252455a89c2825dc9090fc98de95b61acab78abb48e4a8b4b06dce"
+    },
+    {
+      "file": "0003_cr.sql",
+      "checksum": "2c864cf522252455a89c2825dc9090fc98de95b61acab78abb48e4a8b4b06dce"
+    }
+  ]
+}

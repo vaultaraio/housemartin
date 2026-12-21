@@ -1,12 +1,12 @@
-//! Reads the folders of the suite: the entries of a folder, and the files and the expected
-//! result of a case.
+//! Reads the folders of the suite: the entries of a folder, and the files of a case with its
+//! expected result, in the type that the caller asks for.
 
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::read::Expected;
+use serde::de::DeserializeOwned;
 
 /// A part of the suite that is not as it should be, and where it is.
 pub(super) struct Failure {
@@ -81,13 +81,15 @@ fn collect_files(
     Ok(())
 }
 
-fn read_expected(path: &Path) -> Result<Expected, Failure> {
+fn read_expected<E: DeserializeOwned>(path: &Path) -> Result<E, Failure> {
     let bytes = fs::read(path).map_err(|error| Failure::new(path, error))?;
     serde_json::from_slice(&bytes).map_err(|error| Failure::new(path, error))
 }
 
 /// The files of a case, and the result its `expected.json` asks for.
-pub(super) fn read_case(folder: &Path) -> Result<(BTreeMap<String, Vec<u8>>, Expected), Failure> {
+pub(super) fn read_case<E: DeserializeOwned>(
+    folder: &Path,
+) -> Result<(BTreeMap<String, Vec<u8>>, E), Failure> {
     let mut files = BTreeMap::new();
     let mut expected = None;
     for entry in entries(folder)? {

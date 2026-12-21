@@ -1,0 +1,8 @@
+{
+  "migrations": [
+    {
+      "file": "0001_other_breaks.sql",
+      "checksum": "400333b097130b2d40b06bb33c219865210e6b02b390878a6367e557b386742e"
+    }
+  ]
+}

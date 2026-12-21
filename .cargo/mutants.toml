@@ -5,4 +5,11 @@ exclude_re = [
     # The settings reader writes this text into the message of a settings-not-toml error. The
     # message is for people and is not part of the format, so no conformance case compares it.
     'TomlValueVisitor>::expecting',
+    # The two terms of `choose` never have a bit set in the same place, so XOR and OR give the same
+    # value for every input. No test can tell the two apart.
+    'replace \^ with \| in choose$',
+    # In `majority`, each mutant changes one `^` to `|`, which binds less tightly. Two of the
+    # three pair terms are 1 together only when all three inputs are 1, and then the third term is
+    # 1 too, so XOR and OR give the same value for every input. No test can tell the two apart.
+    'replace \^ with \| in majority$',
 ]

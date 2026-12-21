@@ -1,6 +1,6 @@
 # Contributing
 
-housemartin is at the design stage. `housemartin-core` reads a source and its settings. The other three crates are placeholders, and the checks around all four are in place. This file grows with the project.
+housemartin is at the design stage. `housemartin-core` reads a source and its settings, and gives each migration its checksum. The other three crates are placeholders, and the checks around all four are in place. This file grows with the project.
 
 ## Before you propose a change
 

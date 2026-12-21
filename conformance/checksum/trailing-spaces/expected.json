@@ -1,0 +1,8 @@
+{
+  "migrations": [
+    {
+      "file": "0001_trailing_spaces.sql",
+      "checksum": "ee5e9e7bd3d2fbadf98f06abb372e16a947187d13248a05bd3bfddd33d0c5c5f"
+    }
+  ]
+}
