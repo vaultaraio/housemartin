@@ -1,6 +1,7 @@
 //! One run of an `up` or of a `down`: its steps in order, from the check that the server answers
 //! to the release of the lock.
 
+mod error;
 mod ledger;
 mod lock;
 mod parse_check;
@@ -9,8 +10,9 @@ mod statement;
 use clickhouse::Client;
 use housemartin_core::{DownCommand, LedgerState, Plan, PlanError, Section, Source, UpCommand};
 
-use super::error::RunError;
 use ledger::LedgerWriter;
+
+pub use error::{LockHolder, RequestError, RunError};
 
 /// Carries out an `up` or a `down` on one target.
 #[derive(Debug, Clone)]

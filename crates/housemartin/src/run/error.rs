@@ -180,7 +180,7 @@ impl RunError {
 }
 
 /// Turns the client's error for a request of the run into [`RunError::RequestFailed`].
-pub(crate) fn request_failed(
+pub(super) fn request_failed(
     purpose: &'static str,
 ) -> impl FnOnce(clickhouse::error::Error) -> RunError {
     move |error| RunError::RequestFailed {
