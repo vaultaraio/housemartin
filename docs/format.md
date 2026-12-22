@@ -16,6 +16,19 @@ The input is a set of files. Each file has a name and its bytes.
 - The file named exactly `housemartin.toml` is the settings file. The implementation finds it by its name, so the caller does not pass the settings apart from the files. If there is no such file, the source gets the default settings.
 - A name that differs from `housemartin.toml` only in ASCII letter case, such as `Housemartin.toml`, is refused with `bad-settings-file-name`. It is not the settings file, and ignoring it would give the source the default settings without a message.
 
+### A source that is read from a folder
+
+An implementation that reads the source folder itself reads each file in it and reads each folder in it in turn. It refuses any other entry: a symbolic link inside the folder is such an entry and is not followed. It refuses a name that is not valid UTF-8. It reads every file before it applies any other rule of this document, so one of these errors comes before every error of the source. The order in which it reads the entries does not change the source, and when more than one entry is refused, the error names one of them.
+
+| Kind | When | The error holds |
+| --- | --- | --- |
+| `folder-not-read` | The folder that was given cannot be listed | its path, and what the operating system answered |
+| `entry-not-read` | A file or a folder below it cannot be read | its path, and what the operating system answered |
+| `neither-file-nor-folder` | An entry is neither a file nor a folder | its path |
+| `name-not-utf8` | The name of an entry is not valid UTF-8 | its path |
+
+These kinds have no case in the conformance suite. Each implementation tests them on real folders.
+
 ## What an implementation returns
 
 It returns the settings and the migrations, or one error.

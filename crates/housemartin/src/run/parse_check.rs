@@ -4,7 +4,7 @@
 use clickhouse::Client;
 use housemartin_core::{ClosingRow, Plan, Section, without_data_after_values};
 
-use crate::error::{RequestError, RunError};
+use super::error::{RequestError, RunError};
 
 /// What the server answered to the whole text, and to the text without its data when the
 /// statement holds data.

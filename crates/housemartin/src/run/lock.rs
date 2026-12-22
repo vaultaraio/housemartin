@@ -4,7 +4,7 @@
 use clickhouse::sql::Identifier;
 
 use super::Target;
-use crate::error::{LockHolder, RunError, request_failed};
+use super::error::{LockHolder, RunError, request_failed};
 
 /// Takes the lock by creating its table. The statement has no `IF NOT EXISTS`, so the server
 /// creates the table for one run only.

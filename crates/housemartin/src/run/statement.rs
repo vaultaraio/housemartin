@@ -5,8 +5,8 @@ use std::time::Instant;
 use clickhouse::Client;
 use housemartin_core::{ClosingRow, Plan, PlannedMigration, PlannedStatement, RowKind, Section};
 
+use super::error::{RequestError, RunError, request_failed};
 use super::ledger::{LedgerWriter, NewRow};
-use crate::error::{RequestError, RunError, request_failed};
 
 pub(super) async fn carry_out(
     writer: &mut LedgerWriter<'_>,

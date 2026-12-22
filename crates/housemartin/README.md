@@ -2,7 +2,21 @@
 
 The housemartin library: the crate that Rust programs depend on. The command-line tool is a separate package, `housemartin-cli`, which installs a command named `housemartin`.
 
-It carries out an `up` or a `down` on one ClickHouse server, through the official client: `housemartin::runner!(client, source).up(UpCommand::All).await`. The command line, `resolve`, `unlock` and clusters are not built yet.
+It reads the migrations from a folder and carries out an `up` or a `down` on one ClickHouse server, through the official client:
+
+```rust
+use housemartin::UpCommand;
+use housemartin::clickhouse::Client;
+
+let client = Client::default().with_url("http://localhost:8123");
+let source = housemartin::read_folder("migrations")?;
+
+let plan = housemartin::runner!(client, source)
+    .up(UpCommand::All)
+    .await?;
+```
+
+The command line, `resolve`, `unlock` and clusters are not built yet.
 
 **Not released yet: the 0.0.0 release is a placeholder** that holds the name and has no functionality.
 

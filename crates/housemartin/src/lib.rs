@@ -1,21 +1,14 @@
-//! Schema migrations for ClickHouse. This crate carries out an `up` or a `down` on one server:
-//! it talks to the server, and every rule of the format comes from the core, which it re-exports.
+//! Schema migrations for ClickHouse. This crate reads a source from a folder and carries out an `up`
+//! or a `down` on one server: it reads the files and talks to the server, and the rules for a source,
+//! a ledger and a plan come from the core, which it re-exports.
 //!
 //! ```no_run
-//! use std::collections::BTreeMap;
-//!
-//! use housemartin::{Source, UpCommand};
+//! use housemartin::UpCommand;
+//! use housemartin::clickhouse::Client;
 //!
 //! # async fn example() -> Result<(), Box<dyn std::error::Error>> {
-//! let source = Source::read(BTreeMap::from([(
-//!     "0001_create_trades.sql".to_string(),
-//!     b"CREATE DATABASE market;\n\
-//!       CREATE TABLE market.trades (id UInt64) ENGINE = MergeTree ORDER BY id;\n\
-//!       -- housemartin:down\n\
-//!       DROP DATABASE market;\n"
-//!         .to_vec(),
-//! )]))?;
-//! let client = clickhouse::Client::default().with_url("http://localhost:8123");
+//! let client = Client::default().with_url("http://localhost:8123");
+//! let source = housemartin::read_folder("migrations")?;
 //!
 //! let plan = housemartin::runner!(client, source)
 //!     .up(UpCommand::All)
@@ -30,12 +23,15 @@
 
 #![forbid(unsafe_code)]
 
-mod error;
+mod folder;
 mod run;
 
-pub use error::{LockHolder, RequestError, RunError};
+/// The official ClickHouse client. A program builds its client from here, so that it uses the version
+/// that this library uses.
+pub use clickhouse;
+pub use folder::{FolderError, read_folder};
 pub use housemartin_core::*;
-pub use run::Runner;
+pub use run::{LockHolder, RequestError, RunError, Runner};
 
 /// `housemartin::runner!(client, source)` makes a [`Runner`] whose build names the calling
 /// program: the package name, a space and the package version of the crate that calls the macro,

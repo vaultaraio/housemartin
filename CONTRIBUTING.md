@@ -1,6 +1,6 @@
 # Contributing
 
-housemartin is in early development. `housemartin-core` reads a source and its settings, and gives each migration its checksum, the statements of its up and either the statements of its down or the mark that it is irreversible. It also reads the rows of a ledger, given to it as data, and works out their state, and from a source, that state and a command, it makes the plan of an up or of a down. `housemartin` carries that plan out on one server. `housemartin-macros` and `housemartin-cli` are placeholders, and the checks around all four crates are in place. This file grows with the project.
+housemartin is in early development. `housemartin-core` reads a source and its settings, and gives each migration its checksum, the statements of its up and either the statements of its down or the mark that it is irreversible. It also reads the rows of a ledger, given to it as data, and works out their state, and from a source, that state and a command, it makes the plan of an up or of a down. `housemartin` reads a source from a folder and carries that plan out on one server. `housemartin-macros` and `housemartin-cli` are placeholders, and the checks around all four crates are in place. This file grows with the project.
 
 ## Before you propose a change
 
@@ -34,6 +34,9 @@ CI then runs `just ci` on the pull request. That is `just check` plus a secret s
 - `cargo-llvm-cov` leaves these paths out of the measure: any folder named `tests`, `examples` or `benches`, also inside `src/`, and files named `tests.rs` or ending in `_tests.rs` or `-tests.rs`. Do not give a source file or folder such a name. Build scripts (`build.rs`) are not measured. Everything else that the coverage run compiles is measured, inline `#[cfg(test)]` modules included. Code it does not compile is not measured. That includes code behind a Cargo feature that is off by default and that no crate in the workspace turns on, and code under `#[cfg(not(coverage))]`. The coverage run does not run doc tests, so a line that only a doc example reaches counts as not covered.
 - A line or a mutant that truly cannot be tested is excluded by name, with the reason written beside it. A skipped mutant goes in `.cargo/mutants.toml`.
 - [docs/adr/0021-test-floors-and-mutation-tests.md](docs/adr/0021-test-floors-and-mutation-tests.md) has the reasons.
+- A test that needs a folder of its own makes it under the folder that cargo gives a test for temporary files, and removes it when the test ends.
+- One test exists on Linux only, because APFS on macOS refuses to create a file whose name is not valid UTF-8, with "Illegal byte sequence (os error 92)" (checked on macOS 27.2.1 on 22 December 2026).
+- The tests cannot pass for the user root: one test takes away the right to read a file, and its failure message gives that reason (checked in a Linux container, Linux 7.0.14, on 22 December 2026).
 
 ### Tests that need a ClickHouse server
 

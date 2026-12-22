@@ -7,7 +7,7 @@ use housemartin_core::{LedgerRow, RowKind};
 use serde::{Deserialize, Serialize};
 
 use super::Target;
-use crate::error::{RunError, request_failed};
+use super::error::{RunError, request_failed};
 
 const CREATE_TABLE: &str = "CREATE TABLE IF NOT EXISTS ?.ledger (
     seq UInt64,
