@@ -1,0 +1,15 @@
+{
+  "ok": {
+    "migrations": [
+      {
+        "version": 2,
+        "name": "add_note",
+        "statements": [
+          { "position": 1, "text": "ALTER TABLE trades DROP COLUMN note" },
+          { "position": 2, "text": "DROP TABLE trades" }
+        ],
+        "closing_row": { "kind": "reverted" }
+      }
+    ]
+  }
+}

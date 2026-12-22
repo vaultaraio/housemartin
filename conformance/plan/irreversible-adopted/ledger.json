@@ -1,0 +1,5 @@
+{
+  "rows": [
+    { "seq": 1, "kind": "adopted", "format": 1, "version": 1, "name": "create_trades", "checksum": "610ffd8ab72522578e4c9bbc048cb51c716a1d9dd7472e26e7efa5c670b5914b", "down": [] }
+  ]
+}

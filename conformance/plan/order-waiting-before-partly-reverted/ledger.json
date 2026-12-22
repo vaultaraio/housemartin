@@ -1,0 +1,8 @@
+{
+  "rows": [
+    { "seq": 1, "kind": "applied", "format": 1, "version": 1, "name": "create_trades", "checksum": "a249abb3e0d11d352687001df46dfa46fd3203a2ea1c84f743f65b1bd0b30fed", "down": ["DROP TABLE trades"] },
+    { "seq": 2, "kind": "started", "format": 1, "version": 1, "name": "create_trades", "section": "down", "position": 1, "text": "DROP TABLE trades" },
+    { "seq": 3, "kind": "finished", "format": 1, "version": 1, "name": "create_trades", "section": "down", "position": 1 },
+    { "seq": 4, "kind": "started", "format": 1, "version": 2, "name": "add_note", "section": "up", "position": 1, "text": "ALTER TABLE trades ADD COLUMN note String" }
+  ]
+}

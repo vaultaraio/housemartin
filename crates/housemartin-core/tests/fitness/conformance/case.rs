@@ -1,5 +1,5 @@
-//! Reads the folders and the JSON files of the suite: the entries of a folder, the files or the
-//! ledger of a case with its expected result, and one JSON file in the type that the caller asks for.
+//! Reads the folders and the JSON files of the suite: the entries of a folder, the parts of a
+//! case, and one JSON file in the type that the caller asks for.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -86,47 +86,51 @@ pub(super) fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, Failure> 
     serde_json::from_slice(&bytes).map_err(|error| Failure::new(path, error))
 }
 
-/// The files of a case, and the result its `expected.json` asks for.
-pub(super) fn read_case<E: DeserializeOwned>(
-    folder: &Path,
-) -> Result<(BTreeMap<String, Vec<u8>>, E), Failure> {
-    let mut files = BTreeMap::new();
-    let mut expected = None;
-    for entry in entries(folder)? {
-        match (entry.name.as_str(), entry.is_folder) {
-            ("expected.json", false) => expected = Some(read_json(&entry.path)?),
-            ("source", true) => collect_files(&entry.path, "", &mut files)?,
-            _ => {
-                return Err(Failure::new(
-                    &entry.path,
-                    "a case holds only expected.json and the folder source",
-                ));
-            }
-        }
-    }
-    let expected = expected.ok_or_else(|| Failure::new(folder, "the case has no expected.json"))?;
-    Ok((files, expected))
+/// One case folder, once its entries are known to be ones that its kind of case may hold.
+pub(super) struct Case {
+    folder: PathBuf,
+    /// The files under `source/`, if the case has that folder.
+    pub(super) source: Option<BTreeMap<String, Vec<u8>>>,
 }
 
-/// The ledger of a case, and the result its `expected.json` asks for.
-pub(super) fn read_ledger_case<L: DeserializeOwned, E: DeserializeOwned>(
-    folder: &Path,
-) -> Result<(L, E), Failure> {
-    let mut ledger = None;
-    let mut expected = None;
-    for entry in entries(folder)? {
-        match (entry.name.as_str(), entry.is_folder) {
-            ("ledger.json", false) => ledger = Some(read_json(&entry.path)?),
-            ("expected.json", false) => expected = Some(read_json(&entry.path)?),
-            _ => {
+impl Case {
+    /// Reads the entries of a case folder. `parts` names what the case may hold, with `/` after
+    /// the name of a folder.
+    pub(super) fn open(folder: &Path, parts: &[&str]) -> Result<Self, Failure> {
+        let mut source = None;
+        for entry in entries(folder)? {
+            let part = if entry.is_folder {
+                format!("{}/", entry.name)
+            } else {
+                entry.name
+            };
+            if !parts.contains(&part.as_str()) {
                 return Err(Failure::new(
                     &entry.path,
-                    "a case holds only ledger.json and expected.json",
+                    format!("a case here holds only {}", parts.join(", ")),
                 ));
             }
+            if part == "source/" {
+                let mut files = BTreeMap::new();
+                collect_files(&entry.path, "", &mut files)?;
+                source = Some(files);
+            }
         }
+        Ok(Self {
+            folder: folder.to_path_buf(),
+            source,
+        })
     }
-    let ledger = ledger.ok_or_else(|| Failure::new(folder, "the case has no ledger.json"))?;
-    let expected = expected.ok_or_else(|| Failure::new(folder, "the case has no expected.json"))?;
-    Ok((ledger, expected))
+
+    /// Reads a JSON file of the case into the type that the caller asks for.
+    pub(super) fn json<T: DeserializeOwned>(&self, name: &str) -> Result<T, Failure> {
+        let path = self.folder.join(name);
+        if !path.is_file() {
+            return Err(Failure::new(
+                &self.folder,
+                format!("the case has no {name}"),
+            ));
+        }
+        read_json(&path)
+    }
 }

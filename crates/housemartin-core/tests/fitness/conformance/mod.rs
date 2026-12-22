@@ -4,7 +4,8 @@
 //! every port in another language runs the same ones. If the core drifts from them, a source
 //! means one thing to the Rust code and another to a port, and a migration is read, refused or
 //! hashed differently on two machines without any crash to show it. The same holds for a ledger:
-//! the two would then disagree on what is applied.
+//! the two would then disagree on what is applied. It holds for a plan above all: a wrong plan
+//! sends the wrong SQL to a database.
 
 mod captures;
 mod case;
@@ -12,6 +13,7 @@ mod checksum;
 mod error;
 mod expected;
 mod ledger;
+mod plan;
 mod read;
 mod statements;
 
@@ -19,13 +21,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
 
-use housemartin_core::{LedgerState, Source};
+use housemartin_core::{LedgerState, Plan, Source};
 
-use case::{Failure, entries, read_case, read_ledger_case};
+use case::{Case, Failure, entries};
 use checksum::{ExpectedChecksums, checksum_problems};
 use error::{ExpectedError, KINDS};
 use expected::{Expected, refused_problems};
 use ledger::{ExpectedLedger, LedgerFile, state_problems};
+use plan::{CommandFile, ExpectedDownPlan, ExpectedUpPlan, down_problems, up_problems};
 use read::{ExpectedSource, accepted_problems};
 use statements::{ExpectedStatements, statements_problems};
 
@@ -46,11 +49,17 @@ impl Run {
                 for entry in entries {
                     if !matches!(
                         entry.name.as_str(),
-                        "README.md" | "read" | "checksum" | "statements" | "ledger" | "captures"
+                        "README.md"
+                            | "read"
+                            | "checksum"
+                            | "statements"
+                            | "ledger"
+                            | "plan"
+                            | "captures"
                     ) {
                         self.fail(&Failure::new(
                             &entry.path,
-                            "only README.md and the folders read, checksum, statements, ledger and captures belong in conformance",
+                            "only README.md and the folders read, checksum, statements, ledger, plan and captures belong in conformance",
                         ));
                     }
                 }
@@ -61,6 +70,7 @@ impl Run {
         self.check_cases_in(root, "checksum", Self::check_checksum_case);
         self.check_cases_in(root, "statements", Self::check_statements_case);
         self.check_cases_in(root, "ledger", Self::check_ledger_case);
+        self.check_cases_in(root, "plan", Self::check_plan_case);
     }
 
     /// Runs `check_case` on every case in the folder `name` and records what it finds wrong.
@@ -95,7 +105,9 @@ impl Run {
     }
 
     fn check_read_case(&mut self, folder: &Path) -> Result<Vec<String>, Failure> {
-        let (files, expected) = read_case::<Expected<ExpectedSource>>(folder)?;
+        let case = Case::open(folder, &["source/", "expected.json"])?;
+        let expected: Expected<ExpectedSource> = case.json("expected.json")?;
+        let files = case.source.unwrap_or_default();
         let result = Source::read(files.clone());
         Ok(self.compare(result, &expected, |source, expected| {
             let mut problems = accepted_problems(source, expected);
@@ -105,16 +117,18 @@ impl Run {
     }
 
     fn check_statements_case(&mut self, folder: &Path) -> Result<Vec<String>, Failure> {
-        let (files, expected) = read_case::<Expected<ExpectedStatements>>(folder)?;
-        let result = Source::read(files);
+        let case = Case::open(folder, &["source/", "expected.json"])?;
+        let expected: Expected<ExpectedStatements> = case.json("expected.json")?;
+        let result = Source::read(case.source.unwrap_or_default());
         Ok(self.compare(result, &expected, statements_problems))
     }
 
     /// Reads the ledger of a case twice, with the rows in the order of the file and in reverse,
     /// because the order in which the rows are given must not change the result.
     fn check_ledger_case(&mut self, folder: &Path) -> Result<Vec<String>, Failure> {
-        let (file, expected) = read_ledger_case::<LedgerFile, Expected<ExpectedLedger>>(folder)?;
-        let mut rows = file.into_rows();
+        let case = Case::open(folder, &["ledger.json", "expected.json"])?;
+        let mut rows = case.json::<LedgerFile>("ledger.json")?.into_rows();
+        let expected: Expected<ExpectedLedger> = case.json("expected.json")?;
         let in_file_order = LedgerState::read(rows.clone());
         rows.reverse();
         let in_reverse_order = LedgerState::read(rows);
@@ -125,6 +139,43 @@ impl Run {
                 .map(|problem| format!("with the rows in reverse order: {problem}")),
         );
         Ok(problems)
+    }
+
+    /// Asks the core for the plan of a case. The source and the ledger of such a case are always
+    /// ones that the core accepts, and a case of a down holds no source.
+    fn check_plan_case(&mut self, folder: &Path) -> Result<Vec<String>, Failure> {
+        let case = Case::open(
+            folder,
+            &["source/", "ledger.json", "command.json", "expected.json"],
+        )?;
+        let rows = case.json::<LedgerFile>("ledger.json")?.into_rows();
+        let ledger = LedgerState::read(rows).map_err(|error| {
+            Failure::new(
+                folder,
+                format!("the ledger is refused with {}: {error}", error.kind()),
+            )
+        })?;
+        match case.json("command.json")? {
+            CommandFile::Up(arguments) => {
+                let expected: Expected<ExpectedUpPlan> = case.json("expected.json")?;
+                let source = Source::read(case.source.unwrap_or_default()).map_err(|error| {
+                    Failure::new(
+                        folder,
+                        format!("the source is refused with {}: {error}", error.kind()),
+                    )
+                })?;
+                let result = Plan::up(&source, &ledger, arguments.command());
+                Ok(self.compare(result, &expected, up_problems))
+            }
+            CommandFile::Down(arguments) => {
+                if case.source.is_some() {
+                    return Err(Failure::new(folder, "a case of a down holds no source"));
+                }
+                let expected: Expected<ExpectedDownPlan> = case.json("expected.json")?;
+                let result = Plan::down(&ledger, arguments.command());
+                Ok(self.compare(result, &expected, down_problems))
+            }
+        }
     }
 
     /// Compares what the core gave with what a case expects, and notes the error kind that the
@@ -161,7 +212,9 @@ impl Run {
     }
 
     fn check_checksum_case(&mut self, folder: &Path) -> Result<Vec<String>, Failure> {
-        let (files, expected) = read_case::<ExpectedChecksums>(folder)?;
+        let case = Case::open(folder, &["source/", "expected.json"])?;
+        let expected: ExpectedChecksums = case.json("expected.json")?;
+        let files = case.source.unwrap_or_default();
         Ok(match Source::read(files.clone()) {
             Ok(source) => {
                 let mut problems = checksum_problems(&source, &expected);

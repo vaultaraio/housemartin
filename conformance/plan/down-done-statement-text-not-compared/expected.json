@@ -1,0 +1,14 @@
+{
+  "ok": {
+    "migrations": [
+      {
+        "version": 1,
+        "name": "create_trades",
+        "statements": [
+          { "position": 2, "text": "DROP TABLE trades" }
+        ],
+        "closing_row": { "kind": "reverted" }
+      }
+    ]
+  }
+}

@@ -1,0 +1,1 @@
+{ "error": { "kind": "pending-below-applied", "version": 20, "file": "0020_add_note.sql", "highest_applied": 30 } }

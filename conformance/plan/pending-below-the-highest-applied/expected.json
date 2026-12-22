@@ -1,0 +1,1 @@
+{ "error": { "kind": "pending-below-applied", "version": 1, "file": "0001_create_trades.sql", "highest_applied": 3 } }

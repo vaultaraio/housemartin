@@ -1,0 +1,19 @@
+{
+  "ok": {
+    "migrations": [
+      {
+        "version": 1,
+        "name": "drop_trades",
+        "statements": [
+          { "position": 1, "text": "DROP TABLE trades" }
+        ],
+        "closing_row": {
+          "kind": "applied",
+          "checksum": "610ffd8ab72522578e4c9bbc048cb51c716a1d9dd7472e26e7efa5c670b5914b",
+          "down": []
+        }
+      }
+    ],
+    "ahead": []
+  }
+}

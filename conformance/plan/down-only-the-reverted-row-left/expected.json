@@ -1,0 +1,12 @@
+{
+  "ok": {
+    "migrations": [
+      {
+        "version": 1,
+        "name": "create_trades",
+        "statements": [],
+        "closing_row": { "kind": "reverted" }
+      }
+    ]
+  }
+}

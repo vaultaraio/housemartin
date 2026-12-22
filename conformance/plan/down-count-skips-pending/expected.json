@@ -1,0 +1,22 @@
+{
+  "ok": {
+    "migrations": [
+      {
+        "version": 3,
+        "name": "add_venue",
+        "statements": [
+          { "position": 1, "text": "ALTER TABLE trades DROP COLUMN venue" }
+        ],
+        "closing_row": { "kind": "reverted" }
+      },
+      {
+        "version": 1,
+        "name": "create_trades",
+        "statements": [
+          { "position": 1, "text": "DROP TABLE trades" }
+        ],
+        "closing_row": { "kind": "reverted" }
+      }
+    ]
+  }
+}

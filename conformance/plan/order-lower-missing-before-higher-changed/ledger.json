@@ -1,0 +1,7 @@
+{
+  "rows": [
+    { "seq": 1, "kind": "applied", "format": 1, "version": 10, "name": "create_trades", "checksum": "a249abb3e0d11d352687001df46dfa46fd3203a2ea1c84f743f65b1bd0b30fed", "down": ["DROP TABLE trades"] },
+    { "seq": 2, "kind": "applied", "format": 1, "version": 20, "name": "add_note", "checksum": "42f4f69a03137d26dbc0c252ecacbd1563a6e0fc43ab80d60d6e2475fdc1b809", "down": ["ALTER TABLE trades DROP COLUMN note"] },
+    { "seq": 3, "kind": "applied", "format": 1, "version": 30, "name": "add_venue", "checksum": "a249abb3e0d11d352687001df46dfa46fd3203a2ea1c84f743f65b1bd0b30fed", "down": ["ALTER TABLE trades DROP COLUMN venue"] }
+  ]
+}
