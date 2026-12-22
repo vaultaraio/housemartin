@@ -38,18 +38,29 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 
 ## What the tool records
 
-**Ledger** — the table in the target where the tool records every attempt to apply a migration. _Avoid_: bookkeeping table, history table, schema_migrations.
+**Ledger** — the table in the target where the tool records everything it did to the target: every attempt to apply or revert a migration, and each act on the target as a whole, such as clearing a lock. _Avoid_: bookkeeping table, history table, schema_migrations.
+**Row** (of the ledger) — one event. A row is never changed and never deleted.
+**Kind** — what a row records: `started`, `finished`, `refused`, `unknown` or `resolved` for a statement, `applied`, `reverted` or `adopted` for a migration, and `unlocked` for the target.
+**Sequence number** — the whole number that puts the rows of the ledger in order: 1 for the first row, and 1 more for each row after it. _Avoid_: id, offset.
+**Outcome** — the row that follows the `started` row of a statement: `finished`, `refused` or `unknown`.
+**Done** — said of a statement whose latest row is `finished`, or `resolved` with the answer that it ran.
 **Pending** — in the source, not yet applied to the target.
-**Applied** — recorded in the ledger as finished, and not reverted since.
+**Applied** — said of a migration whose up finished, or that was adopted, and that was not reverted since. Its latest `applied`, `adopted` or `reverted` row in the ledger is `applied` or `adopted`.
 **Reverted** — applied, then undone by its down. The ledger keeps both events, and the migration is pending again. _Avoid_: rolled back, downgraded.
 **Failed** — recorded in the ledger as started and not finished. A failed statement is either refused or unknown. _Avoid_: dirty.
-**Refused** — failed, with the server's error on record. The statement did not run, and the next up retries it.
-**Unknown** — failed, with no answer on record. The statement may have run, so a person must resolve it.
-**Resolve** — a person's word on whether an unknown statement ran. Also the command that records it.
+**Refused** — failed, and proven not to have run. The next up sends the statement again.
+**Refused list** — the list, in the format, of the failures that prove a statement never started.
+**Unknown** — failed, with nothing to prove that the statement did not run: an error that is not on the refused list, a lost connection, or no outcome on record. A person must resolve it.
+**Resolve** — a person's word on whether a statement ran, for a statement of a migration that stopped partway. Also the command that records it.
+**Attempt** — the rows of a migration's statements after its latest `applied`, `adopted` or `reverted` row.
+**Partly applied** — said of a pending migration with a statement of its attempt done or unknown. The target holds part of its up.
+**Partly reverted** — said of an applied migration with a statement of its attempt done or unknown. The target holds part of its down.
 **Adopt** — recording migrations as applied without running them, for a target that already holds their result. _Avoid_: stamp, baseline.
 **Disposable** — said of a target whose data may be destroyed. Only a disposable target can be rebuilt.
 **Drift** — the source, the ledger and the target's real schema no longer agree. _Avoid_: mismatch.
 **Rebuild** — making an empty database and applying every migration from the first one.
+**Build** — the text that names the program that ran a command, recorded on each row of the ledger. Not the act of compiling a program.
+**Label** — the text that a caller passes for one run, recorded on each row of the ledger.
 
 ## The parts of the tool
 
@@ -58,6 +69,8 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 **Splitter** — the part of the core that cuts the text of a migration into its up and its down, and each into statements, and refuses a text it cannot cut with certainty.
 **Lexer** — the part of the splitter that reads the text one token at a time. A server has a lexer of its own, which the captures compare with it.
 **Runner** — the part that carries out a plan against a target. _Avoid_: executor, driver.
+**Run** — one use of a command that changes a target, from taking the lock to releasing it.
+**Parse check** — the step of a run in which the server parses every statement of the plan and runs none of them.
 **Lock** — what stops two runners from applying migrations to one target at the same time.
 
 ## Beyond Rust
