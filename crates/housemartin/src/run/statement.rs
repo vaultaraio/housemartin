@@ -1,0 +1,116 @@
+//! Carries out a plan: each statement between its two rows, and the closing row of each migration.
+
+use std::time::Instant;
+
+use clickhouse::Client;
+use housemartin_core::{ClosingRow, Plan, PlannedMigration, PlannedStatement, RowKind, Section};
+
+use super::ledger::{LedgerWriter, NewRow};
+use crate::error::{RequestError, RunError, request_failed};
+
+pub(super) async fn carry_out(
+    writer: &mut LedgerWriter<'_>,
+    plan: &Plan,
+    section: Section,
+) -> Result<(), RunError> {
+    for migration in plan.migrations() {
+        for statement in migration.statements() {
+            carry_out_statement(writer, migration, section, statement).await?;
+        }
+        close(writer, migration).await?;
+    }
+    Ok(())
+}
+
+/// Writes the `started` row, sends the statement once and writes its outcome. A statement is never
+/// sent without that first row, and a failed one ends the run.
+async fn carry_out_statement(
+    writer: &mut LedgerWriter<'_>,
+    migration: &PlannedMigration,
+    section: Section,
+    statement: &PlannedStatement,
+) -> Result<(), RunError> {
+    let version = migration.version().get();
+    let row = |writer: &LedgerWriter<'_>, kind| NewRow {
+        section: section.name(),
+        position: statement.position(),
+        ..writer.row(kind, version, migration.name())
+    };
+    let mut started = row(writer, RowKind::Started);
+    started.text = statement.text().to_string();
+    let seq = writer
+        .write(started)
+        .await
+        .map_err(request_failed("write that a statement is started"))?;
+    let query_id = format!("{}-{seq}", writer.target.database);
+    let sent_at = Instant::now();
+    let answer = send(writer.target.client, statement.text(), &query_id).await;
+    let elapsed_ms = u32::try_from(sent_at.elapsed().as_millis()).unwrap_or(u32::MAX);
+    let outcome = match &answer {
+        Ok(()) => row(writer, RowKind::Finished),
+        Err(failure) => NewRow {
+            error_code: failure.error_code,
+            message: failure.message.clone(),
+            ..row(writer, RowKind::Unknown)
+        },
+    };
+    let written = writer
+        .write(NewRow {
+            elapsed_ms,
+            ..outcome
+        })
+        .await;
+    if let Err(error) = written {
+        return Err(RunError::OutcomeNotWritten {
+            version,
+            name: migration.name().to_string(),
+            section,
+            position: statement.position(),
+            query_id,
+            answer: answer.err(),
+            error: error.into(),
+        });
+    }
+    answer.map_err(|answer| RunError::StatementFailed {
+        version,
+        name: migration.name().to_string(),
+        section,
+        position: statement.position(),
+        query_id,
+        answer,
+    })
+}
+
+/// Sends one statement in a request of its own, with no session and no time limit. The server
+/// answers only when the statement and its mutations are over.
+async fn send(client: &Client, text: &str, query_id: &str) -> Result<(), RequestError> {
+    client
+        .query_raw(text)
+        .with_setting("wait_end_of_query", "1")
+        .with_setting("mutations_sync", "2")
+        .with_setting("async_insert", "0")
+        .with_setting("query_id", query_id)
+        .execute()
+        .await
+        .map_err(RequestError::from)
+}
+
+async fn close(
+    writer: &mut LedgerWriter<'_>,
+    migration: &PlannedMigration,
+) -> Result<(), RunError> {
+    let version = migration.version().get();
+    let row = match migration.closing_row() {
+        ClosingRow::Applied { checksum, down } => NewRow {
+            checksum: checksum.to_string(),
+            down: down.clone(),
+            ..writer.row(RowKind::Applied, version, migration.name())
+        },
+        ClosingRow::Reverted => writer.row(RowKind::Reverted, version, migration.name()),
+    };
+    writer
+        .write(row)
+        .await
+        .map_err(request_failed("write the closing row of a migration"))?;
+    Ok(())
+}

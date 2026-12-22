@@ -13,6 +13,7 @@ mod checksum;
 mod error;
 mod expected;
 mod ledger;
+mod parse_check;
 mod plan;
 mod read;
 mod statements;
@@ -28,6 +29,7 @@ use checksum::{ExpectedChecksums, checksum_problems};
 use error::{ExpectedError, KINDS};
 use expected::{Expected, refused_problems};
 use ledger::{ExpectedLedger, LedgerFile, state_problems};
+use parse_check::{ExpectedCut, StatementFile, cut_problems};
 use plan::{CommandFile, ExpectedDownPlan, ExpectedUpPlan, down_problems, up_problems};
 use read::{ExpectedSource, accepted_problems};
 use statements::{ExpectedStatements, statements_problems};
@@ -55,11 +57,12 @@ impl Run {
                             | "statements"
                             | "ledger"
                             | "plan"
+                            | "parse-check"
                             | "captures"
                     ) {
                         self.fail(&Failure::new(
                             &entry.path,
-                            "only README.md and the folders read, checksum, statements, ledger, plan and captures belong in conformance",
+                            "only README.md and the folders read, checksum, statements, ledger, plan, parse-check and captures belong in conformance",
                         ));
                     }
                 }
@@ -71,6 +74,7 @@ impl Run {
         self.check_cases_in(root, "statements", Self::check_statements_case);
         self.check_cases_in(root, "ledger", Self::check_ledger_case);
         self.check_cases_in(root, "plan", Self::check_plan_case);
+        self.check_cases_in(root, "parse-check", Self::check_parse_check_case);
     }
 
     /// Runs `check_case` on every case in the folder `name` and records what it finds wrong.
@@ -176,6 +180,13 @@ impl Run {
                 Ok(self.compare(result, &expected, down_problems))
             }
         }
+    }
+
+    fn check_parse_check_case(&mut self, folder: &Path) -> Result<Vec<String>, Failure> {
+        let case = Case::open(folder, &["statement.json", "expected.json"])?;
+        let statement: StatementFile = case.json("statement.json")?;
+        let expected: ExpectedCut = case.json("expected.json")?;
+        Ok(cut_problems(&statement, &expected))
     }
 
     /// Compares what the core gave with what a case expects, and notes the error kind that the

@@ -1,0 +1,234 @@
+//! An `up` against a real server: what it creates, what it records and what it sends.
+
+use housemartin::{UpCommand, Version};
+
+use super::target::{StoredRow, Target, macro_build};
+
+fn column(
+    name: &str,
+    kind: &str,
+    default_kind: &str,
+    default: &str,
+) -> (String, String, String, String) {
+    (
+        name.into(),
+        kind.into(),
+        default_kind.into(),
+        default.into(),
+    )
+}
+
+#[tokio::test]
+#[ignore = "needs a ClickHouse server"]
+async fn a_first_up_creates_the_ledger_as_the_format_defines_it() {
+    let target = Target::new().await;
+
+    let plan = housemartin::runner!(target.client.clone(), target.source(&[]))
+        .up(UpCommand::All)
+        .await
+        .expect("an up with nothing to do succeeds");
+
+    assert!(plan.migrations().is_empty());
+    let columns: Vec<(String, String, String, String)> = target
+        .client
+        .query(
+            "SELECT name, type, default_kind, default_expression FROM system.columns \
+             WHERE database = ? AND table = 'ledger' ORDER BY position",
+        )
+        .bind(&target.ledger)
+        .fetch_all()
+        .await
+        .expect("the server lists the columns");
+    let plain = |name, kind| column(name, kind, "", "");
+    assert_eq!(
+        columns,
+        [
+            plain("seq", "UInt64"),
+            column("at", "DateTime64(3, 'UTC')", "DEFAULT", "now64(3)"),
+            plain("kind", "LowCardinality(String)"),
+            plain("format", "UInt16"),
+            plain("version", "UInt64"),
+            plain("name", "String"),
+            plain("section", "LowCardinality(String)"),
+            plain("position", "UInt32"),
+            plain("text", "String"),
+            plain("checksum", "String"),
+            plain("down", "Array(String)"),
+            plain("ran", "Bool"),
+            plain("error_code", "UInt32"),
+            plain("message", "String"),
+            plain("elapsed_ms", "UInt32"),
+            column("user", "LowCardinality(String)", "DEFAULT", "currentUser()"),
+            plain("build", "LowCardinality(String)"),
+            plain("label", "String"),
+        ]
+    );
+    let table: (String, String, String) = target
+        .client
+        .query(
+            "SELECT engine, sorting_key, partition_key FROM system.tables \
+             WHERE database = ? AND name = 'ledger'",
+        )
+        .bind(&target.ledger)
+        .fetch_one()
+        .await
+        .expect("the server describes the ledger");
+    assert_eq!(table, ("MergeTree".into(), "seq".into(), String::new()));
+    assert!(!target.has_lock().await);
+}
+
+#[tokio::test]
+#[ignore = "needs a ClickHouse server"]
+async fn an_up_records_every_row_and_a_second_up_has_nothing_to_do() {
+    let target = Target::new().await;
+    let data = &target.data;
+    let create = format!("CREATE TABLE {data}.trades (id UInt64) ENGINE = MergeTree ORDER BY id");
+    let alter = format!("ALTER TABLE {data}.trades ADD COLUMN note String");
+    let drop = format!("DROP TABLE {data}.trades");
+    let quotes = format!("CREATE TABLE {data}.quotes (id UInt64) ENGINE = MergeTree ORDER BY id");
+    let source = target.source(&[
+        (
+            "0001_create_trades.sql",
+            format!("{create};\n{alter};\n-- housemartin:down\n{drop};\n"),
+        ),
+        (
+            "0002_create_quotes.sql",
+            format!("{quotes};\n-- housemartin:irreversible\n"),
+        ),
+    ]);
+    let checksums: Vec<String> = source
+        .migrations()
+        .iter()
+        .map(|migration| migration.checksum().to_string())
+        .collect();
+    let runner = housemartin::runner!(target.client.clone(), source);
+
+    let plan = runner.up(UpCommand::All).await.expect("the up succeeds");
+
+    let run = target.written_by(macro_build(), "").await;
+    let statement = |seq, kind, version, name: &str, position, text: &str| {
+        run.row(seq, kind, version, name)
+            .statement("up", position, text)
+    };
+    let applied = |seq, version: u64, name: &str, down: Vec<String>| StoredRow {
+        checksum: checksums[usize::from(version != 1)].clone(),
+        down,
+        ..run.row(seq, "applied", version, name)
+    };
+    let expected = [
+        statement(1, "started", 1, "create_trades", 1, &create),
+        statement(2, "finished", 1, "create_trades", 1, ""),
+        statement(3, "started", 1, "create_trades", 2, &alter),
+        statement(4, "finished", 1, "create_trades", 2, ""),
+        applied(5, 1, "create_trades", vec![drop.clone()]),
+        statement(6, "started", 2, "create_quotes", 1, &quotes),
+        statement(7, "finished", 2, "create_quotes", 1, ""),
+        applied(8, 2, "create_quotes", Vec::new()),
+    ];
+    assert_eq!(target.rows_without_times().await, expected);
+    assert!(target.has_table(data, "trades").await && target.has_table(data, "quotes").await);
+    let state = target.state().await;
+    assert!(
+        state
+            .migrations()
+            .values()
+            .all(|state| state.applied().is_some())
+    );
+    assert_eq!(state.migrations().len(), 2);
+    let planned: Vec<u64> = plan
+        .migrations()
+        .iter()
+        .map(|migration| migration.version().get())
+        .collect();
+    assert_eq!(planned, [1, 2]);
+    assert!(!target.has_lock().await);
+
+    let second = runner
+        .up(UpCommand::All)
+        .await
+        .expect("nothing to do is a success");
+
+    assert!(second.migrations().is_empty());
+    assert_eq!(second.ahead(), [] as [Version; 0]);
+    assert_eq!(target.rows_without_times().await, expected);
+    assert!(!target.has_lock().await);
+}
+
+#[tokio::test]
+#[ignore = "needs a ClickHouse server"]
+async fn a_statement_reaches_the_server_byte_for_byte() {
+    let target = Target::new().await;
+    let create = "CREATE TABLE q (a String, b String, c String) ENGINE = MergeTree ORDER BY a";
+    let insert = "INSERT INTO q SELECT 'what?', '??', 1 ? 'yes' : 'no'";
+    let source = target.source(&[(
+        "0001_q.sql",
+        format!("{create};\n{insert};\n-- housemartin:irreversible\n"),
+    )]);
+    // The tables are named without a database, so they land in the database of the caller's client.
+    let client = target.client.clone().with_database(&target.data);
+
+    housemartin::runner!(client, source)
+        .up(UpCommand::All)
+        .await
+        .expect("the up succeeds");
+
+    let stored: (String, String, String) = target
+        .value(&format!("SELECT a, b, c FROM {}.q", target.data))
+        .await;
+    assert_eq!(stored, ("what?".into(), "??".into(), "yes".into()));
+    let rows = target.rows().await;
+    assert_eq!(rows[2].text, insert);
+    assert!(!target.has_lock().await);
+}
+
+#[tokio::test]
+#[ignore = "needs a ClickHouse server"]
+async fn a_running_statement_has_its_query_id_and_the_request_settings() {
+    let target = Target::new().await;
+    let source = target.source(&[(
+        "0001_slow.sql",
+        String::from("SELECT 1;\nSELECT sleep(1);\n-- housemartin:irreversible\n"),
+    )]);
+    // This client asks the server to keep an inserted row in memory for a minute and not to wait
+    // for it. So a row is in the ledger at once only if the run writes it with `async_insert=0`.
+    let client = target
+        .client
+        .clone()
+        .with_setting("async_insert", "1")
+        .with_setting("wait_for_async_insert", "0")
+        .with_setting("async_insert_use_adaptive_busy_timeout", "0")
+        .with_setting("async_insert_busy_timeout_max_ms", "60000");
+    let runner = housemartin::runner!(client, source);
+
+    let running = tokio::spawn(async move { runner.up(UpCommand::All).await });
+    let query_id = format!("{}-3", target.ledger);
+    let listed = format!("SELECT count() FROM system.processes WHERE query_id = '{query_id}'");
+    target.wait_for(&running, &listed).await;
+    let request: (String, String, String, String, u8) = target
+        .value(&format!(
+            "SELECT query, Settings['http_wait_end_of_query'], Settings['mutations_sync'], \
+             Settings['async_insert'], mapContains(Settings, 'max_query_size') \
+             FROM system.processes WHERE query_id = '{query_id}'"
+        ))
+        .await;
+    let rows = target.rows().await;
+    running
+        .await
+        .expect("the run does not panic")
+        .expect("the up succeeds");
+
+    let as_sent = (
+        "SELECT sleep(1)".into(),
+        "1".into(),
+        "2".into(),
+        "0".into(),
+        0,
+    );
+    assert_eq!(request, as_sent);
+    let last = rows.last().expect("the ledger has rows");
+    assert_eq!((last.seq, last.kind.as_str()), (3, "started"));
+    let finished = &target.rows().await[3];
+    assert_eq!((finished.seq, finished.kind.as_str()), (4, "finished"));
+    assert!(finished.elapsed_ms >= 1000, "{}", finished.elapsed_ms);
+    assert!(!target.has_lock().await);
+}

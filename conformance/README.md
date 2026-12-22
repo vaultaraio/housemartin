@@ -29,16 +29,20 @@ conformance/
       ledger.json    the rows of the ledger
       command.json   the command
       expected.json  the plan, or the error
+  parse-check/       cases for the text of a statement without its data
+    <case-name>/
+      statement.json the text of one statement
+      expected.json  that text without its data, or null
   captures/          what a real server did with SQL texts
     probes.json      the SQL that was tried, and what the splitter must do with it
     answers.json     the server's answers, with its version and the date
 ```
 
-A case is one folder. Nothing else may sit in `conformance/` or in a case folder, and nothing but the two files may sit in `captures/`. A case folder in `ledger/` holds exactly `ledger.json` and `expected.json`. A case folder in `plan/` holds `ledger.json`, `command.json`, `expected.json` and, for an up with files, `source/`. The Rust test fails on a stray file, such as a `.DS_Store` that Finder writes, and names it. That is on purpose: a case that is not read is a case that does not protect anyone.
+A case is one folder. Nothing else may sit in `conformance/` or in a case folder, and nothing but the two files may sit in `captures/`. A case folder in `ledger/` holds exactly `ledger.json` and `expected.json`. A case folder in `plan/` holds `ledger.json`, `command.json`, `expected.json` and, for an up with files, `source/`. A case folder in `parse-check/` holds exactly `statement.json` and `expected.json`. The Rust test fails on a stray file, such as a `.DS_Store` that Finder writes, and names it. That is on purpose: a case that is not read is a case that does not protect anyone.
 
 ## The input of a case
 
-This holds for the cases in `read/`, `checksum/` and `statements/`, and for `source/` in `plan/`. The input of a case in `ledger/` is [its rows](#the-input-of-a-case-in-ledger), and a case in `plan/` has [its own parts](#the-input-of-a-case-in-plan).
+This holds for the cases in `read/`, `checksum/` and `statements/`, and for `source/` in `plan/`. The input of a case in `ledger/` is [its rows](#the-input-of-a-case-in-ledger), a case in `plan/` has [its own parts](#the-input-of-a-case-in-plan), and a case in `parse-check/` is [one statement](#the-cases-in-parse-check).
 
 The input is the set of every file under `source/`, each with its name and its bytes.
 
@@ -251,6 +255,22 @@ Every key is written in every case, apart from `ahead` in a down. A checksum in 
 { "error": { "kind": "done-statement-changed", "version": 1, "position": 2 } }
 ```
 
+## The cases in `parse-check/`
+
+A case asks for [the text of a statement without its data](../docs/format.md#data-after-values), which the parse check of a run uses. `statement.json` holds one JSON object with the key `text`, the text of one statement:
+
+```json
+{ "text": "INSERT INTO t (id) VALUES (1)" }
+```
+
+`expected.json` holds one JSON object with the key `without_data`. Its value is the text up to and including the word `VALUES`, or `null` when the statement holds no data after `VALUES`. The key is always written.
+
+```json
+{ "without_data": "INSERT INTO t (id) VALUES" }
+```
+
+The text of a case need not be valid SQL.
+
 ## The captures
 
 `captures/` holds the evidence for the rules on statements. No document states how a server reads every text, and a rule without evidence is only a guess. So each rule that depends on how a server reads a text has probes: SQL texts that were sent to a real server, each with its answer. [docs/captures.md](../docs/captures.md) names the probes behind each rule and says what the server did.
@@ -325,6 +345,7 @@ The command makes a scratch database named `housemartin_capture`, refuses to run
 - The checks of a plan run in a fixed order, and the cases in `plan/` whose names start with `order-` pin it. The checks of the versions, from a changed file to a changed statement, are one pass over the versions, not one pass for each check.
 - Compare the text of a done statement with the text in the file byte for byte. Find both a statement of the attempt and a statement of a file by its position, not by its place in the list of the attempt.
 - A down never reads the source.
+- Find the word `VALUES` of a statement without its data with the lexer, not by searching the text: the same letters in a string, a quoted name, a comment or a heredoc do not count.
 - A statement of the other section in an attempt is not looked at by the plan, although the checks for a waiting statement and for a migration that stopped partway look at both sections.
 - Only an applied migration puts a target ahead.
 - `up --to 0` is refused, because no migration has version 0. `down --to 0` is not.
@@ -347,4 +368,4 @@ The rules for statements are in [the format document](../docs/format.md#the-stat
 
 ## The Rust test
 
-`crates/housemartin-core/tests/fitness/conformance/` runs every case in `read/`, in `checksum/`, in `statements/`, in `ledger/` and in `plan/`. It reads each ledger of `ledger/` twice: with the rows in the order of the file and in reverse. It also fails if a case is malformed, if a case in `checksum/` or in `statements/` lists no migration, if an error kind has no case, if the source or the ledger of a case in `plan/` is refused, if a case of a down holds `source/`, or if `expected.json`, `ledger.json` or `command.json` holds a field it does not know. The test in its `captures` folder checks the splitter against `captures/`.
+`crates/housemartin-core/tests/fitness/conformance/` runs every case in `read/`, in `checksum/`, in `statements/`, in `ledger/`, in `plan/` and in `parse-check/`. It reads each ledger of `ledger/` twice: with the rows in the order of the file and in reverse. It also fails if a case is malformed, if a case in `checksum/` or in `statements/` lists no migration, if an error kind has no case, if the source or the ledger of a case in `plan/` is refused, if a case of a down holds `source/`, or if `expected.json`, `ledger.json`, `command.json` or `statement.json` holds a field it does not know. The test in its `captures` folder checks the splitter against `captures/`.

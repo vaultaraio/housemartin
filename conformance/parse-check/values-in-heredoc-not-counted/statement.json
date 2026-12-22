@@ -1,0 +1,1 @@
+{ "text": "INSERT INTO t SELECT $$VALUES$$" }

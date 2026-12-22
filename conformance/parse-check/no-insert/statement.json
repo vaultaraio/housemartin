@@ -1,0 +1,1 @@
+{ "text": "SELECT * FROM values('x UInt8', 1)" }

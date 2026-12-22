@@ -6,7 +6,9 @@ use alloc::vec::Vec;
 use core::num::NonZeroU32;
 
 use super::error::LedgerError;
+use super::kind::RowKind;
 use crate::migration::{Checksum, Section, Version};
+use crate::settings::FormatVersion;
 
 /// One row of a ledger as data: the eleven columns that a rule of the format reads. Every value
 /// is allowed here, and [`LedgerState::read`](super::LedgerState::read) judges it.
@@ -76,7 +78,7 @@ impl LedgerRow {
     /// gives what it says about a migration. That is `None` for a row about the target.
     pub(super) fn check(self) -> Result<Option<MigrationRow>, LedgerError> {
         let sequence_number = self.sequence_number;
-        if self.format != 1 {
+        if self.format != FormatVersion::V1 as u16 {
             return Err(LedgerError::UnknownRowFormat {
                 sequence_number,
                 value: self.format,
@@ -91,31 +93,31 @@ impl LedgerRow {
                 text,
             })
         };
-        let change = match self.kind.as_str() {
-            "started" if self.text.is_empty() => None,
-            "started" => statement(StatementState::WaitingForAPerson, Some(self.text)),
-            "finished" => statement(StatementState::Done, None),
-            "refused" => statement(StatementState::ToSendAgain, None),
-            "unknown" => statement(StatementState::WaitingForAPerson, None),
-            "resolved" if self.ran => statement(StatementState::Done, None),
-            "resolved" => statement(StatementState::ToSendAgain, None),
-            "applied" | "adopted" if self.down.iter().any(String::is_empty) => None,
-            "applied" | "adopted" => {
+        let Some(kind) = RowKind::named(&self.kind) else {
+            return Err(LedgerError::UnknownRowKind {
+                sequence_number,
+                value: self.kind,
+            });
+        };
+        let change = match kind {
+            RowKind::Started if self.text.is_empty() => None,
+            RowKind::Started => statement(StatementState::WaitingForAPerson, Some(self.text)),
+            RowKind::Finished => statement(StatementState::Done, None),
+            RowKind::Refused => statement(StatementState::ToSendAgain, None),
+            RowKind::Unknown => statement(StatementState::WaitingForAPerson, None),
+            RowKind::Resolved if self.ran => statement(StatementState::Done, None),
+            RowKind::Resolved => statement(StatementState::ToSendAgain, None),
+            RowKind::Applied | RowKind::Adopted if self.down.iter().any(String::is_empty) => None,
+            RowKind::Applied | RowKind::Adopted => {
                 Checksum::from_hex(&self.checksum).map(|checksum| Change::Applied {
                     checksum,
                     down: self.down,
                 })
             }
-            "reverted" => Some(Change::Reverted),
+            RowKind::Reverted => Some(Change::Reverted),
             // Version 0 is no migration, so only a row about the target holds it.
-            "unlocked" if self.version == 0 => return Ok(None),
-            "unlocked" => None,
-            _ => {
-                return Err(LedgerError::UnknownRowKind {
-                    sequence_number,
-                    value: self.kind,
-                });
-            }
+            RowKind::Unlocked if self.version == 0 => return Ok(None),
+            RowKind::Unlocked => None,
         };
         let (Some(version), Some(change)) = (Version::new(self.version), change) else {
             return Err(LedgerError::BadRow { sequence_number });

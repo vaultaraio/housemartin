@@ -1,0 +1,1 @@
+{ "without_data": "EXPLAIN AST (INSERT INTO t VALUES" }

@@ -1,7 +1,7 @@
 //! The errors that a case or a probe expects, with the details of each, and the list of every
 //! error kind of the format.
 
-use housemartin_core::{LedgerError, PlanError, Section, SourceError, TextProblem};
+use housemartin_core::{LedgerError, PlanError, SourceError, TextProblem};
 use serde::Deserialize;
 
 /// Every error kind of the format. Each one needs at least one case.
@@ -343,10 +343,7 @@ impl From<&PlanError> for ExpectedError {
             } => Self::Statement {
                 kind,
                 version,
-                section: match section {
-                    Section::Up => "up".to_string(),
-                    Section::Down => "down".to_string(),
-                },
+                section: section.name().to_string(),
                 position,
             },
             PlanError::MigrationPartlyReverted { version }
