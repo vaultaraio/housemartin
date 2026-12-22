@@ -1,0 +1,26 @@
+{
+  "ok": {
+    "migrations": [
+      {
+        "version": 1,
+        "name": "create_trades",
+        "applied": {
+          "checksum": "e16d9d9a394c8970d7fca9c84868c5967a69f54d614e165e7663e815ed9a9f94",
+          "down": [
+            "DROP TABLE trades"
+          ]
+        },
+        "partly_applied": false,
+        "partly_reverted": true,
+        "attempt": [
+          {
+            "section": "up",
+            "position": 1,
+            "state": "done",
+            "text": "CREATE TABLE trades (id UInt64) ENGINE = MergeTree ORDER BY id"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "rows": [
+    { "seq": 1, "kind": "started", "format": 1, "version": 1, "name": "create_trades", "section": "down", "position": 1, "text": "DROP TABLE trades" }
+  ]
+}

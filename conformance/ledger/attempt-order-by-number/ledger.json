@@ -1,0 +1,6 @@
+{
+  "rows": [
+    { "seq": 1, "kind": "started", "format": 1, "version": 1, "name": "add_columns", "section": "up", "position": 10, "text": "ALTER TABLE trades ADD COLUMN venue String" },
+    { "seq": 2, "kind": "started", "format": 1, "version": 1, "name": "add_columns", "section": "up", "position": 2, "text": "ALTER TABLE trades ADD COLUMN note String" }
+  ]
+}

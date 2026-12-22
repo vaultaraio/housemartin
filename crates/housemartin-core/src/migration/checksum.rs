@@ -14,6 +14,26 @@ impl Checksum {
     pub(super) fn of(text: &str) -> Self {
         Self(sha256(text.as_bytes()))
     }
+
+    /// A checksum as the ledger writes it: exactly 64 characters, each `0` to `9` or `a` to `f`.
+    pub(crate) fn from_hex(text: &str) -> Option<Self> {
+        let characters: &[u8; 64] = text.as_bytes().try_into().ok()?;
+        let mut checksum = [0_u8; 32];
+        for (byte, [high, low]) in checksum.iter_mut().zip(characters.as_chunks::<2>().0) {
+            *byte = hex_digit(*high)? * 16 + hex_digit(*low)?;
+        }
+        Some(Self(checksum))
+    }
+}
+
+/// The value of one lowercase hexadecimal character. It is written by hand because the parsers of
+/// the standard library also accept uppercase letters, and a `+` before a number.
+fn hex_digit(character: u8) -> Option<u8> {
+    match character {
+        b'0'..=b'9' => Some(character - b'0'),
+        b'a'..=b'f' => Some(character - b'a' + 10),
+        _ => None,
+    }
 }
 
 impl fmt::Display for Checksum {

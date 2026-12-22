@@ -3,7 +3,7 @@
 | File | Holds |
 | --- | --- |
 | [adr/](adr/) | One short record for each design decision |
-| [format.md](format.md) | The format of a source: file names, versions, numbering, settings, and the text, the checksum, the sections and the statements of a migration |
+| [format.md](format.md) | The format of a source (file names, versions, numbering, settings, and the text, the checksum, the sections and the statements of a migration) and of the ledger (its columns, its kinds of row and how its rows are read) |
 | [captures.md](captures.md) | The evidence for the rules on statements: what a real ClickHouse server did, and the probes that show it |
 | [../conformance/](../conformance/) | The conformance suite: cases written as data that every implementation runs, and the captures of a real server |
 | [../CONTEXT.md](../CONTEXT.md) | The words this project uses, with one meaning each |

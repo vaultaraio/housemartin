@@ -1,0 +1,27 @@
+{
+  "ok": {
+    "migrations": [
+      {
+        "version": 1,
+        "name": "create_trades",
+        "applied": null,
+        "partly_applied": true,
+        "partly_reverted": false,
+        "attempt": [
+          {
+            "section": "up",
+            "position": 1,
+            "state": "done",
+            "text": "CREATE TABLE trades (id UInt64) ENGINE = MergeTree ORDER BY id"
+          },
+          {
+            "section": "up",
+            "position": 2,
+            "state": "to-send-again",
+            "text": "ALTER TABLE trades ADD COLUMN note String"
+          }
+        ]
+      }
+    ]
+  }
+}

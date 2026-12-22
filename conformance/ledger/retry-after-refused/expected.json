@@ -1,0 +1,21 @@
+{
+  "ok": {
+    "migrations": [
+      {
+        "version": 1,
+        "name": "create_trades",
+        "applied": null,
+        "partly_applied": true,
+        "partly_reverted": false,
+        "attempt": [
+          {
+            "section": "up",
+            "position": 1,
+            "state": "done",
+            "text": "ALTER TABLE trades ADD COLUMN note String DEFAULT ''"
+          }
+        ]
+      }
+    ]
+  }
+}
