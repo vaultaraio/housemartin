@@ -7,7 +7,7 @@ An up or a down can stop at any statement. The target then holds part of a migra
 
 ## Decision
 The attempt of a migration is the rows of its statements after its latest `applied`, `adopted` or `reverted` row. A migration has stopped partway while a statement of its attempt is done or unknown: it is partly applied if it is pending, and partly reverted if it is applied.
-- `up` goes on with a partly applied migration, and `down` with a partly reverted one. A statement that is done must not change. Every other statement of the file may.
+- `up` goes on with a partly applied migration. A statement that is done must not change, and every other statement of the file may. `down` goes on with a partly reverted one, from its stored down.
 - No other command changes the target until the migration is whole again.
 - `resolve` takes any statement of that attempt. A person undoes a finished statement by hand and resolves it as not run, or runs one by hand and resolves it as ran.
 - When no statement of the attempt is done or unknown, the migration is pending, or applied, as it was before the attempt.

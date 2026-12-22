@@ -3,7 +3,7 @@
 Accepted 22 December 2026.
 
 ## Context
-ClickHouse has no transactions for schema changes (checked on 27.1.1.785: `BEGIN TRANSACTION` gives code 48), and changing a row in place is a mutation that rewrites data parts. Record 0010 needs an attempt on record before its statement is sent, and record 0007 needs every event kept. A second table for the current state could disagree with the log after a crash between the two writes.
+ClickHouse has no transactions for schema changes (checked on 27.1.1.785: `BEGIN TRANSACTION` gives code 48), and `ALTER TABLE ... UPDATE` changes a row through a mutation, which writes the whole data part again (checked on the same version on 22 December 2026). Record 0010 needs an attempt on record before its statement is sent, and record 0007 needs every event kept. A second table for the current state could disagree with the log after a crash between the two writes.
 
 ## Decision
 The ledger is one table. Each row is one event, and no row is ever updated or deleted. Whether a migration is applied, pending or failed is not stored: the core works it out by reading the rows in order.

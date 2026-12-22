@@ -12,7 +12,7 @@ The ledger is small, and one read of all of it in order of sequence number serve
 - The stored down is a list of strings. An empty list means irreversible, because a down holds at least one statement.
 - The server fills in the time and the database user, through column defaults.
 - The table is sorted by the sequence number alone.
-- The only checksum in the ledger is that of a migration (record 0017). A statement is compared by its text.
+- The only checksum in the ledger is that of a migration (record 0017). The checksum that record 0023 puts beside a statement's text is read as this one: a statement has none of its own and is compared by its text.
 
 ## Consequences
 - A new kind needs no change to the table on any target.

@@ -8,7 +8,7 @@ A target that was never migrated has no ledger. The format has a version number 
 ## Decision
 - The first command that changes a target creates the ledger's database if it is missing, takes the lock, and creates the table named `ledger` if it is missing. There is no command to set a target up.
 - A command that only reads creates nothing. On a target with no ledger it reports that nothing is applied.
-- Each row holds the format version of the source it was written for.
+- Each row holds the format version that it was written under.
 - A reader refuses a ledger that holds a row with a format version or a kind that it does not know.
 
 ## Consequences

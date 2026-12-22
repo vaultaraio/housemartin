@@ -12,4 +12,4 @@ After the plan is made and before the first statement is sent, the runner sends 
 - A syntax error anywhere in the plan ends the run before it changes anything.
 - A down that the server cannot parse is never stored.
 - The server does not parse the data after `VALUES`, so a mistake there is found when the statement runs.
-- A statement that is longer than `max_query_size` and holds no such data passes the check and fails when it runs.
+- A statement that is longer than `max_query_size` and holds no such data passes the check and fails when it runs (checked with a `CREATE TABLE` of 344 kB: code 62, and no table).

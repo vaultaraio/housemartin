@@ -11,7 +11,7 @@ A change to a large table can run for hours, and no limit fits every statement. 
 - Each statement is sent with a query id: the name of the ledger's database, a hyphen, and the sequence number of the statement's `started` row.
 
 ## Consequences
-- A person finds a statement by its id, sees whether it still runs, and can stop it with `KILL QUERY`.
+- A person finds a statement by its id, sees whether it still runs, and can stop it with `KILL QUERY` (checked: the statement then answers with code 394).
 - A statement cannot be sent a second time while it still runs.
 - A limit on the server, such as `max_execution_time` in a user's profile, still applies.
-- A proxy that cuts idle connections can still end a long statement's connection. Progress headers would keep it alive, but they change how an error arrives (checked on 21 December 2026), so they are not sent.
+- A proxy that cuts idle connections can still end a long statement's connection. The server can send progress headers while a statement runs, but an error then arrives with status 200, also with `wait_end_of_query=1` (checked on the same version), so the runner does not ask for them.
