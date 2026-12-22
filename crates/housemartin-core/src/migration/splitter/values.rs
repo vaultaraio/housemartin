@@ -1,6 +1,8 @@
 //! The rules for the data after `VALUES`. A server reads that data by the type of each column,
 //! which the splitter cannot know. So these rules find where the data starts, because no statement
 //! may follow it in its section, and refuse every `;` in it but the one that ends the statement.
+//! A statement after that data is refused where the sections are read, because that is a rule on
+//! where a statement may stand.
 
 use super::problem::Problem;
 use super::token::{Token, TokenKind};

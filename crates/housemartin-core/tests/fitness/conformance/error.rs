@@ -5,7 +5,7 @@ use housemartin_core::{LedgerError, PlanError, Section, SourceError, TextProblem
 use serde::Deserialize;
 
 /// Every error kind of the format. Each one needs at least one case.
-pub(super) const KINDS: [&str; 47] = [
+pub(super) const KINDS: [&str; 48] = [
     "settings-not-toml",
     "unknown-setting",
     "setting-wrong-type",
@@ -27,6 +27,7 @@ pub(super) const KINDS: [&str; 47] = [
     "insert-format-data",
     "statement-after-values",
     "semicolon-in-values",
+    "session-statement",
     "missing-marker",
     "bad-marker",
     "duplicate-marker",
@@ -284,6 +285,7 @@ impl From<&SourceError> for ExpectedError {
                 | TextProblem::InsertFormatData
                 | TextProblem::StatementAfterValues
                 | TextProblem::SemicolonInValues
+                | TextProblem::SessionStatement { .. }
                 | TextProblem::MissingMarker
                 | TextProblem::BadMarker
                 | TextProblem::DuplicateMarker

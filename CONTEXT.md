@@ -34,6 +34,8 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 **Marker** — the line `-- housemartin:down` or `-- housemartin:irreversible`: a line comment at the top level, alone on its line, that ends the up. A marker is never part of a statement. A comment that holds `housemartin:` and is not a marker is an error. _Avoid_: separator, delimiter.
 **One-statement rule** — the setting `one_statement_per_migration`: when it is true, the up and the down each hold at most one statement.
 **Section** — the up or the down part of a migration. A marker ends the up. _Avoid_: section for a folder that groups cases, such as `read/`, or for a part of a document; write folder or part.
+**Session** — what a ClickHouse server keeps for one client from one request to the next, such as the current database, a setting changed with `SET` and a temporary table. The runner uses none: it sends each statement in a request of its own.
+**Session statement** — a statement whose first words are `USE`, `SET` other than `SET DEFAULT ROLE`, or `CREATE TEMPORARY` or `CREATE OR REPLACE TEMPORARY`. These are its three forms. The format refuses it, because it acts on a session alone and the runner uses none.
 **Text problem** — what makes the splitter refuse the text of a migration, at one line of it, such as a string that is never closed. Each text problem has an error kind of its own (see Error kind).
 
 ## What the tool records
@@ -76,7 +78,7 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 
 **Plan** — the migrations that a command touches, in order, each with the statements to send and its closing row, worked out in full before anything runs.
 **Core** — the part that holds the rules: reading the source, ordering, checksums, reading a ledger, planning. It does no input or output.
-**Splitter** — the part of the core that cuts the text of a migration into its up and its down, and each into statements, and refuses a text it cannot cut with certainty.
+**Splitter** — the part of the core that cuts the text of a migration into its up and its down, and each into statements. It refuses a text it cannot cut with certainty, and a text that holds a session statement.
 **Lexer** — the part of the splitter that reads the text one token at a time. A server has a lexer of its own, which the captures compare with it.
 **Runner** — the part that carries out a plan against a target. _Avoid_: executor, driver.
 **Run** — one use of a command that changes a target, from taking the lock to releasing it.
