@@ -14,7 +14,8 @@ impl Section {
     const ALL: [Self; 2] = [Self::Up, Self::Down];
 
     /// The name that a row of the ledger and an error give the section.
-    pub(crate) fn name(self) -> &'static str {
+    #[must_use]
+    pub fn name(self) -> &'static str {
         match self {
             Self::Up => "up",
             Self::Down => "down",

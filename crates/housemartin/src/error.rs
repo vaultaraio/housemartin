@@ -1,0 +1,207 @@
+//! Why a run ended before its end. Each message says what happened and then what to do next, and
+//! ends with the server's text where there is one, because that text can be many lines long.
+
+use housemartin_core::{LedgerError, PlanError, Section};
+
+/// What a request gave in place of a success: the server's error, or the client's error when no
+/// answer came.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{message}")]
+pub struct RequestError {
+    /// The server's error code, read from the start of its text. It is 0 when the text does not
+    /// start with `Code: N.`, which is also the case when no answer came.
+    pub error_code: u32,
+    /// The server's error text, or the client's error when no answer came.
+    pub message: String,
+}
+
+impl From<clickhouse::error::Error> for RequestError {
+    fn from(error: clickhouse::error::Error) -> Self {
+        let message = match error {
+            clickhouse::error::Error::BadResponse(text) => text,
+            other => other.to_string(),
+        };
+        let error_code = message
+            .strip_prefix("Code: ")
+            .and_then(|rest| rest.split_once('.'))
+            .and_then(|(code, _)| code.parse().ok())
+            .unwrap_or(0);
+        Self {
+            error_code,
+            message,
+        }
+    }
+}
+
+/// Who holds the lock: what the comment of the lock's table says.
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub struct LockHolder {
+    /// The database user of the run that took the lock.
+    pub user: String,
+    /// The server's clock in UTC when the lock was taken.
+    pub since: String,
+    /// The build of the run that took the lock.
+    pub build: String,
+    /// The label of the run that took the lock.
+    pub label: String,
+}
+
+/// Why a run ended before its end.
+///
+/// The text of a message is for people and may change. [`RunError::kind`] is the error's stable
+/// name in the format.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum RunError {
+    /// The first request of a run, which checks that the server answers, failed.
+    #[error(
+        "the check that the server answers failed, so nothing was changed; check the address, the credentials and the database of the client, and that the server runs: {error}"
+    )]
+    ServerNotAnswering {
+        /// What the request gave.
+        error: RequestError,
+    },
+    /// A request that the run sends for itself failed.
+    #[error(
+        "could not {purpose}; the run ended there and sent no statement after it, so correct the cause and run the command again: {error}"
+    )]
+    RequestFailed {
+        /// What the request was for. It completes the words "could not".
+        purpose: &'static str,
+        /// What the request gave.
+        error: RequestError,
+    },
+    /// Another run holds the lock of the target.
+    #[error(
+        "another run holds the lock: user `{}`, since {} UTC, build `{}`, label `{}`; nothing was changed; if that run is alive, wait for it, and if it is dead, make sure that no run is alive, then drop the table of the lock by hand: DROP TABLE `{database}`.`lock`",
+        .holder.user, .holder.since, .holder.build, .holder.label
+    )]
+    Locked {
+        /// The ledger's database, which holds the table of the lock.
+        database: String,
+        /// What the table of the lock says about its run.
+        holder: LockHolder,
+    },
+    /// The run did its work and then could not release the lock.
+    #[error(
+        "the run did its work, but the lock could not be released; make sure that no run is alive, then drop the table of the lock by hand: DROP TABLE `{database}`.`lock`; the server's answer: {error}"
+    )]
+    LockNotReleased {
+        /// The ledger's database, which holds the table of the lock.
+        database: String,
+        /// What the request gave.
+        error: RequestError,
+    },
+    /// The rows of the ledger were read, and they break a rule of the format.
+    #[error(transparent)]
+    Ledger(#[from] LedgerError),
+    /// The command is refused.
+    #[error(transparent)]
+    Plan(#[from] PlanError),
+    /// A statement of the plan did not pass the parse check, so nothing was sent.
+    #[error(
+        "statement {position} of the {} of migration {version} (`{name}`) did not pass the parse check; nothing was sent and no row was written, so correct the statement and run the command again; the server's answer: {answer}{}",
+        .section.name(), second_answer(.answer_without_data.as_ref())
+    )]
+    StatementNotParsed {
+        /// The version of the migration.
+        version: u64,
+        /// The name of the migration.
+        name: String,
+        /// The section of the statement.
+        section: Section,
+        /// The place of the statement in its section.
+        position: u32,
+        /// What the server answered to the whole text.
+        answer: RequestError,
+        /// What the server answered to the text without its data, when the statement holds data.
+        answer_without_data: Option<RequestError>,
+    },
+    /// A statement was sent and failed. The ledger records it as unknown.
+    #[error(
+        "statement {position} of the {} of migration {version} (`{name}`) failed, with query id `{query_id}`; the ledger records it as unknown, and no up or down runs until a person checks on the target whether the statement ran and records that with resolve; the server's answer: {answer}",
+        .section.name()
+    )]
+    StatementFailed {
+        /// The version of the migration.
+        version: u64,
+        /// The name of the migration.
+        name: String,
+        /// The section of the statement.
+        section: Section,
+        /// The place of the statement in its section.
+        position: u32,
+        /// The query id under which the server ran the statement.
+        query_id: String,
+        /// What the request gave.
+        answer: RequestError,
+    },
+    /// A statement was sent, and the row of its outcome could not be written.
+    #[error(
+        "statement {position} of the {} of migration {version} (`{name}`) was sent with query id `{query_id}`, and the ledger shows it as started; no up or down runs until a person checks on the target whether it ran and records that with resolve; {}",
+        .section.name(), unrecorded_outcome(.answer.as_ref(), .error)
+    )]
+    OutcomeNotWritten {
+        /// The version of the migration.
+        version: u64,
+        /// The name of the migration.
+        name: String,
+        /// The section of the statement.
+        section: Section,
+        /// The place of the statement in its section.
+        position: u32,
+        /// The query id under which the server ran the statement.
+        query_id: String,
+        /// What the statement gave when it failed. `None` when the server answered it with no
+        /// error.
+        answer: Option<RequestError>,
+        /// Why the row could not be written.
+        error: RequestError,
+    },
+}
+
+impl RunError {
+    /// The error's stable kind name, such as `locked`. An error of the ledger or of the plan has
+    /// the kind that the core gives it.
+    #[must_use]
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::ServerNotAnswering { .. } => "server-not-answering",
+            Self::RequestFailed { .. } => "request-failed",
+            Self::Locked { .. } => "locked",
+            Self::LockNotReleased { .. } => "lock-not-released",
+            Self::Ledger(error) => error.kind(),
+            Self::Plan(error) => error.kind(),
+            Self::StatementNotParsed { .. } => "statement-not-parsed",
+            Self::StatementFailed { .. } => "statement-failed",
+            Self::OutcomeNotWritten { .. } => "outcome-not-written",
+        }
+    }
+}
+
+/// Turns the client's error for a request of the run into [`RunError::RequestFailed`].
+pub(crate) fn request_failed(
+    purpose: &'static str,
+) -> impl FnOnce(clickhouse::error::Error) -> RunError {
+    move |error| RunError::RequestFailed {
+        purpose,
+        error: error.into(),
+    }
+}
+
+fn second_answer(answer: Option<&RequestError>) -> String {
+    answer.map_or_else(String::new, |answer| {
+        format!("\nits answer for the statement without its data: {answer}")
+    })
+}
+
+fn unrecorded_outcome(answer: Option<&RequestError>, error: &RequestError) -> String {
+    match answer {
+        None => format!(
+            "the server answered it with no error, but that could not be written to the ledger: {error}"
+        ),
+        Some(answer) => format!(
+            "the server answered it with an error, and that could not be written to the ledger; the server's answer to the statement: {answer}\nwhy the row was not written: {error}"
+        ),
+    }
+}

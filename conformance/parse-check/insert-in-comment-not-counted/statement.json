@@ -1,0 +1,1 @@
+{ "text": "/* INSERT */ SELECT * FROM values('x UInt8', 1)" }

@@ -1,0 +1,177 @@
+//! The ledger on the server: its database, its table, how its rows are read, and how one row is
+//! written with the next sequence number.
+
+use clickhouse::Row;
+use clickhouse::sql::Identifier;
+use housemartin_core::{LedgerRow, RowKind};
+use serde::{Deserialize, Serialize};
+
+use super::Target;
+use crate::error::{RunError, request_failed};
+
+const CREATE_TABLE: &str = "CREATE TABLE IF NOT EXISTS ?.ledger (
+    seq UInt64,
+    at DateTime64(3, 'UTC') DEFAULT now64(3),
+    kind LowCardinality(String),
+    format UInt16,
+    version UInt64,
+    name String,
+    section LowCardinality(String),
+    position UInt32,
+    text String,
+    checksum String,
+    down Array(String),
+    ran Bool,
+    error_code UInt32,
+    message String,
+    elapsed_ms UInt32,
+    user LowCardinality(String) DEFAULT currentUser(),
+    build LowCardinality(String),
+    label String
+)
+ENGINE = MergeTree
+ORDER BY seq";
+
+/// Asks first whether the database exists, because `CREATE DATABASE IF NOT EXISTS` fails for an
+/// account with no right to create a database, even when a person has already created it.
+pub(super) async fn create_database(target: Target<'_>) -> Result<(), RunError> {
+    let purpose = "create the ledger's database";
+    let existing: u64 = target
+        .client
+        .query("SELECT count() FROM system.databases WHERE name = ?")
+        .bind(target.database)
+        .fetch_one()
+        .await
+        .map_err(request_failed(purpose))?;
+    if existing == 0 {
+        target
+            .client
+            .query("CREATE DATABASE IF NOT EXISTS ?")
+            .bind(Identifier(target.database))
+            .execute()
+            .await
+            .map_err(request_failed(purpose))?;
+    }
+    Ok(())
+}
+
+pub(super) async fn create_table(target: Target<'_>) -> Result<(), RunError> {
+    target
+        .client
+        .query(CREATE_TABLE)
+        .bind(Identifier(target.database))
+        .execute()
+        .await
+        .map_err(request_failed("create the ledger's table"))
+}
+
+/// The columns that a rule reads. Keep the fields in the order of the `SELECT`: a client with
+/// validation turned off reads the columns by position.
+#[derive(Row, Deserialize)]
+struct StoredRow {
+    seq: u64,
+    kind: String,
+    format: u16,
+    version: u64,
+    name: String,
+    section: String,
+    position: u32,
+    text: String,
+    checksum: String,
+    down: Vec<String>,
+    ran: bool,
+}
+
+/// Reads the whole ledger, in no order: the core sorts the rows.
+pub(super) async fn read(target: Target<'_>) -> Result<Vec<LedgerRow>, RunError> {
+    let rows: Vec<StoredRow> = target
+        .client
+        .query(
+            "SELECT seq, kind, format, version, name, section, position, text, checksum, down, ran \
+             FROM ?.ledger",
+        )
+        .bind(Identifier(target.database))
+        .fetch_all()
+        .await
+        .map_err(request_failed("read the ledger"))?;
+    Ok(rows
+        .into_iter()
+        .map(|row| LedgerRow {
+            sequence_number: row.seq,
+            kind: row.kind,
+            format: row.format,
+            version: row.version,
+            name: row.name,
+            section: row.section,
+            position: row.position,
+            text: row.text,
+            checksum: row.checksum,
+            down: row.down,
+            ran: row.ran,
+        })
+        .collect())
+}
+
+/// The columns that a run writes. The server fills in `at` and `user` from their defaults.
+#[derive(Default, Row, Serialize)]
+pub(super) struct NewRow {
+    pub(super) seq: u64,
+    pub(super) kind: &'static str,
+    pub(super) format: u16,
+    pub(super) version: u64,
+    pub(super) name: String,
+    pub(super) section: &'static str,
+    pub(super) position: u32,
+    pub(super) text: String,
+    pub(super) checksum: String,
+    pub(super) down: Vec<String>,
+    pub(super) ran: bool,
+    pub(super) error_code: u32,
+    pub(super) message: String,
+    pub(super) elapsed_ms: u32,
+    pub(super) build: String,
+    pub(super) label: String,
+}
+
+/// Writes the rows of one run. Each gets the next sequence number and is written once.
+pub(super) struct LedgerWriter<'a> {
+    pub(super) target: Target<'a>,
+    pub(super) format: u16,
+    pub(super) build: &'a str,
+    pub(super) label: &'a str,
+    /// The sequence number of the last row of the ledger, or 0 when it has none.
+    pub(super) last: u64,
+}
+
+impl LedgerWriter<'_> {
+    /// A row of this run about a migration. The other columns hold the default of their type.
+    pub(super) fn row(&self, kind: RowKind, version: u64, name: &str) -> NewRow {
+        NewRow {
+            kind: kind.name(),
+            format: self.format,
+            version,
+            name: name.to_string(),
+            build: self.build.to_string(),
+            label: self.label.to_string(),
+            ..NewRow::default()
+        }
+    }
+
+    /// Writes one row and returns its sequence number.
+    pub(super) async fn write(&mut self, mut row: NewRow) -> Result<u64, clickhouse::error::Error> {
+        row.seq = self.last + 1;
+        // The name needs no escaping, because the settings allow only ASCII letters, digits and
+        // underscores in it.
+        let table = format!("`{}`.ledger", self.target.database);
+        let mut insert = self
+            .target
+            .client
+            .insert_unescaped::<NewRow>(&table)
+            .await?
+            .with_setting("async_insert", "0");
+        insert.write(&row).await?;
+        insert.end().await?;
+        self.last = row.seq;
+        Ok(row.seq)
+    }
+}

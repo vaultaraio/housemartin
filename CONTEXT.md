@@ -81,17 +81,22 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 **Splitter** — the part of the core that cuts the text of a migration into its up and its down, and each into statements. It refuses a text it cannot cut with certainty, and a text that holds a session statement.
 **Lexer** — the part of the splitter that reads the text one token at a time. A server has a lexer of its own, which the captures compare with it.
 **Runner** — the part that carries out a plan against a target. _Avoid_: executor, driver.
-**Run** — one use of a command that changes a target, from taking the lock to releasing it.
+**Run** — one use of a command that changes a target, from the check that the server answers to the release of the lock.
 **Parse check** — the step of a run in which the server parses every statement of the plan and runs none of them.
-**Lock** — what stops two runners from applying migrations to one target at the same time.
+**Lock** — what stops two runners from applying migrations to one target at the same time: the table `lock` in the ledger's database, whose existence is the lock.
+**Holder** (of the lock) — the run that holds the lock, as the comment of the lock's table names it: its database user, since when, its build and its label.
+**Text without its data** (of a statement) — the statement up to and including its first word `VALUES` that follows a word `INSERT`. The parse check sends it when a server refuses the whole statement.
+**Query id** — the name under which a server runs a request, which the runner sets on each statement of a migration.
+**Answer** — what a server gives back to a request: a success, or an error with its text.
+**Error code** — a ClickHouse server's number for an error, at the start of its text. Not an error kind.
 
 ## Beyond Rust
 
-**Format** — the written rules for migration files, for the ledger and for the plan, with a version number. Every implementation follows it.
+**Format** — the written rules for migration files, for the ledger, for the plan and for a run, with a version number. Every implementation follows it.
 **Format version** — the number of the format a source is written for, set by `format` in the settings, and the number that a row of the ledger was written under. Not a migration's version.
 **Conformance suite** — tests written as data, not as Rust, that every implementation must pass.
 **Case** — one folder of the conformance suite: what an implementation is given, such as a source, a ledger or a command, and its expected result. _Avoid_: case alone for upper and lower case letters; write letter case.
-**Error kind** — the stable name of an error in the format, such as `duplicate-version`. Every implementation reports the same kind. _Avoid_: error code, which is a ClickHouse server's number for an error.
+**Error kind** — the stable name of an error in the format, such as `duplicate-version`. Every implementation reports the same kind. _Avoid_: error code, which is the server's number.
 **Probe** — one SQL text in `conformance/captures/` that is sent to a real server and checked against the splitter. A probe may name request settings.
 **Request setting** — a ClickHouse setting sent in the URL of the request that carries SQL, such as `async_insert=1`. It overrides the user's profile, and the `SETTINGS` clause of a statement overrides it. Not the source's settings, which are in `housemartin.toml`. _Avoid_: query setting, option.
 **Capture** — the answer a real server gave to a probe, kept as data with the server's version and the date. _Avoid_: recording, fixture.

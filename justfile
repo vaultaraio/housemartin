@@ -146,12 +146,13 @@ test:
 test-all: server
     cargo test --workspace --locked -- {{server_tests}}
 
+# The recipe below is one command for the whole workspace, because `housemartin` depends on
+# `housemartin-core`. One dry run for the workspace checks it against the core of this tree, and not
+# against the one on crates.io.
+
 # Package each crate without uploading it.
 package:
-    cargo publish --dry-run -p housemartin-core
-    cargo publish --dry-run -p housemartin-macros
-    cargo publish --dry-run -p housemartin
-    cargo publish --dry-run -p housemartin-cli
+    cargo publish --dry-run --workspace
 
 # The recipe below writes conformance/captures/answers.json again. It reads the address of the server
 # from CLICKHOUSE_HOST and CLICKHOUSE_HTTP_PORT, and it is not part of `just check` or `just ci`.

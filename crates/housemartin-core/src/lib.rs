@@ -18,9 +18,12 @@ mod source;
 
 pub use error::{SessionStatementForm, SourceError, TextProblem};
 pub use ledger::{
-    Applied, AttemptStatement, LedgerError, LedgerRow, LedgerState, MigrationState, StatementState,
+    Applied, AttemptStatement, LedgerError, LedgerRow, LedgerState, MigrationState, RowKind,
+    StatementState,
 };
-pub use migration::{Checksum, Down, Migration, Section, Statement, Version};
+pub use migration::{
+    Checksum, Down, Migration, Section, Statement, Version, without_data_after_values,
+};
 pub use plan::{
     ClosingRow, DownCommand, Plan, PlanError, PlannedMigration, PlannedStatement, UpCommand,
 };

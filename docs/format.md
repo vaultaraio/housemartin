@@ -2,9 +2,9 @@
 
 Format version 1, a draft that may change until the first release.
 
-This document says what a source is and how an implementation reads it, what the ledger holds and how it is read, and what an `up` or a `down` sends. A source is the set of migrations and the settings that the tool is given. The ledger is the table in the target where the tool records what it did. Every implementation, in Rust or in another language, follows these rules, and the cases in [the conformance suite](../conformance/README.md) check them. A change to a rule changes this document and its cases in the same pull request.
+This document says what a source is and how an implementation reads it, what the ledger holds and how it is read, what an `up` or a `down` sends, and how a run carries that out on a server. A source is the set of migrations and the settings that the tool is given. The ledger is the table in the target where the tool records what it did. Every implementation, in Rust or in another language, follows these rules, and the cases in [the conformance suite](../conformance/README.md) check them. A change to a rule changes this document and its cases in the same pull request.
 
-This version covers reading a source and its settings, the text, the checksum, the sections and the statements of each migration, the [session statements](#session-statements) that are refused, reading the rows of [the ledger](#the-ledger), and [the plan](#the-plan) of an `up` and of a `down`. Creating and writing the table on a server, the runner and the command line are not built yet.
+This version covers reading a source and its settings, the text, the checksum, the sections and the statements of each migration, the [session statements](#session-statements) that are refused, reading the rows of [the ledger](#the-ledger), [the plan](#the-plan) of an `up` and of a `down`, and [a run](#a-run) on one server. The command line is not built yet, and neither are `resolve`, `unlock` and a run on a cluster.
 
 ## What an implementation is given
 
@@ -191,6 +191,8 @@ Why: [a server takes text as data](adr/0033-insert-data-is-found-by-words.md) on
 ### Data after VALUES
 
 5. **Find the data after `VALUES`.** A statement *holds data after `VALUES`* when it holds the word `INSERT` and, anywhere after it, the word `VALUES`, at any depth. The data runs from the first such `VALUES` to the end of the statement. So an INSERT inside `EXPLAIN`, `WITH`, `PARALLEL WITH`, `CREATE HANDLER` or parentheses counts. To be on the safe side, so do the table function `values(...)` and a table, a column or an alias named `values`.
+
+**The text of a statement without its data** is the text of the statement up to and including its first word `VALUES` that follows a word `INSERT`. It is found so: read the [tokens](#tokens) of the text from its start. Find the first word `INSERT`. After it, find the first word `VALUES`. Both count in any ASCII letter case and at any depth, and only a word counts: a string, a quoted name, a comment and a heredoc are not words. The result is the text from its start to the end of that word `VALUES`. There is none when the text ends, or a [lexical error](#lexical-errors) is met, before that word is found, and nothing after that word is read. So a statement has a text without its data exactly when it holds data after `VALUES`, and [the parse check](#the-parse-check) uses it. The cases in `parse-check/` of the conformance suite check this rule.
 
 **Rule 5a, `statement-after-values`.** A statement that holds data after `VALUES` must be the last one of its [section](#the-sections-of-a-migration). After the `;` that ends it, only white space, comments and more semicolons may follow, up to the end of the section. A marker ends the section, and the next section starts afresh. The first other token is refused, at its own line.
 
@@ -560,6 +562,175 @@ DROP TABLE trades;
 ```
 
 The ledger holds the four rows of [the example of a ledger](#the-state-of-a-ledger), so the second statement is waiting for a person. An `up` is refused with `statement-waiting-for-a-person`: version 1, section `up`, position 2. After the fifth row, `resolved` with `ran` false, the plan of an `up` holds one migration: version 1, `create_trades`, one statement to send, `ALTER TABLE trades ADD COLUMN note String` at position 2, and the closing row `applied` with the checksum of the file and the down `DROP TABLE trades`. A `down 1` is refused with `migration-partly-applied` at version 1, because the first statement is done.
+
+## A run
+
+A *run* is one use of `up` or of `down`, on one server. The facts about a server in this part were checked against ClickHouse 27.1.1.785 on 22 December 2026.
+
+### The steps of a run
+
+A run takes these steps in this order ([record 0043](adr/0043-the-steps-of-a-run.md)).
+
+1. Check that the server answers, with `SELECT 1`.
+2. Create [the ledger's database](#the-ledgers-database-and-table) if it is missing, take [the lock](#the-lock), and create the table `ledger` if it is missing.
+3. [Read the whole ledger](#what-is-read-and-written) and [check it](#the-checks-of-a-ledger).
+4. Make [the plan](#the-plan).
+5. Make [the parse check](#the-parse-check).
+6. Carry out the plan, one migration after another. For each statement, write its `started` row, [send it](#sending-a-statement) and write [its outcome](#the-outcome-of-a-statement). After the last statement of a migration, write its closing row.
+7. Release the lock.
+
+The run ends at the first step that fails, and that failure is the error of the run. A run that took the lock releases it in every case that it lives through, also after an error. When the release fails too, the error is still the first one, the lock stays, and the next run reports `locked`. A run that does not live to step 7, because its process ends or the caller drops it, leaves the lock, and may leave a statement with a `started` row and no outcome.
+
+A run with an empty plan takes steps 1 to 4 and 7, and succeeds.
+
+No request is sent twice and no row is written twice. There is no retry anywhere.
+
+### The ledger's database and table
+
+The ledger's database is the one that the setting `ledger_database` names. The runner first asks whether it exists:
+
+```sql
+SELECT count() FROM system.databases WHERE name = 'housemartin'
+```
+
+Only when the count is 0 does it send ``CREATE DATABASE IF NOT EXISTS `housemartin` ``. The reason is that a person may create the database first, for an account with no right to create one ([record 0042](adr/0042-the-ledger-is-created-on-first-use.md)). For a user with no `CREATE DATABASE` grant, `CREATE DATABASE IF NOT EXISTS` answers with code 497 also when the database exists.
+
+The table is created with this statement, under the lock:
+
+```sql
+CREATE TABLE IF NOT EXISTS `housemartin`.ledger (
+    seq UInt64,
+    at DateTime64(3, 'UTC') DEFAULT now64(3),
+    kind LowCardinality(String),
+    format UInt16,
+    version UInt64,
+    name String,
+    section LowCardinality(String),
+    position UInt32,
+    text String,
+    checksum String,
+    down Array(String),
+    ran Bool,
+    error_code UInt32,
+    message String,
+    elapsed_ms UInt32,
+    user LowCardinality(String) DEFAULT currentUser(),
+    build LowCardinality(String),
+    label String
+)
+ENGINE = MergeTree
+ORDER BY seq
+```
+
+The name of the database is always in backticks, or bound by the client, because a word such as `table` is a valid name for the setting.
+
+On a ledger's database that already existed, these rights were checked to be enough for every request that a run sends for itself: `CREATE TABLE`, `DROP TABLE`, `SELECT` and `INSERT` on that database, `TABLE ENGINE ON MergeTree` and `TABLE ENGINE ON Null`. They were not removed one by one, so they may not be the smallest set. The statements of the migrations need rights of their own.
+
+### The lock
+
+The lock is a table named `lock` in the ledger's database. The table's existence is the lock ([record 0016](adr/0016-the-lock-is-a-table.md)). A run takes it with this statement, which has no `IF NOT EXISTS`, so that the server creates the table for one run only:
+
+```sql
+CREATE TABLE `housemartin`.lock (held UInt8) ENGINE = Null COMMENT '...'
+```
+
+The table needs one column, because a server refuses a `CREATE TABLE` with none. It uses the `Null` engine, which keeps nothing that is written to it, so the table never holds data. For a limited account this engine needs one more grant, `TABLE ENGINE ON Null`.
+
+The comment says who holds the lock. It is one JSON object with exactly the keys `user`, `since`, `build` and `label`, each a string:
+
+```json
+{"user":"default","since":"2026-12-22 19:23:22.153","build":"myapp 1.4.2","label":""}
+```
+
+`user` is the database user and `since` is the server's clock in UTC when the lock was taken. The runner reads both before it creates the table, with `SELECT currentUser(), toString(now64(3, 'UTC'))`. `build` and `label` are those of the run.
+
+When the `CREATE TABLE` fails, the runner reads the comment of the table `lock` from `system.tables`. If there is such a table, the run ends with `locked`, and its error holds the four values. Each is empty when the comment is not that JSON object, which no run of this tool writes. If there is no such table, or it cannot be read, the run ends with `request-failed` and the server's answer to the `CREATE TABLE`.
+
+A run releases the lock with `DROP TABLE`. Until `unlock` is built, a person who finds the lock of a dead run makes sure that no run is alive and then drops the table by hand:
+
+```sql
+DROP TABLE `housemartin`.`lock`
+```
+
+### What is read and written
+
+The ledger is read with one `SELECT` of [the eleven columns that a rule reads](#what-is-read), with no `ORDER BY`:
+
+```sql
+SELECT seq, kind, format, version, name, section, position, text, checksum, down, ran FROM `housemartin`.ledger
+```
+
+The next sequence number is 1 more than the highest `seq` read, or 1 when there is no row. The checks of the ledger prove that the numbers up to that one have no gap. Each row that the run writes takes the next number.
+
+One row is written with one `INSERT`, with the request setting `async_insert=0`. It names every column but `at` and `user`, which get their defaults from the server.
+
+Every row that a run writes holds `seq`, `kind`, `format`, `build` and `label`. [The build](adr/0049-where-the-build-and-the-label-come-from.md) and the label come from the caller. The other columns that a row holds depend on its kind, and every column that is not listed holds the default of its type.
+
+| Kind | Columns |
+| --- | --- |
+| `started` | `version`, `name`, `section`, `position`, `text` |
+| `finished` | `version`, `name`, `section`, `position`, `elapsed_ms` |
+| `unknown` | `version`, `name`, `section`, `position`, `error_code`, `message`, `elapsed_ms` |
+| `applied` | `version`, `name`, `checksum`, `down` |
+| `reverted` | `version`, `name` |
+
+`name` is the name of the migration as the plan holds it.
+
+### The parse check
+
+Before the first statement is sent, the server parses every statement of the plan and runs none of them ([record 0047](adr/0047-the-server-parses-every-statement-of-the-plan-before-a-run.md), [record 0051](adr/0051-the-runner-never-changes-the-query-size-limit.md)). The runner goes through the migrations in the order of the plan. For each one it checks the statements to send, in their order, and then, for an `up`, every statement of the down that its `applied` row will store.
+
+The request is `EXPLAIN AST`, one space, and the text of the statement, whole. An answer with no error passes. When the request fails and the statement has a [text without its data](#data-after-values), the runner sends `EXPLAIN AST`, one space and that text, and the statement passes if the server accepts it. The whole text goes first, because the cut can break a statement that only uses `VALUES` as a name: a server accepts `EXPLAIN AST GRANT INSERT ON values TO default` and refuses it when it is cut after `values`. A server accepts `EXPLAIN AST INSERT INTO t VALUES` and `EXPLAIN AST INSERT INTO t (id, s) VALUES`, and writes nothing.
+
+Any failure of the request counts, a lost connection included. When the check fails, the run ends with `statement-not-parsed`, nothing has been sent and no row has been written. The error holds the server's answer to the whole text, and its answer to the cut text when there was a second request.
+
+The runner sends `max_query_size` with no request, so the limit on the length of a statement is the server's own, 262144 bytes by default. Settings that the caller's client already holds go with every request of the run.
+
+### Sending a statement
+
+Each statement is sent in a request of its own, byte for byte as the plan holds it, with no session ([record 0044](adr/0044-a-statement-that-needs-a-session-is-refused.md)). Nothing in the text is read as a placeholder. These request settings go with it ([record 0045](adr/0045-three-request-settings-go-with-every-statement.md)):
+
+| Request setting | Why |
+| --- | --- |
+| `wait_end_of_query=1` | The server answers only when the statement is over |
+| `mutations_sync=2` | A statement that starts a mutation waits for it, and a mutation that fails makes the statement fail |
+| `async_insert=0` | The data of an `INSERT` is written before the answer |
+
+The server lists the first one in `system.processes` under the name `http_wait_end_of_query`.
+
+The request also carries the query id `<ledger database>-<seq>`, where `<seq>` is the sequence number of the `started` row of the statement, so that a person can find the statement on the server ([record 0048](adr/0048-the-runner-sets-no-time-limit-and-gives-each-statement-a-query-id.md)). The runner sets no time limit of its own and asks for no progress headers.
+
+### The outcome of a statement
+
+| What the request gives | Row | Columns |
+| --- | --- | --- |
+| An answer with no error | `finished` | |
+| An error from the server | `unknown` | `error_code` and `message` |
+| No answer, as when the connection is lost | `unknown` | `error_code` 0, and the client's error as `message` |
+
+The `message` of an error from the server is its text, without the line feed at its end. The error code is read from the start of that text: `Code: `, a number that fits in 32 bits, then `.`. It is 0 when the text does not start that way.
+
+`elapsed_ms` is the time that the runner measured around the request. A time that does not fit in the column is stored as the largest value of the column, 4294967295.
+
+This version never writes `refused`, because [the refused list has no entry](adr/0046-the-refused-list-starts-empty.md). After an `unknown` row the run ends, no closing row is written, and the next `up` or `down` is refused with `statement-waiting-for-a-person`.
+
+When the `started` row cannot be written, the statement is not sent. When the outcome row cannot be written, the run ends with `outcome-not-written`, whose error holds what the server answered to the statement, and the ledger shows the statement as started.
+
+### The error kinds of a run
+
+| Kind | When | The error holds |
+| --- | --- | --- |
+| `server-not-answering` | The first request failed, with or without an answer | the request's error |
+| `request-failed` | A request that the runner sends for itself failed: one on the ledger's database, the ledger or the lock | what the request was for, and its error |
+| `locked` | The table of the lock exists | the ledger's database, and `user`, `since`, `build` and `label` of the lock |
+| `lock-not-released` | The run succeeded, and then the lock could not be released | the ledger's database, and the request's error |
+| `statement-not-parsed` | A statement failed the parse check | version, name, section, position, and the answers |
+| `statement-failed` | A statement was sent and failed | version, name, section, position, query id, and the request's error |
+| `outcome-not-written` | The row of an outcome could not be written | version, name, section, position, query id, the statement's error if it failed, and the error of the write |
+
+The error of a request is an error code, read as above, and a text. The [kinds of a ledger and of a plan](#error-kinds) reach the caller unchanged.
+
+The kinds of a run have no case in the conformance suite, because a case holds no server. Each implementation tests them against a real server.
 
 ## Order of checks of a source
 

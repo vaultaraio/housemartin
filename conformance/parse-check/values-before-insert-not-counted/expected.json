@@ -1,0 +1,1 @@
+{ "without_data": "WITH values AS (SELECT 1) INSERT INTO t VALUES" }

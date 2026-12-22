@@ -5,8 +5,21 @@
 //! where a statement may stand.
 
 use super::problem::Problem;
-use super::token::{Token, TokenKind};
+use super::token::{Lexer, Token, TokenKind};
 use crate::error::TextProblem;
+
+/// The text of a statement up to and including its first word `VALUES` that follows a word
+/// `INSERT`: the statement without its data. `None` when the statement holds no data after
+/// `VALUES`, or when its tokens cannot be read that far. Both words count in any ASCII letter case,
+/// at any depth.
+#[must_use]
+pub fn without_data_after_values(statement: &str) -> Option<&str> {
+    // The search stops at `VALUES`, so a string that is never closed in the data does not matter.
+    let mut tokens = Lexer::new(statement).map_while(Result::ok);
+    tokens.find(|token| token.is_word(statement, "INSERT"))?;
+    let values = tokens.find(|token| token.is_word(statement, "VALUES"))?;
+    Some(&statement[..values.end])
+}
 
 /// The rules for the data after `VALUES` in one statement. Give it every token of the statement in
 /// order, the semicolon that ends it included, then call [`ValuesRules::finish`].

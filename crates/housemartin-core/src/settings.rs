@@ -76,10 +76,13 @@ impl Default for Settings {
 }
 
 /// The format a source is written for. Only format 1 exists.
+///
+/// The discriminant is the number that a settings file and a row of the ledger hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u16)]
 pub enum FormatVersion {
     /// Format version 1, a draft that may change until the first release.
-    V1,
+    V1 = 1,
 }
 
 /// How a source numbers its versions.
@@ -173,7 +176,7 @@ impl SettingsFile {
         }
         let format = match value_of(self.format, "format", "integer")? {
             None => defaults.format,
-            Some(1) => FormatVersion::V1,
+            Some(value) if value == FormatVersion::V1 as i64 => FormatVersion::V1,
             Some(value) => return Err(SourceError::UnsupportedFormat { value }),
         };
         let numbering = match value_of(self.numbering, "numbering", "string")?.as_deref() {

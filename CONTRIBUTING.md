@@ -1,6 +1,6 @@
 # Contributing
 
-housemartin is at the design stage. `housemartin-core` reads a source and its settings, and gives each migration its checksum, the statements of its up and either the statements of its down or the mark that it is irreversible. It also reads the rows of a ledger, given to it as data, and works out their state, and from a source, that state and a command, it makes the plan of an up or of a down. Nothing is sent to a server yet. The other three crates are placeholders, and the checks around all four are in place. This file grows with the project.
+housemartin is in early development. `housemartin-core` reads a source and its settings, and gives each migration its checksum, the statements of its up and either the statements of its down or the mark that it is irreversible. It also reads the rows of a ledger, given to it as data, and works out their state, and from a source, that state and a command, it makes the plan of an up or of a down. `housemartin` carries that plan out on one server. `housemartin-macros` and `housemartin-cli` are placeholders, and the checks around all four crates are in place. This file grows with the project.
 
 ## Before you propose a change
 
@@ -42,6 +42,7 @@ CI then runs `just ci` on the pull request. That is `just check` plus a secret s
 - Do not mark a doc example `ignore` either. Those runs report it as passed although it never ran (checked with Rust 1.99.1 on 22 December 2026). Use `text` or `no_run` for an example that must not run.
 - Such a test reads the address of the server from `CLICKHOUSE_HOST` and `CLICKHOUSE_HTTP_PORT` and connects as the user `default` with no password. It fails if a variable is missing.
 - Any ClickHouse server on your machine that accepts that user will do. It must be a throwaway one, because the tests may create and drop databases on it.
+- Such a test leaves no database on the server, because it drops its two databases when it ends, also when it fails, but a run that was killed cannot do that and leaves databases whose names start with `hm_ledger_` or `hm_data_`.
 
 To start a throwaway server with `clickhousectl` (checked with `clickhousectl` 1.0.1 on 22 December 2026):
 

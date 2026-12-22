@@ -15,7 +15,7 @@ pub use checksum::Checksum;
 pub use file::Version;
 pub(crate) use file::is_sql_file;
 pub use section::Section;
-pub use splitter::{Down, Statement};
+pub use splitter::{Down, Statement, without_data_after_values};
 
 /// One migration file of a source.
 #[derive(Debug, Clone, PartialEq, Eq)]

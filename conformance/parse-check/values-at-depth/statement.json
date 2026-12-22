@@ -1,0 +1,1 @@
+{ "text": "EXPLAIN AST (INSERT INTO t VALUES (1))" }

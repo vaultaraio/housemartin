@@ -17,6 +17,7 @@ use sections::{SectionReader, Sections};
 use session::SessionRule;
 use token::{Lexer, TokenKind};
 use values::ValuesRules;
+pub use values::without_data_after_values;
 
 /// Cuts the text of a migration into its up and its down. A marker line ends the up. A statement
 /// ends at a top-level semicolon, and the last one of the down may end at the end of the text. A

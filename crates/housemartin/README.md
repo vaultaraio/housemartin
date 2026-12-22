@@ -2,7 +2,9 @@
 
 The housemartin library: the crate that Rust programs depend on. The command-line tool is a separate package, `housemartin-cli`, which installs a command named `housemartin`.
 
-**This release is a placeholder.** It holds the name while the first version of housemartin is built. It has no functionality. Do not depend on it yet.
+It carries out an `up` or a `down` on one ClickHouse server, through the official client: `housemartin::runner!(client, source).up(UpCommand::All).await`. The command line, `resolve`, `unlock` and clusters are not built yet.
+
+**Not released yet: the 0.0.0 release is a placeholder** that holds the name and has no functionality.
 
 housemartin is a tool for schema migrations on ClickHouse, written in Rust: a library, a command-line tool, and a written format that other languages can implement.
 
