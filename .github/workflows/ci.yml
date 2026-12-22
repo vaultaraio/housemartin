@@ -41,5 +41,37 @@ jobs:
           fetch cargo-llvm-cov "https://github.com/taiki-e/cargo-llvm-cov/releases/download/v0.9.4/cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz" d01fe75620737e7319bedcee93cd3a44d312ed0c0702cff6d4ea3e1a1f98b482
           rustup component add llvm-tools-preview
           pipx install pre-commit==4.7.0
+      # `just ci` runs tests against a real server: ClickHouse 27.1.1.785, the version that the captures in
+      # conformance/captures/ were taken on. That version is a build of the main branch of ClickHouse, at commit
+      # c961c6377bbfb0d0d05dcccc5bf4bab4825b65ff, and not a release, so the archive comes from the storage of
+      # ClickHouse's own CI. The SHA-256 below was computed from the archive on 22 December 2026, after its SHA-512
+      # was found equal to the `.sha512` file that ClickHouse publishes beside the archive.
+      # ClickHouse deletes such a build after six months. It will delete this one on 18 June 2027, as the header
+      # `x-amz-expiration` of the archive said on 22 December 2026. From then on this step fails, so move to a newer
+      # version before that date, and take the captures again.
+      - name: Start a ClickHouse server
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          version=27.1.1.785
+          archive="clickhouse-common-static-$version-amd64.tgz"
+          curl -sSfL --retry 3 -o "$archive" "https://clickhouse-builds.s3.amazonaws.com/REFs/master/c961c6377bbfb0d0d05dcccc5bf4bab4825b65ff/masterci/build_amd_release/$archive"
+          echo "e607b168713f98cfaadb0c7eff1ad53417595ffea6e3b48b8eb2d82aff92595f  $archive" | sha256sum -c -
+          tar -xzf "$archive"
+          # With no configuration file the server keeps its default settings: it listens on localhost only, and it
+          # writes its data in the folder that it starts in.
+          mkdir clickhouse-server
+          cd clickhouse-server
+          # The archive also holds a shell completion file named `clickhouse`, so the path of the program is written out.
+          nohup "../clickhouse-common-static-$version/usr/bin/clickhouse" server > server.log 2>&1 &
+          for attempt in $(seq 1 60); do
+            if curl -sSf --max-time 5 -o /dev/null "http://localhost:8123/ping" 2> /dev/null; then break; fi
+            sleep 1
+          done
+          # This prints the version that answers. If none answers, it fails the step and shows the end of the log.
+          curl -sSf --max-time 5 "http://localhost:8123/?query=SELECT%20version()" || { tail -n 50 server.log; exit 1; }
       - name: Check
+        env:
+          CLICKHOUSE_HOST: localhost
+          CLICKHOUSE_HTTP_PORT: "8123"
         run: just ci

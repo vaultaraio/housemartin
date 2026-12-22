@@ -9,5 +9,9 @@ categories.workspace = true
 description = "Schema migrations for ClickHouse. Placeholder release: no functionality yet."
 readme = "README.md"
 
+[dev-dependencies]
+clickhouse = { workspace = true }
+tokio = { workspace = true }
+
 [lints]
 workspace = true
