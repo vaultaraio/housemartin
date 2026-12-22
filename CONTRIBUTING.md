@@ -10,13 +10,13 @@ housemartin is at the design stage. `housemartin-core` reads a source and its se
 
 ## Set up
 
-1. Install a current stable Rust toolchain, `just` and `pre-commit`. Nothing else is needed. pre-commit fetches what its hooks use.
-2. Run `just setup` once. It installs the git hooks. When you commit, they check the files, scan what you staged for secrets, and run the format check and the lints. When you push, they run the tests.
+1. Install a current stable Rust toolchain, `just` and `pre-commit`. `just check` and the git hooks need nothing else. pre-commit fetches what its hooks use.
+2. Run `just setup` once. It installs the git hooks. When you commit, they check the files, scan what you staged for secrets, and run the format check and the lints. When you push, they run the tests that need no server.
 3. Run `just check` before you open a pull request. It runs the hooks on every file, each one once, apart from the secret scan, which reads only what you stage for a commit. It also checks the links in the docs and checks that the version is unchanged.
 
 `just capture` takes new captures of how a real ClickHouse server reads SQL, for the test that checks the splitter against them. It needs a throwaway server and is not part of `just check` or `just ci`.
 
-CI then runs `just ci` on the pull request. That is `just check` plus a secret scan of the whole history, a dependency audit, mutation tests and a check of line coverage. CI installs the tools for those at pinned versions. You can run any of them yourself with its own recipe if you have the tool. `just` lists the recipes and says which tool each one needs.
+CI then runs `just ci` on the pull request. That is `just check` plus a secret scan of the whole history, a dependency audit, mutation tests and a check of line coverage. It first checks that a ClickHouse server answers, and the mutation tests and the coverage run include the tests that need one. CI installs the tools for these checks at pinned versions and starts a server at a pinned version. You can run any of them yourself with its own recipe if you have what it needs. `just` lists the recipes and says what each one needs.
 
 ## How a change reaches main
 
@@ -28,12 +28,32 @@ CI then runs `just ci` on the pull request. That is `just check` plus a secret s
 
 ## Tests
 
-- A test must notice a bug. Every pull request runs mutation tests on the lines it changes: the code is altered on purpose, and a test has to fail. A change that no test catches fails the check. CI runs this for you. `just mutants` runs it on your machine if you have `cargo-mutants`.
-- Line coverage must be 100% in `housemartin-core` and at least 99% across the workspace. Every pull request checks both floors. A change that leaves line coverage below either one fails the check. CI runs this for you. `just coverage` runs it on your machine if you have `cargo-llvm-cov` and the `llvm-tools-preview` component of rustup.
+- A test must notice a bug. Every pull request runs mutation tests on the lines it changes: the code is altered on purpose, and a test has to fail. A change that no test catches fails the check. CI runs this for you. `just mutants` runs it on your machine if you have `cargo-mutants` and a ClickHouse server.
+- Line coverage must be 100% in `housemartin-core` and at least 99% across the workspace. Every pull request checks both floors. A change that leaves line coverage below either one fails the check. CI runs this for you. `just coverage` runs it on your machine if you have `cargo-llvm-cov`, the `llvm-tools-preview` component of rustup and a ClickHouse server.
 - `cargo-llvm-cov` counts a crate with no measured line as 0%, so a core whose lines were not measured fails the check.
 - `cargo-llvm-cov` leaves these paths out of the measure: any folder named `tests`, `examples` or `benches`, also inside `src/`, and files named `tests.rs` or ending in `_tests.rs` or `-tests.rs`. Do not give a source file or folder such a name. Build scripts (`build.rs`) are not measured. Everything else that the coverage run compiles is measured, inline `#[cfg(test)]` modules included. Code it does not compile is not measured. That includes code behind a Cargo feature that is off by default and that no crate in the workspace turns on, and code under `#[cfg(not(coverage))]`. The coverage run does not run doc tests, so a line that only a doc example reaches counts as not covered.
 - A line or a mutant that truly cannot be tested is excluded by name, with the reason written beside it. A skipped mutant goes in `.cargo/mutants.toml`.
 - [docs/adr/0021-test-floors-and-mutation-tests.md](docs/adr/0021-test-floors-and-mutation-tests.md) has the reasons.
+
+### Tests that need a ClickHouse server
+
+- Such a test is marked `#[ignore]` with the reason. `just check` and the hooks leave it out, and `cargo test` reports it as ignored. `just test-all` and `just ci` run it.
+- `#[ignore]` is used for nothing else, because `just test-all` and `just ci` would run a test that is ignored for another reason.
+- Do not mark a doc example `ignore` either. Those runs report it as passed although it never ran (checked with Rust 1.99.1 on 22 December 2026). Use `text` or `no_run` for an example that must not run.
+- Such a test reads the address of the server from `CLICKHOUSE_HOST` and `CLICKHOUSE_HTTP_PORT` and connects as the user `default` with no password. It fails if a variable is missing.
+- Any ClickHouse server on your machine that accepts that user will do. It must be a throwaway one, because the tests may create and drop databases on it.
+
+To start a throwaway server with `clickhousectl` (checked with `clickhousectl` 1.0.1 on 22 December 2026):
+
+```sh
+clickhousectl local clickhouse start          # prints the name and the HTTP port of the server
+export CLICKHOUSE_HOST=localhost
+export CLICKHOUSE_HTTP_PORT=8123              # the HTTP port that was printed
+just test-all
+clickhousectl local clickhouse stop <name>    # the name that was printed
+```
+
+On a first use `clickhousectl local clickhouse start` downloads the latest version of ClickHouse, about 150 MB, and it makes a folder `.clickhouse/` in the current folder, which git ignores by itself (both checked with `clickhousectl` 1.0.1 on 22 December 2026).
 
 ## Dependencies
 

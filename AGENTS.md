@@ -33,7 +33,7 @@ This project is built with the rex skills for Rust and with ClickHouse's own age
 - Write every tracked file for an outside reader. No private names, no local paths, no record of who said what.
 - A commit message says what changed and why. It never names an AI tool or its vendor, and it never carries a co-author line or a session link for one. The same holds for pull requests, branch names and tags.
 - Work on a branch and open a pull request. Never push to `main`. `CONTRIBUTING.md` has the steps.
-- Run `just check` before you open a pull request. CI runs `just ci`, which is `just check` plus the checks that need more tools. Add a new check to the `justfile`, never to the CI file alone.
+- Run `just check` before you open a pull request. CI runs `just ci`, which is `just check` plus the checks that need more tools or a ClickHouse server. Add a new check to the `justfile`, never to the CI file alone.
 - A contributor needs only a Rust toolchain, `just` and `pre-commit`. Never make `just check` or a git hook depend on another tool. A check that needs one goes in `just ci`, and CI installs the tool at a pinned version with its checksum.
 - The README, `CONTRIBUTING.md` and the `justfile` are what a newcomer reads first. Before you open a pull request, read them against your change. If a statement is no longer true, correct it in the same pull request.
 - A pull request's title becomes the whole commit message on `main`. The squashed commit has no body. Keep the description to a line or two. The rule above for commit messages holds for both.
@@ -66,6 +66,7 @@ Read `docs/README.md` first. It lists every file and what each one holds.
 - Before you write or change a table definition or a query, load the `clickhouse-best-practices` skill and apply its rules. This covers the table the crate creates for itself.
 - For a design choice, load the `clickhouse-architecture-advisor` skill. For the local server, load the `infra-clickhouse` skill.
 - Tests that need a server use a local ClickHouse, through `clickhousectl local` or Docker. Read its address from configuration, never from the code.
+- Mark such a test `#[ignore]` with the reason, and use `#[ignore]` for nothing else. It reads `CLICKHOUSE_HOST` and `CLICKHOUSE_HTTP_PORT` and connects as the user `default` with no password. `just ci` needs a server and `just check` does not.
 - No test needs ClickHouse Cloud. Do not create a cloud service.
 - `just capture` takes new captures of how a real server reads the probes in `conformance/captures/`. It needs a throwaway local server, whose address is in `CLICKHOUSE_HOST` and `CLICKHOUSE_HTTP_PORT`, and it is not part of `just check` or `just ci`.
 - The skills for the JavaScript client, chDB, Postgres and ClickStack do not apply to this project.

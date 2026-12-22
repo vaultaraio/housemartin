@@ -1,7 +1,13 @@
 # The everyday commands of this repository. Run `just` to list them.
 #
 # `just check` needs only a Rust toolchain, just and pre-commit.
-# `just ci` adds the checks that need more tools. CI installs those tools and runs it.
+# `just ci` adds the checks that need more tools and a ClickHouse server. CI installs those tools, starts a
+# server and then runs `just ci`.
+
+# A test that needs a ClickHouse server is marked `#[ignore]`, so `cargo test` leaves it out and says so, and
+# `just check` needs no server. This flag makes a test run include those tests. It is the one place that holds
+# that choice: each recipe below that runs those tests passes it on.
+server_tests := "--include-ignored"
 
 # List the recipes.
 default:
@@ -15,7 +21,32 @@ setup:
 check: hooks links version
 
 # Run every check a pull request must pass. CI runs exactly this recipe.
-ci: check secrets deny mutants coverage
+ci: server check secrets deny mutants coverage
+
+# Check that a ClickHouse server answers at the address in CLICKHOUSE_HOST and CLICKHOUSE_HTTP_PORT. It does not start one.
+server:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    how_to_start() {
+      # Single quotes keep the shell from running the command between the backticks.
+      echo 'Start a throwaway server on this machine, for example with `clickhousectl local clickhouse start`, and set both variables to its address. CONTRIBUTING.md has the steps.'
+    }
+    for variable in CLICKHOUSE_HOST CLICKHOUSE_HTTP_PORT; do
+      if [ -z "${!variable:-}" ]; then
+        echo "$variable is not set."
+        echo 'The tests that need a ClickHouse server read its address from CLICKHOUSE_HOST and CLICKHOUSE_HTTP_PORT.'
+        how_to_start
+        exit 1
+      fi
+    done
+    # The request is written by hand so that this check needs no tool that must be installed.
+    # Known limit: this waits without end if a program accepts the connection and never answers.
+    reply=$( { exec 3<>"/dev/tcp/$CLICKHOUSE_HOST/$CLICKHOUSE_HTTP_PORT" && printf 'GET /ping HTTP/1.0\r\n\r\n' >&3 && cat <&3; } 2>/dev/null ) || reply=""
+    if [[ "$reply" != *"Ok."* ]]; then
+      echo "No ClickHouse server answers at $CLICKHOUSE_HOST:$CLICKHOUSE_HTTP_PORT, the address in CLICKHOUSE_HOST and CLICKHOUSE_HTTP_PORT."
+      how_to_start
+      exit 1
+    fi
 
 # The secret hook is left out of the recipe below. It reads only what is staged for a commit, so it
 # runs when you commit, and `just secrets` scans the whole history.
@@ -67,8 +98,8 @@ secrets:
 deny:
     cargo deny check
 
-# Run mutation tests on the lines that differ from main. A mutant that no test catches fails. Needs cargo-mutants.
-mutants:
+# Run mutation tests on the lines that differ from main. A mutant that no test catches fails. Needs cargo-mutants and a ClickHouse server.
+mutants: server
     #!/usr/bin/env bash
     set -euo pipefail
     base=$(git merge-base origin/main HEAD)
@@ -80,15 +111,15 @@ mutants:
       echo "No change against main, so there is nothing to mutate."
       exit 0
     fi
-    cargo mutants --no-shuffle --in-diff "$diff"
+    cargo mutants --no-shuffle --in-diff "$diff" -- -- {{server_tests}}
 
-# Check line coverage: 100% in housemartin-core and at least 99% across the workspace. Needs cargo-llvm-cov and the llvm-tools-preview component.
-coverage:
+# Check line coverage: 100% in housemartin-core and at least 99% across the workspace. Needs cargo-llvm-cov, the llvm-tools-preview component and a ClickHouse server.
+coverage: server
     #!/usr/bin/env bash
     set -euo pipefail
     # With --no-report the tool keeps the data of earlier runs, and the report would count it. So clean first.
     cargo llvm-cov clean --workspace
-    cargo llvm-cov --workspace --locked --no-report
+    cargo llvm-cov --workspace --locked --no-report -- {{server_tests}}
     # The tool counts a crate with no measured line as 0%, so a core whose lines were not measured fails.
     if ! cargo llvm-cov report -p housemartin-core --show-missing-lines --fail-under-lines 100; then
       echo "housemartin-core: line coverage is below 100%, or none of its lines were measured."
@@ -107,9 +138,13 @@ fmt:
 lint:
     cargo clippy --workspace --all-targets --locked -- -D warnings
 
-# Run the tests.
+# Run the tests. The tests that need a ClickHouse server are left out.
 test:
     cargo test --workspace --locked
+
+# Run every test, including the tests that need a ClickHouse server.
+test-all: server
+    cargo test --workspace --locked -- {{server_tests}}
 
 # Package each crate without uploading it.
 package:

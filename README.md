@@ -37,7 +37,7 @@ just check    # run the checks to pass before you open a pull request
 just          # list the other recipes
 ```
 
-CI runs `just ci` on every pull request. That adds a secret scan of the history, a dependency audit, mutation tests and a check of line coverage. CI installs the tools for those, so you do not have to.
+CI runs `just ci` on every pull request. That adds a secret scan of the history, a dependency audit, mutation tests, a check of line coverage and the tests that need a real ClickHouse server. CI installs the tools for those and starts a server, so you do not have to. To run `just ci` yourself you need the tools and a server.
 
 | Path | Holds |
 | --- | --- |
