@@ -4,7 +4,7 @@ Format version 1, a draft that may change until the first release.
 
 This document says what a source is and how an implementation reads it, what the ledger holds and how it is read, and what an `up` or a `down` sends. A source is the set of migrations and the settings that the tool is given. The ledger is the table in the target where the tool records what it did. Every implementation, in Rust or in another language, follows these rules, and the cases in [the conformance suite](../conformance/README.md) check them. A change to a rule changes this document and its cases in the same pull request.
 
-This version covers reading a source and its settings, the text, the checksum, the sections and the statements of each migration, reading the rows of [the ledger](#the-ledger), and [the plan](#the-plan) of an `up` and of a `down`. Creating and writing the table on a server, the runner and the command line are not built yet.
+This version covers reading a source and its settings, the text, the checksum, the sections and the statements of each migration, the [session statements](#session-statements) that are refused, reading the rows of [the ledger](#the-ledger), and [the plan](#the-plan) of an `up` and of a `down`. Creating and writing the table on a server, the runner and the command line are not built yet.
 
 ## What an implementation is given
 
@@ -112,7 +112,7 @@ The checksum covers the whole text, so the marker line and the down are part of 
 
 ## The statements of a migration
 
-An implementation cuts the text of each migration into SQL statements, so that the runner can send one statement in each request. [The sections of a migration](#the-sections-of-a-migration) says which of them are the up and which are the down. A wrong cut would run the wrong SQL, so where the splitter cannot be sure how a server reads a text, it refuses the file, even if a server accepts it. The rules were checked against ClickHouse 27.1.1.785 on 21 December 2026, and [captures.md](captures.md) has the evidence, under the same headings.
+An implementation cuts the text of each migration into SQL statements, so that the runner can send one statement in each request. [The sections of a migration](#the-sections-of-a-migration) says which of them are the up and which are the down. A wrong cut would run the wrong SQL, so where the splitter cannot be sure how a server reads a text, it refuses the file, even if a server accepts it. The rules were checked against ClickHouse 27.1.1.785 on 22 December 2026, and [captures.md](captures.md) has the evidence, under the same headings.
 
 ### What a statement is
 
@@ -214,6 +214,46 @@ The way around: write a semicolon in a value as `\x3B` in a `'` string, as in `'
 
 What the rule does not cover: it does not make a server read the data as the splitter does. Known shapes with no `;` in them are still read otherwise, so a row can be lost or added, as in these two. In `VALUES (["]), -- "]), ('z')`, a `Dynamic` column reads a comment where the splitter reads a quoted name, and the row `('z')` is lost. In `VALUES ('m1') /* x /* y */ ('m2') -- */`, a server ends the comment at the first `*/` and stores the row `('m2')`, which the splitter reads inside the comment. [Rule 5a](#data-after-values) says what still holds.
 
+### Session statements
+
+A *session* is what a ClickHouse server keeps for one client from one request to the next, such as the current database, a setting changed with `SET` and a temporary table. The runner sends each statement in a request of its own, with no session ([record 0044](adr/0044-a-statement-that-needs-a-session-is-refused.md)). A statement that acts on a session alone would therefore do nothing for the statements after it. The format refuses three forms of such a statement: a `USE`, a `SET` other than `SET DEFAULT ROLE`, and a `CREATE TEMPORARY`, also written `CREATE OR REPLACE TEMPORARY`.
+
+A statement is a *session statement* when its first significant token is a word and one row of this table holds. Words are compared without regard to ASCII letter case. *Next* means the next significant token of the same statement.
+
+| The first significant tokens | Where the problem is met |
+| --- | --- |
+| The word `USE` | At that word |
+| The word `SET`, and the next token is not the word `DEFAULT` | At that next token |
+| The words `SET`, `DEFAULT`, and the next token is not the word `ROLE` | At that next token |
+| The word `SET`, or the words `SET`, `DEFAULT`, and then the statement ends | At the end of the statement: its top-level semicolon, or the end of the text |
+| The words `CREATE`, `TEMPORARY` | At the word `TEMPORARY` |
+| The words `CREATE`, `OR`, `REPLACE`, `TEMPORARY` | At the word `TEMPORARY` |
+
+- Only a word counts. A quoted name, such as `` `USE` `` or `"DEFAULT"`, a string and a heredoc are not words. The whole word is compared, so `USES`, `USE$db`, `SET_x` and `TEMPORARY_TABLE` are other words.
+- White space and comments between the tokens are skipped, because they are not significant tokens.
+- The rule starts afresh at each statement. In `CREATE;` followed by `TEMPORARY TABLE x (id UInt64);`, neither statement is a session statement.
+- The rule looks at nothing after those tokens, of which there are at most four. It does not check that the statement is valid SQL ([record 0033](adr/0033-insert-data-is-found-by-words.md)), or what a `CREATE TEMPORARY` makes, so `CREATE TEMPORARY VIEW` is refused too.
+- It holds for every statement, in the up and in the down, with either kind of numbering, with and without the one-statement rule. No other statement is refused by this rule.
+
+`SET DEFAULT ROLE` is allowed, because it changes a user for good ([record 0044](adr/0044-a-statement-that-needs-a-session-is-refused.md), and the [ClickHouse page on `SET ROLE`](https://clickhouse.com/docs/sql-reference/statements/set-role), read on 22 December 2026). `SET ROLE` is refused, because it changes the session alone.
+
+The error is `session-statement`, with `file` and `line`. The line is that of the first significant token of the statement, the word `USE`, `SET` or `CREATE`, also when the problem is met on a later line. [The order of the rules](#the-order-of-the-rules) says which error wins when a text has more than one problem.
+
+| Refused with `session-statement` | What to write instead |
+| --- | --- |
+| `USE db` | Name each table with its database, as in `db.trades` |
+| `SET name = value` | A `SETTINGS` clause on the statement that needs the setting |
+| `CREATE TEMPORARY TABLE`, `CREATE OR REPLACE TEMPORARY TABLE` | A plain table, dropped by a later statement when it is no longer needed |
+
+Not refused: the same words elsewhere than at the start, as in a column, a table or an alias named `use`, `set` or `temporary`, `ALTER TABLE ... UPDATE x = 1`, `ALTER TABLE ... MODIFY SETTING`, a `SETTINGS` clause, `CREATE TABLE` and `CREATE OR REPLACE TABLE`; and the words in a string, a quoted name or a comment.
+
+Why, fact by fact:
+
+- `USE`, `SET` and `CREATE TEMPORARY TABLE`: checked on ClickHouse 27.1.1.785 on 21 December 2026, without a session, each answers with success and has no effect on the next request. [Record 0044](adr/0044-a-statement-that-needs-a-session-is-refused.md) has this, the statements for which a `SETTINGS` clause was checked, and the fact that `SET DEFAULT ROLE` changes a user for good.
+- `SET ROLE`: the [ClickHouse page on `SET ROLE`](https://clickhouse.com/docs/sql-reference/statements/set-role), read on 22 December 2026, says "`SET ROLE` only changes the current session and therefore takes no `ON CLUSTER` clause." It says of `SET DEFAULT ROLE`: "Sets default roles to a user."
+- `CREATE OR REPLACE TEMPORARY TABLE`: checked on ClickHouse 27.1.1.785 on 22 December 2026, with two requests and no session. The first answered with success (HTTP status 200). The second, a `SELECT` from that table, answered with code 60, an unknown table.
+- What the server answered to each form in one request is in [captures.md](captures.md#session-statements), captured on ClickHouse 27.1.1.785 on 22 December 2026. One request cannot show that a statement has no effect on the next one, so the captures are not the source for that.
+
 ## The sections of a migration
 
 The *sections* of a migration are its *up*, the statements that make a change, and its *down*, the statements that undo it. A *marker* ends the up. The text is read in one pass, so the line of an error in the down is a line of the whole file too.
@@ -258,12 +298,21 @@ The text is read from its start, token by token, and the first problem met is th
 2. The rules of this part. For a comment: `bad-marker`, `duplicate-marker`, `marker-in-statement`, `empty-up`, in this order. For the first token of a statement: `statement-after-irreversible` or `second-statement`, which never both fit.
 3. Rule 5 of [the rules for INSERT](#the-rules-for-insert).
 4. The rule on data after `FORMAT`.
+5. The rule on [session statements](#session-statements).
 
 So `second-statement` comes before `statement-after-values`, and `bad-marker` comes before rule 5b on a comment in the data after `VALUES`.
 
-There is one exception. When a format name has passed these checks, the rule on data after `FORMAT` looks ahead of the lexer at what follows the name. Its error comes before every other problem there, a lexical error or a marker included: `INSERT INTO t FORMAT CSV`, LF, `-- housemartin:down` is `insert-format-data` on line 2, and `INSERT INTO t FORMAT CSV -- housemartin:donw` is `insert-format-data` on line 1.
+For session statements this means:
 
-At the end of the text, the rules for INSERT check the last statement first. Then comes `missing-marker` or `empty-down`.
+- At the first token of a statement, `statement-after-irreversible`, `second-statement` and `statement-after-values` come before `session-statement`.
+- A lexical error in a token comes before a `session-statement` that the same token would show: `SET 'abc` is `unclosed-string`. A `session-statement` that an earlier token shows comes before a lexical error in a later one: `USE 'abc`, `SET ROLE 'abc` and `CREATE TEMPORARY 'abc` are `session-statement`.
+- A comment stands before the token after it, so `bad-marker` and `marker-in-statement` come before a `session-statement` that a later token would show: `SET /* housemartin:x */ a = 1` is `bad-marker`.
+
+The three rules on where a statement may stand are met at the first token of a statement, whatever that statement is. A `SET` or a `CREATE` shows what it is only at a later token. With the session rule after them, all three forms give the same error for the same mistake: a `USE` and a `SET` after `-- housemartin:irreversible` are both `statement-after-irreversible`. A session statement never fits at one token together with rule 5b or with the rule on data after `FORMAT`, because both need the word `INSERT` earlier in the same statement, and only the words `SET`, `DEFAULT`, `CREATE`, `OR` and `REPLACE` can stand before the token that shows a session statement.
+
+There is one exception to the order of the five steps. When a format name has passed these checks, the rule on data after `FORMAT` looks ahead of the lexer at what follows the name. Its error comes before every other problem there, a lexical error or a marker included: `INSERT INTO t FORMAT CSV`, LF, `-- housemartin:down` is `insert-format-data` on line 2, and `INSERT INTO t FORMAT CSV -- housemartin:donw` is `insert-format-data` on line 1.
+
+At the end of the text, the rules for INSERT check the last statement first, then the rule on session statements. Then comes `missing-marker` or `empty-down`. So a text with no marker that ends in `SET` is `session-statement`.
 
 ## The settings file
 
@@ -553,6 +602,7 @@ Each error has a stable kind name. A program that must tell errors apart uses th
 | `insert-format-data` | In a statement with the word `INSERT`, a later `FORMAT` is followed neither by `(` nor by a name and then the end of the statement | `file`, `line` |
 | `statement-after-values` | A statement follows an INSERT that holds data after `VALUES`, in the same section | `file`, `line` (the first token of the statement that follows) |
 | `semicolon-in-values` | In the data after `VALUES`, a `;` other than the one that ends the statement: in a string, a quoted name, a comment or a heredoc, or a semicolon token at depth 1 or more | `file`, `line` |
+| `session-statement` | A statement starts with `USE`, with `SET` other than `SET DEFAULT ROLE`, or with `CREATE TEMPORARY` or `CREATE OR REPLACE TEMPORARY` | `file`, `line` (the first token of the statement) |
 | `missing-marker` | The text has no marker | `file`, `line` (the last line of the text) |
 | `bad-marker` | A comment holds `housemartin:` and is not a marker alone on its line | `file`, `line` |
 | `duplicate-marker` | A marker follows another marker | `file`, `line` (the second marker) |

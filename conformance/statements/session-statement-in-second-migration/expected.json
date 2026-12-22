@@ -1,0 +1,7 @@
+{
+  "error": {
+    "kind": "session-statement",
+    "file": "0002_b.sql",
+    "line": 2
+  }
+}

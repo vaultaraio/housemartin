@@ -1,0 +1,3 @@
+SET DEFAULT ROLE;
+-- housemartin:down
+SET DEFAULT ROLE

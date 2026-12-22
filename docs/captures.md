@@ -6,7 +6,7 @@ What a real ClickHouse server did with the SQL texts behind the rules in [The st
 
 A *probe* is one SQL text that was sent to the server. [probes.json](../conformance/captures/probes.json) holds the SQL of each one, and [answers.json](../conformance/captures/answers.json) holds what the server answered. [The conformance README](../conformance/README.md#the-captures) describes both files and how to capture again. A test checks the splitter against every probe, without a server.
 
-- Every fact here comes from ClickHouse 27.1.1.785, captured on 21 December 2026.
+- Every fact here comes from ClickHouse 27.1.1.785, captured on 22 December 2026.
 - In the name of a probe, `*` stands for any text, and `{a,b}` for `a` or `b`. So `heredoc-{tag,digit-tag}*` is every probe whose name starts with `heredoc-tag` or `heredoc-digit-tag`.
 - "200" is the HTTP status of success. "Code 62" is the error code of the server, which is a syntax error. The other codes are named where they come up.
 - "Stored" names the rows that the tables held afterward. "Ignored" means that the server answered 200 and gave no sign that it left out a part of the text.
@@ -365,3 +365,21 @@ A column type whose reader was not captured can read the data otherwise too. [Ru
 | `('\X'), ('), ('b')` | Code 62. `\X` is no escape, so the string ends where the splitter ends it | `values-uppercase-escape-does-not-swallow` |
 | A heredoc that fills a row, and a `--` comment after a word, in a `Dynamic` column | Code 62 | `dynamic-heredoc-fills-row`, `dynamic-dash-comment-after-word` |
 | The text of `values-block-comment-nested` after `SETTINGS VALUES` | Code 62 | `insert-settings-values-as-name` |
+
+## Session statements
+
+Rules: [Session statements](format.md#session-statements).
+
+Each probe here is one request with no session. One request cannot show that a statement has no effect on the next request, and [Session statements](format.md#session-statements) names the source of that fact for each form.
+
+| The text | What the server did | Probes |
+| --- | --- | --- |
+| `USE system`, also in lowercase and after a block comment or a line comment | 200 | `session-use`, `session-use-{lowercase,after-block-comment,after-line-comment}` |
+| `SET max_threads = 1`, also in lowercase, and `SET ROLE DEFAULT` | 200 | `session-set`, `session-set-lowercase`, `session-set-role` |
+| `SET DEFAULT` with nothing after it | Code 115, an unknown setting `DEFAULT` | `session-set-default-without-role` |
+| `SET DEFAULT ROLE` with a quoted name in place of `DEFAULT` or of `ROLE` | Code 62 | `session-set-quoted-default`, `session-set-default-quoted-role` |
+| `CREATE TEMPORARY TABLE`, also in lowercase and with a comment between the words, and `CREATE OR REPLACE TEMPORARY TABLE` | 200 | `session-create-temporary-table`, `session-create-temporary-table-{lowercase,comment-between-words}`, `session-create-or-replace-temporary-table` |
+| `SET DEFAULT ROLE NONE TO` a user that does not exist, also in lowercase and with white space and comments between the words | Read the statement and answered code 192, an unknown user | `session-set-default-role`, `session-set-default-role-{lowercase,white-space-and-comments}` |
+| `use`, `set` and `temporary` as names of columns and aliases | 200, with the three values | `session-words-as-names` |
+| The words in a string and in a comment | 200, with the text of the string | `session-words-in-string-and-comment` |
+| `USE` or `TEMPORARY` in backticks where the keyword stands | Code 62 | `session-quoted-use`, `session-create-quoted-temporary` |

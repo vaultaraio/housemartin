@@ -1,0 +1,16 @@
+{
+  "ok": {
+    "migrations": [
+      {
+        "file": "0001_a.sql",
+        "up": [
+          "CREATE",
+          "TEMPORARY TABLE a (id UInt64)",
+          "CREATE OR REPLACE",
+          "TEMPORARY TABLE b (id UInt64)"
+        ],
+        "down": "irreversible"
+      }
+    ]
+  }
+}

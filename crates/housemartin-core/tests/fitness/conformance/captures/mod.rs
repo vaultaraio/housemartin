@@ -76,6 +76,7 @@ fn is_deliberate_refusal(error: &SourceError) -> bool {
                 | TextProblem::AmbiguousNumberEnd
                 | TextProblem::StatementAfterValues
                 | TextProblem::SemicolonInValues
+                | TextProblem::SessionStatement { .. }
                 | TextProblem::InsertFormatData,
             ..
         }

@@ -16,7 +16,7 @@ mod plan;
 mod settings;
 mod source;
 
-pub use error::{SourceError, TextProblem};
+pub use error::{SessionStatementForm, SourceError, TextProblem};
 pub use ledger::{
     Applied, AttemptStatement, LedgerError, LedgerRow, LedgerState, MigrationState, StatementState,
 };

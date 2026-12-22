@@ -152,6 +152,18 @@ impl SourceError {
     }
 }
 
+/// The first words of a session statement, which acts on a session alone. The runner uses no
+/// session, so the format refuses such a statement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SessionStatementForm {
+    /// The statement starts with `USE`.
+    Use,
+    /// The statement starts with `SET`, and not with `SET DEFAULT ROLE`.
+    Set,
+    /// The statement starts with `CREATE TEMPORARY` or with `CREATE OR REPLACE TEMPORARY`.
+    CreateTemporary,
+}
+
 /// What is wrong in the text of a migration, and which line [`SourceError::BadText`] gives for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TextProblem {
@@ -189,6 +201,12 @@ pub enum TextProblem {
     /// line is where the comment, name, heredoc or string that holds the semicolon starts, or that
     /// of the semicolon itself.
     SemicolonInValues,
+    /// A statement acts on a session alone, so it would do nothing for the statements after it.
+    /// The line is that of the first token of the statement.
+    SessionStatement {
+        /// Which first words the statement has.
+        form: SessionStatementForm,
+    },
     /// A migration has no marker line, so its text does not say where the up ends or that there is
     /// no down. The line is the last one of the text, where a marker would be written.
     MissingMarker,
@@ -224,6 +242,7 @@ impl TextProblem {
             Self::InsertFormatData => "insert-format-data",
             Self::StatementAfterValues => "statement-after-values",
             Self::SemicolonInValues => "semicolon-in-values",
+            Self::SessionStatement { .. } => "session-statement",
             Self::MissingMarker => "missing-marker",
             Self::BadMarker => "bad-marker",
             Self::DuplicateMarker => "duplicate-marker",
@@ -266,6 +285,25 @@ impl TextProblem {
             Self::SemicolonInValues => format!(
                 "has a semicolon in the data after VALUES on line {line} that does not end the statement; write a semicolon inside a value as `\\x3B` in a string with `'`, put a comment that holds one before the INSERT, and close every bracket before the semicolon that ends the statement"
             ),
+            Self::SessionStatement { form } => {
+                let (statement, instead) = match form {
+                    SessionStatementForm::Use => (
+                        "a USE statement",
+                        "name each table with its database, as in `db.trades`",
+                    ),
+                    SessionStatementForm::Set => (
+                        "a SET statement",
+                        "put a setting in a SETTINGS clause on the statement that needs it; of the statements that start with SET, only SET DEFAULT ROLE is allowed",
+                    ),
+                    SessionStatementForm::CreateTemporary => (
+                        "a CREATE TEMPORARY statement",
+                        "make a plain table in place of the temporary one, and drop it when it is no longer needed",
+                    ),
+                };
+                format!(
+                    "has {statement} on line {line}, which would do nothing for the statements after it, because each statement is sent in a request of its own with no session; {instead}"
+                )
+            }
             Self::MissingMarker => format!(
                 "ends on line {line} without a marker; after the semicolon of the last up statement, add the line `-- housemartin:down` and the statements that undo the up, or the line `-- housemartin:irreversible`"
             ),
