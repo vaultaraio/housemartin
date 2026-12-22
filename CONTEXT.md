@@ -63,6 +63,7 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 **Stored down** — the statements of a down as an `applied` or `adopted` row holds them.
 **Partly applied** — said of a pending migration with a statement of its attempt done or waiting for a person. The target may hold part of its up.
 **Partly reverted** — said of an applied migration with a statement of its attempt done or waiting for a person. The target may hold part of its down.
+**Ahead** — said of a target that holds applied migrations with no file in the source, each with a version above the highest version in the source.
 **Adopt** — recording migrations as applied without running them, for a target that already holds their result. _Avoid_: stamp, baseline.
 **Disposable** — said of a target whose data may be destroyed. Only a disposable target can be rebuilt.
 **Drift** — the source, the ledger and the target's real schema no longer agree. _Avoid_: mismatch.
