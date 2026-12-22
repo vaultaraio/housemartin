@@ -1,0 +1,6 @@
+{
+  "rows": [
+    { "seq": 2, "kind": "started", "format": 1, "version": 1, "name": "create_trades", "section": "up", "position": 1, "text": "CREATE TABLE trades (id UInt64) ENGINE = MergeTree ORDER BY id" },
+    { "seq": 3, "kind": "finished", "format": 1, "version": 1, "name": "create_trades", "section": "up", "position": 1 }
+  ]
+}

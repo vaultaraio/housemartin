@@ -1,0 +1,5 @@
+{
+  "rows": [
+    { "seq": 1, "kind": "reverted", "format": 1, "version": 1, "name": "create_trades" }
+  ]
+}

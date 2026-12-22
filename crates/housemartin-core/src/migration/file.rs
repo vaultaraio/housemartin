@@ -11,6 +11,11 @@ use crate::error::SourceError;
 pub struct Version(NonZeroU64);
 
 impl Version {
+    /// A number as a version. `None` for 0, which no migration has.
+    pub(crate) fn new(value: u64) -> Option<Self> {
+        NonZeroU64::new(value).map(Self)
+    }
+
     /// The version as a number. It is never 0.
     #[must_use]
     pub fn get(self) -> u64 {
@@ -43,11 +48,9 @@ pub(super) fn read_file_name(file_name: &str) -> Result<(Version, &str), SourceE
     let value: u64 = digits.parse().map_err(|_| SourceError::VersionTooLarge {
         file: file_name.to_string(),
     })?;
-    let version = NonZeroU64::new(value)
-        .map(Version)
-        .ok_or_else(|| SourceError::VersionZero {
-            file: file_name.to_string(),
-        })?;
+    let version = Version::new(value).ok_or_else(|| SourceError::VersionZero {
+        file: file_name.to_string(),
+    })?;
     Ok((version, name))
 }
 

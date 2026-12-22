@@ -1,0 +1,17 @@
+{
+  "ok": {
+    "migrations": [
+      {
+        "version": 1,
+        "name": "create_trades",
+        "applied": {
+          "checksum": "e16d9d9a394c8970d7fca9c84868c5967a69f54d614e165e7663e815ed9a9f94",
+          "down": []
+        },
+        "partly_applied": false,
+        "partly_reverted": false,
+        "attempt": []
+      }
+    ]
+  }
+}

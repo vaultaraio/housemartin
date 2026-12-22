@@ -1,0 +1,27 @@
+{
+  "ok": {
+    "migrations": [
+      {
+        "version": 1,
+        "name": "add_columns",
+        "applied": null,
+        "partly_applied": true,
+        "partly_reverted": false,
+        "attempt": [
+          {
+            "section": "up",
+            "position": 2,
+            "state": "waiting-for-a-person",
+            "text": "ALTER TABLE trades ADD COLUMN note String"
+          },
+          {
+            "section": "up",
+            "position": 10,
+            "state": "waiting-for-a-person",
+            "text": "ALTER TABLE trades ADD COLUMN venue String"
+          }
+        ]
+      }
+    ]
+  }
+}

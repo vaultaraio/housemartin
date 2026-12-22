@@ -1,11 +1,11 @@
 //! The errors that a case or a probe expects, with the details of each, and the list of every
 //! error kind of the format.
 
-use housemartin_core::{SourceError, TextProblem};
+use housemartin_core::{LedgerError, SourceError, TextProblem};
 use serde::Deserialize;
 
 /// Every error kind of the format. Each one needs at least one case.
-pub(super) const KINDS: [&str; 31] = [
+pub(super) const KINDS: [&str; 36] = [
     "settings-not-toml",
     "unknown-setting",
     "setting-wrong-type",
@@ -37,6 +37,11 @@ pub(super) const KINDS: [&str; 31] = [
     "second-statement",
     "duplicate-version",
     "version-gap",
+    "sequence-number-gap",
+    "duplicate-sequence-number",
+    "unknown-row-format",
+    "unknown-row-kind",
+    "bad-row",
 ];
 
 /// An error as the JSON of a case or a probe names it: its kind, and the details beside it. There
@@ -87,6 +92,20 @@ pub(super) enum ExpectedError {
         kind: String,
         missing: u64,
     },
+    Row {
+        kind: String,
+        seq: u64,
+    },
+    RowNumber {
+        kind: String,
+        seq: u64,
+        value: u64,
+    },
+    RowText {
+        kind: String,
+        seq: u64,
+        value: String,
+    },
     NoDetails {
         kind: String,
     },
@@ -104,6 +123,9 @@ impl ExpectedError {
             | Self::Text { kind, .. }
             | Self::Duplicate { kind, .. }
             | Self::Gap { kind, .. }
+            | Self::Row { kind, .. }
+            | Self::RowNumber { kind, .. }
+            | Self::RowText { kind, .. }
             | Self::NoDetails { kind } => kind,
         }
     }
@@ -129,6 +151,9 @@ impl ExpectedError {
                 shown
             }
             Self::Gap { missing, .. } => vec![missing.to_string()],
+            Self::Row { seq, .. } => vec![seq.to_string()],
+            Self::RowNumber { seq, value, .. } => vec![seq.to_string(), value.to_string()],
+            Self::RowText { seq, value, .. } => vec![seq.to_string(), value.clone()],
             Self::NoDetails { .. } => Vec::new(),
         }
     }
@@ -191,6 +216,33 @@ impl From<&SourceError> for ExpectedError {
                 files,
             },
             SourceError::VersionGap { missing } => Self::Gap { kind, missing },
+        }
+    }
+}
+
+impl From<&LedgerError> for ExpectedError {
+    fn from(error: &LedgerError) -> Self {
+        let kind = error.kind().to_string();
+        match error.clone() {
+            LedgerError::SequenceNumberGap { missing } => Self::Gap { kind, missing },
+            LedgerError::DuplicateSequenceNumber {
+                sequence_number: seq,
+            }
+            | LedgerError::BadRow {
+                sequence_number: seq,
+            } => Self::Row { kind, seq },
+            LedgerError::UnknownRowFormat {
+                sequence_number: seq,
+                value,
+            } => Self::RowNumber {
+                kind,
+                seq,
+                value: u64::from(value),
+            },
+            LedgerError::UnknownRowKind {
+                sequence_number: seq,
+                value,
+            } => Self::RowText { kind, seq, value },
         }
     }
 }

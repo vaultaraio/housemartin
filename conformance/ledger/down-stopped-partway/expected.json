@@ -1,0 +1,33 @@
+{
+  "ok": {
+    "migrations": [
+      {
+        "version": 1,
+        "name": "create_trades",
+        "applied": {
+          "checksum": "e16d9d9a394c8970d7fca9c84868c5967a69f54d614e165e7663e815ed9a9f94",
+          "down": [
+            "ALTER TABLE trades DROP COLUMN note",
+            "DROP TABLE trades"
+          ]
+        },
+        "partly_applied": false,
+        "partly_reverted": true,
+        "attempt": [
+          {
+            "section": "down",
+            "position": 1,
+            "state": "done",
+            "text": "ALTER TABLE trades DROP COLUMN note"
+          },
+          {
+            "section": "down",
+            "position": 2,
+            "state": "waiting-for-a-person",
+            "text": "DROP TABLE trades"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -19,14 +19,20 @@ conformance/
     <case-name>/
       source/        the files of the source
       expected.json  the statements of the up and of the down of each migration, or the error
+  ledger/            cases for reading the rows of a ledger
+    <case-name>/
+      ledger.json    the rows of the ledger
+      expected.json  the state of the ledger, or the error
   captures/          what a real server did with SQL texts
     probes.json      the SQL that was tried, and what the splitter must do with it
     answers.json     the server's answers, with its version and the date
 ```
 
-A case is one folder. Nothing else may sit in `conformance/` or in a case folder, and nothing but the two files may sit in `captures/`. The Rust test fails on a stray file, such as a `.DS_Store` that Finder writes, and names it. That is on purpose: a case that is not read is a case that does not protect anyone.
+A case is one folder. Nothing else may sit in `conformance/` or in a case folder, and nothing but the two files may sit in `captures/`. A case folder in `ledger/` holds exactly `ledger.json` and `expected.json`. The Rust test fails on a stray file, such as a `.DS_Store` that Finder writes, and names it. That is on purpose: a case that is not read is a case that does not protect anyone.
 
 ## The input of a case
+
+This holds for the cases in `read/`, `checksum/` and `statements/`. The input of a case in `ledger/` is [its rows](#the-input-of-a-case-in-ledger).
 
 The input is the set of every file under `source/`, each with its name and its bytes.
 
@@ -124,6 +130,65 @@ Each value was confirmed by running `openssl dgst -sha256` on the same text.
 
 An INSERT with data after `VALUES` is the last statement of its section in a case that is accepted, because no statement may follow it in that section. So a case with several such INSERTs, such as `insert-values`, has one migration file for each of them.
 
+## The input of a case in `ledger/`
+
+`ledger.json` holds one JSON object with the key `rows`, a list of rows. An empty ledger is `{ "rows": [] }`.
+
+```json
+{
+  "rows": [
+    { "seq": 1, "kind": "started", "format": 1, "version": 1, "name": "create_trades", "section": "up", "position": 1, "text": "CREATE TABLE trades (id UInt64) ENGINE = MergeTree ORDER BY id" },
+    { "seq": 2, "kind": "refused", "format": 1, "version": 1, "name": "create_trades", "section": "up", "position": 1 }
+  ]
+}
+```
+
+The keys of a row are the names of the [columns that a rule reads](../docs/format.md#what-is-read): `seq`, `kind`, `format`, `version`, `name`, `section`, `position`, `text`, `checksum`, `down` and `ran`, and no other. `seq`, `format`, `version` and `position` hold JSON numbers, `down` holds a list of strings, `ran` holds `true` or `false`, and the other keys hold strings. A key that is absent holds the default of its type, as an unused column does in the table: 0, the empty string, the empty list or `false`. This holds for every key, `seq`, `kind` and `format` included.
+
+Give the implementation the rows twice, once in the order of the file and once in reverse. Both must give the expected result.
+
+## The expected result of a case in `ledger/`
+
+`expected.json` holds one JSON object with one key, as in `read/`. `ok` means the ledger is accepted. Its value lists the migrations of [the state](../docs/format.md#the-state-of-a-ledger) in ascending order of version:
+
+```json
+{
+  "ok": {
+    "migrations": [
+      {
+        "version": 1,
+        "name": "create_trades",
+        "applied": null,
+        "partly_applied": false,
+        "partly_reverted": false,
+        "attempt": [
+          {
+            "section": "up",
+            "position": 1,
+            "state": "to-send-again",
+            "text": "CREATE TABLE trades (id UInt64) ENGINE = MergeTree ORDER BY id"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+- `applied` is `null` for a pending migration. For an applied one it is `{ "checksum": "...", "down": ["DROP TABLE trades"] }`, with `"down": []` when the migration is irreversible.
+- `partly_applied` and `partly_reverted` are `true` or `false`. At most one of them is `true`, because a migration is either pending or applied.
+- `attempt` lists the statements of the attempt, the up before the down and each by position. It is `[]` when the attempt holds no statement.
+- `state` is `done`, `to-send-again` or `waiting-for-a-person`.
+- `text` is `null` when the statement has no text.
+
+Every key is written in every case.
+
+`error` means the ledger is refused. Its value holds `kind` and the details of that kind, which are in the format document:
+
+```json
+{ "error": { "kind": "bad-row", "seq": 3 } }
+```
+
 ## The captures
 
 `captures/` holds the evidence for the rules on statements. No document states how a server reads every text, and a rule without evidence is only a guess. So each rule that depends on how a server reads a text has probes: SQL texts that were sent to a real server, each with its answer. [docs/captures.md](../docs/captures.md) names the probes behind each rule and says what the server did.
@@ -185,6 +250,14 @@ The command makes a scratch database named `housemartin_capture`, refuses to run
 - Do not read all the tokens first and check the rules afterward: a check of one token can come before a lexical error in the next.
 - Find a marker with the lexer, not by looking for a line of text: the same line inside a string, a quoted name or a heredoc is no marker. A comment that holds `housemartin:` anywhere, in any ASCII letter case, and is not exactly a marker alone on its line is an error. Never ignore it. Fold only ASCII letters here too: the case `comment-name-long-s` holds the name with a long s `ſ`, and that comment is accepted.
 - `character` in an `unexpected-character` error is a code point, not a UTF-16 code unit. The case `unexpected-character-supplementary` holds one above U+FFFF.
+- In a ledger, `seq` and `version` are unsigned 64-bit whole numbers, like the version of a source.
+- Sort the rows of a ledger yourself, by number and never as text, where 10 would come before 2. The result must not depend on the order in which the rows were given. Put the migrations of the state and the statements of an attempt in order by number too.
+- Look for a repeated sequence number before you check the rows that have it.
+- Check only the columns that a kind uses. A column that it does not use may hold anything.
+- Check the checksum of a row character by character. A lenient hexadecimal parser accepts a `+`, white space or uppercase letters, and a test for a digit may accept a digit that is not ASCII.
+- The latest row of a statement decides its state, whatever came before it. A `started` row after a `resolved` row makes the statement wait for a person again, and a second `resolved` row replaces the first.
+- The checksum and the stored down of an applied migration are those of its latest `applied` or `adopted` row, also when no `reverted` row stands between that row and an earlier one.
+- Only a `started` row of the attempt gives a statement its text. A text on a row of another kind is not read, and a `started` row from before the attempt gives none.
 - The probes in `captures/probes.json` are test data for a port too: `splitter` is the expected result for each `sql` once the two lines are added, as [the test of the captures](#the-test-of-the-captures) says.
 
 The rules for statements are in [the format document](../docs/format.md#the-statements-of-a-migration), and they are not repeated here.
@@ -192,6 +265,8 @@ The rules for statements are in [the format document](../docs/format.md#the-stat
 ## Writing a case
 
 - Name the folder for the rule it shows, in lowercase words joined with hyphens.
+- In a case in `ledger/`, write one row on one line, with only the keys that matter to it. In a case that is refused, everything except the problem that the case names must hold, so that it cannot pass for another reason. End each of the two files with one line feed.
+- Work out `expected.json` by hand from the format document, never by running the code under test.
 - A migration file in a case in `read/` holds plain ASCII SQL with LF line endings, such as `SELECT 1;`, with a different number in each file, unless the case is about the text. The core decodes every migration file as UTF-8 and hashes its text, so the bytes matter. The files of a case in `checksum/` hold the bytes that their rule needs, and may hold the same text.
 - The files under `source/` keep their bytes exactly. `.gitattributes` stops git from converting line endings there, and the commit hooks that fix whitespace skip them. Write such a file with a tool that writes bytes, such as `printf`, and not with an editor.
 - The format refuses a file with no [marker](../docs/format.md#the-sections-of-a-migration). So a migration file needs one wherever an implementation reads it to its end: in every accepted case, and in a refused case whose problem is found only after that file, such as `order-lowest-duplicate` in `read/`. Where the case is not about the down, write the line `-- housemartin:irreversible` after the last semicolon.
@@ -202,4 +277,4 @@ The rules for statements are in [the format document](../docs/format.md#the-stat
 
 ## The Rust test
 
-`crates/housemartin-core/tests/fitness/conformance/` runs every case in `read/`, in `checksum/` and in `statements/`. It also fails if a case is malformed, if a case in `checksum/` or in `statements/` lists no migration, if an error kind has no case, or if `expected.json` holds a field it does not know. The test in its `captures` folder checks the splitter against `captures/`.
+`crates/housemartin-core/tests/fitness/conformance/` runs every case in `read/`, in `checksum/`, in `statements/` and in `ledger/`, each ledger twice: with the rows in the order of the file and in reverse. It also fails if a case is malformed, if a case in `checksum/` or in `statements/` lists no migration, if an error kind has no case, or if `expected.json` or `ledger.json` holds a field it does not know. The test in its `captures` folder checks the splitter against `captures/`.

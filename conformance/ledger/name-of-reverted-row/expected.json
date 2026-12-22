@@ -1,0 +1,14 @@
+{
+  "ok": {
+    "migrations": [
+      {
+        "version": 1,
+        "name": "drop_trades",
+        "applied": null,
+        "partly_applied": false,
+        "partly_reverted": false,
+        "attempt": []
+      }
+    ]
+  }
+}
