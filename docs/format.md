@@ -2,9 +2,9 @@
 
 Format version 1, a draft that may change until the first release.
 
-This document says what a source is and how an implementation reads it. A source is the set of migrations and the settings that the tool is given. Every implementation, in Rust or in another language, follows these rules, and the cases in [the conformance suite](../conformance/README.md) check them. A change to a rule changes this document and its cases in the same pull request.
+This document says what a source is and how an implementation reads it, and what the ledger holds and how it is read. A source is the set of migrations and the settings that the tool is given. The ledger is the table in the target where the tool records what it did. Every implementation, in Rust or in another language, follows these rules, and the cases in [the conformance suite](../conformance/README.md) check them. A change to a rule changes this document and its cases in the same pull request.
 
-This version covers reading a source and its settings, and the text, the checksum, the sections and the statements of each migration. The ledger is not here yet.
+This version covers reading a source and its settings, the text, the checksum, the sections and the statements of each migration, and reading the rows of [the ledger](#the-ledger). Creating and writing the table on a server, the runner and the commands are not built yet.
 
 ## What an implementation is given
 
@@ -23,7 +23,7 @@ It returns the settings and the migrations, or one error.
 - The settings are the four values in [the settings file](#the-settings-file), with the defaults where the file or a key is absent.
 - The migrations are in ascending order of version. Each has a version, a name, a file name, its bytes, its checksum, the statements of its up, and either the statements of its down or the fact that it is irreversible. The statements are in the order they stand in the file. The bytes are the bytes of the file, unchanged.
 - A source with no migration files is valid. Its list of migrations is empty, with either numbering.
-- The error is the first problem found, in the order of checks below. It has a kind and details. The text of the message is for people and is not part of the format.
+- The error is the first problem found, in [the order of checks of a source](#order-of-checks-of-a-source). It has a kind and details. The text of the message is for people and is not part of the format.
 
 ## File names
 
@@ -284,7 +284,121 @@ The settings file is UTF-8 text in TOML, as TOML 1.1.0 defines it. A file that i
 - A `ledger_database` string that breaks its rule is refused with `bad-ledger-database`. Only ASCII counts as a letter or a digit, there is no limit on the length, and `_ledger` is valid.
 - `one_statement_per_migration` turns on the one-statement rule, which is in [The sections of a migration](#the-sections-of-a-migration).
 
-## Order of checks
+## The ledger
+
+The ledger is one table in the target where the tool records what it did to the target. Each row is one event, and no row is ever changed or deleted ([record 0034](adr/0034-the-ledger-is-one-table-of-events.md)). No column says whether a migration is applied: an implementation reads the rows in order and works it out. This part says what the table holds and how its rows are read.
+
+### The table
+
+| Column | Type | Meaning |
+| --- | --- | --- |
+| `seq` | `UInt64` | The sequence number of the row: 1 for the first row, and 1 more for each row after it |
+| `at` | `DateTime64(3, 'UTC')`, default `now64(3)` | The server's clock when the row was written, for people only |
+| `kind` | `LowCardinality(String)` | What the row records, one of [the kinds of row](#the-kinds-of-row) |
+| `format` | `UInt16` | The format version that the row was written under |
+| `version` | `UInt64` | The migration's version, or 0 on a row about the target |
+| `name` | `String` | The migration's name |
+| `section` | `LowCardinality(String)` | `up` or `down`, on a row about a statement |
+| `position` | `UInt32` | The place of the statement in its section, counted from 1, and 0 on other rows |
+| `text` | `String` | The text of the statement, on a `started` row |
+| `checksum` | `String` | The migration's [checksum](#the-checksum), on an `applied` or `adopted` row |
+| `down` | `Array(String)` | The *stored down*: the statements of the down, on an `applied` or `adopted` row. It is empty when the migration is irreversible. |
+| `ran` | `Bool` | A person's answer on a `resolved` row: whether the statement ran |
+| `error_code` | `UInt32` | The server's error code on a `refused` or `unknown` row, or 0 if there is none |
+| `message` | `String` | The server's message on a `refused` or `unknown` row, and what the cleared lock said on an `unlocked` row |
+| `elapsed_ms` | `UInt32` | How long the statement took in milliseconds, as the runner measured it, on a row that gives its outcome |
+| `user` | `LowCardinality(String)`, default `currentUser()` | The database user |
+| `build` | `LowCardinality(String)` | [The build](adr/0049-where-the-build-and-the-label-come-from.md): the text that names the program that ran the command |
+| `label` | `String` | The text that the caller passed for the run |
+
+The engine is `MergeTree`. The table is sorted by `seq` alone and has no partition key ([record 0039](adr/0039-the-ledger-is-a-mergetree-table-written-one-row-at-a-time.md), [record 0041](adr/0041-the-columns-and-the-sort-order-of-the-ledger.md)). The format fixes the columns, the sort order and the meaning of each row, and not the variant of the engine, which follows the kind of target. A column that a kind does not use holds the default of its type: 0, an empty string, an empty list or `false`. No column is `Nullable`.
+
+The columns `at`, `error_code`, `message`, `elapsed_ms`, `user`, `build` and `label` are for people. No rule of the format reads them, and an implementation that reads a ledger need not take them.
+
+### The kinds of row
+
+A row is about a statement of a migration, about a migration as a whole, or about the target. Every row has `seq`, `at`, `kind`, `format`, `user`, `build` and `label`. The last column of the table lists what else each kind uses.
+
+| Kind | About | Written | Uses |
+| --- | --- | --- | --- |
+| `started` | a statement | Before the statement is sent | `version`, `name`, `section`, `position`, `text` |
+| `finished` | a statement | When the server answers the statement [with no error](adr/0045-three-request-settings-go-with-every-statement.md) | `version`, `name`, `section`, `position`, `elapsed_ms` |
+| `refused` | a statement | When the statement failed with an error on the refused list, which proves that it never started. [The list has no entry yet](adr/0046-the-refused-list-starts-empty.md), so every failure is `unknown` | `version`, `name`, `section`, `position`, `error_code`, `message`, `elapsed_ms` |
+| `unknown` | a statement | After any other failure, a lost connection included | `version`, `name`, `section`, `position`, `error_code`, `message`, `elapsed_ms` |
+| `resolved` | a statement | When a person says whether the statement ran | `version`, `name`, `section`, `position`, `ran` |
+| `applied` | a migration | After the last statement of the up finished | `version`, `name`, `checksum`, `down` |
+| `reverted` | a migration | After the last statement of the stored down finished | `version`, `name` |
+| `adopted` | a migration | When a migration is adopted, without running it | `version`, `name`, `checksum`, `down` |
+| `unlocked` | the target | When a person clears the lock | `version` (which is 0), `message` |
+
+[Record 0035](adr/0035-a-statement-leaves-a-row-before-it-is-sent-and-a-row-for-its-outcome.md) has the rows of a statement, [record 0036](adr/0036-a-row-marks-a-migration-as-applied-and-holds-its-down.md) those of a migration and [record 0040](adr/0040-the-ledger-also-records-what-was-done-to-the-target.md) those of the target.
+
+### What is read
+
+An implementation is given the rows of a ledger, each with the eleven columns that a rule reads: `seq`, `kind`, `format`, `version`, `name`, `section`, `position`, `text`, `checksum`, `down` and `ran`. The rows may be given in any order, and the order does not change the result. The implementation puts them in ascending order of `seq` itself, comparing the numbers as numbers.
+
+It returns [the state](#the-state-of-a-ledger) or one error.
+
+### The checks of a ledger
+
+The implementation takes the sequence numbers that occur, in ascending order. For each number it makes these five checks in this order. The first check that fails is the error, and reading stops. So a ledger gives one error, the first in a fixed order.
+
+1. **The number is the expected one.** The expected number is 1 for the lowest number, and 1 more than the number before for each later one. If it differs, the error is `sequence-number-gap`, and `missing` is the expected number. So rows 1, 2 and 4 are missing 3, rows 2 and 3 are missing 1, and rows 0 and 1 are missing 1, because the first row is not 1.
+2. **The number occurs once.** If two or more rows have it, the error is `duplicate-sequence-number`, and `seq` is the number. This comes before the checks of either of those rows, because two rows with one number have no order between them. Check 1 comes first, so rows 1, 3 and 3 give `sequence-number-gap`.
+3. **The format version is 1.** Otherwise the error is `unknown-row-format`, and `value` is the number in the row.
+4. **The kind is one of the nine**, compared exactly, letter case included. Otherwise the error is `unknown-row-kind`, and `value` is the text in the row.
+5. **The row fits its kind**, as the table below says. Otherwise the error is `bad-row`. It names no column, because a row can break several rules at once.
+
+The errors of checks 3 to 5 have the sequence number of the row as `seq`. A newer version of the format may add a kind, so a row that gives `unknown-row-format` or `unknown-row-kind` may be a valid row that a newer build wrote ([record 0042](adr/0042-the-ledger-is-created-on-first-use.md)).
+
+A row *fits* its kind when the columns that the kind uses hold what this table asks:
+
+| Kind | What must hold |
+| --- | --- |
+| `started` | `version` is at least 1, `section` is exactly `up` or `down`, `position` is at least 1, and `text` is not empty |
+| `finished`, `refused`, `unknown`, `resolved` | `version` is at least 1, `section` is exactly `up` or `down`, and `position` is at least 1 |
+| `applied`, `adopted` | `version` is at least 1, `checksum` is exactly 64 characters, each `0` to `9` or `a` to `f`, and no statement in `down` is empty. An empty list is allowed. |
+| `reverted` | `version` is at least 1 |
+| `unlocked` | `version` is 0 |
+
+A column that the table does not name for a kind is not checked for that kind, whatever it holds. The `name` is never checked. *Empty* means no characters at all, so a text of white space is not empty.
+
+### The state of a ledger
+
+The *state* is what the rows say when they are read in order of `seq`.
+
+- A migration is in the state when at least one row about a statement or about a migration has its version. The migrations are in ascending order of version.
+- Its **name** is the `name` of its latest row, whatever the kind of that row.
+- It is **applied** when the latest of its `applied`, `adopted` and `reverted` rows is `applied` or `adopted`. Otherwise it is **pending**, also when it has none of the three.
+- When it is applied, the state holds the `checksum` and the stored down of that latest `applied` or `adopted` row.
+- Its **attempt** is the rows of its statements after its latest `applied`, `adopted` or `reverted` row. With none of the three, it is all the rows of its statements.
+- A **statement** of the attempt is named by its section and its position. Position 1 of the up and position 1 of the down are two statements. The statements are listed with the up before the down, and by ascending position inside each.
+- The **state of a statement** is given by its latest row in the attempt, whichever kinds came before it:
+
+| Latest row | State of the statement |
+| --- | --- |
+| `finished`, or `resolved` with `ran` true | done |
+| `refused`, or `resolved` with `ran` false | to send again |
+| `unknown`, or `started` | waiting for a person |
+
+- The **text of a statement** is the `text` of its latest `started` row in the attempt. It is absent when the attempt holds no `started` row for it. A `started` row from before the attempt does not count.
+- A migration has **stopped partway** while at least one statement of its attempt, of either section, is done or waiting for a person. It is then **partly applied** if it is pending, and **partly reverted** if it is applied. A statement to send again does not count ([record 0037](adr/0037-a-migration-that-stopped-partway.md)).
+- An `unlocked` row changes no migration. Version 0 is never a migration.
+
+Nothing else is checked when a ledger is read. A `reverted` row for a migration that was never applied, a gap in the positions and a `finished` row with no `started` row before it are all accepted.
+
+As an example, take these rows, all with `format` 1, `version` 1, the name `create_trades` and the section `up`:
+
+| `seq` | `kind` | `position` | `text` |
+| --- | --- | --- | --- |
+| 1 | `started` | 1 | `CREATE TABLE trades (id UInt64) ENGINE = MergeTree ORDER BY id` |
+| 2 | `finished` | 1 | |
+| 3 | `started` | 2 | `ALTER TABLE trades ADD COLUMN note String` |
+| 4 | `unknown` | 2 | |
+
+Migration 1, `create_trades`, is pending and partly applied. Its first statement is done and its second is waiting for a person, each with the text of its `started` row. A fifth row, `resolved` for position 2 with `ran` false, would make the second statement one to send again. The migration would stay partly applied, because the first statement is done.
+
+## Order of checks of a source
 
 An implementation reports the first problem it finds, in this order:
 
@@ -335,5 +449,10 @@ Each error has a stable kind name. A program that must tell errors apart uses th
 | `second-statement` | With `one_statement_per_migration = true`, the up or the down holds a second statement | `file`, `line` (the first token of the second statement) |
 | `duplicate-version` | Two or more migrations have the same version | `version`, `files` |
 | `version-gap` | With counter numbering, a version is missing | `missing` |
+| `sequence-number-gap` | A sequence number of the ledger is missing, or the first row is not 1 | `missing` |
+| `duplicate-sequence-number` | Two or more rows of the ledger have the same sequence number | `seq` |
+| `unknown-row-format` | A row of the ledger was written under a format version other than 1 | `seq`, `value` |
+| `unknown-row-kind` | A row of the ledger has a kind that is not one of the nine | `seq`, `value` |
+| `bad-row` | A row of the ledger does not fit its kind | `seq` |
 
-In the cases, a number is a JSON number, `file` and `files` hold file names as given, and `files` is in ascending byte order. `line` is a JSON number, counted as [What a statement is](#what-a-statement-is) says, and `character` is text such as `U+1680`.
+In the cases, a number is a JSON number, `file` and `files` hold file names as given, and `files` is in ascending byte order. `line` is a JSON number, counted as [What a statement is](#what-a-statement-is) says, and `character` is text such as `U+1680`. For a ledger, `seq` and `missing` are JSON numbers, and `value` is a number for `unknown-row-format` and text for `unknown-row-kind`.

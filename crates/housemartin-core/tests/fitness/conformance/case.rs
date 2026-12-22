@@ -1,5 +1,5 @@
-//! Reads the folders and the JSON files of the suite: the entries of a folder, the files of a case
-//! with its expected result, and one JSON file in the type that the caller asks for.
+//! Reads the folders and the JSON files of the suite: the entries of a folder, the files or the
+//! ledger of a case with its expected result, and one JSON file in the type that the caller asks for.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -106,4 +106,27 @@ pub(super) fn read_case<E: DeserializeOwned>(
     }
     let expected = expected.ok_or_else(|| Failure::new(folder, "the case has no expected.json"))?;
     Ok((files, expected))
+}
+
+/// The ledger of a case, and the result its `expected.json` asks for.
+pub(super) fn read_ledger_case<L: DeserializeOwned, E: DeserializeOwned>(
+    folder: &Path,
+) -> Result<(L, E), Failure> {
+    let mut ledger = None;
+    let mut expected = None;
+    for entry in entries(folder)? {
+        match (entry.name.as_str(), entry.is_folder) {
+            ("ledger.json", false) => ledger = Some(read_json(&entry.path)?),
+            ("expected.json", false) => expected = Some(read_json(&entry.path)?),
+            _ => {
+                return Err(Failure::new(
+                    &entry.path,
+                    "a case holds only ledger.json and expected.json",
+                ));
+            }
+        }
+    }
+    let ledger = ledger.ok_or_else(|| Failure::new(folder, "the case has no ledger.json"))?;
+    let expected = expected.ok_or_else(|| Failure::new(folder, "the case has no expected.json"))?;
+    Ok((ledger, expected))
 }

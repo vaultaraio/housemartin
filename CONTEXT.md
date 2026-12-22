@@ -43,8 +43,14 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 **Kind** — what a row records: `started`, `finished`, `refused`, `unknown` or `resolved` for a statement, `applied`, `reverted` or `adopted` for a migration, and `unlocked` for the target.
 **Sequence number** — the whole number that puts the rows of the ledger in order: 1 for the first row, and 1 more for each row after it. _Avoid_: id, offset.
 **Outcome** — the row that follows the `started` row of a statement: `finished`, `refused` or `unknown`.
-**Done** — said of a statement whose latest row is `finished`, or `resolved` with the answer that it ran.
-**Pending** — in the source, not yet applied to the target.
+**Fit** (of a row) — a row fits its kind when the columns that the kind uses hold what the format allows.
+**State** (of a ledger) — what its rows say when they are read in order, for each migration. No row stores it.
+**State** (of a statement) — what its latest row in the attempt says: done, to send again or waiting for a person.
+**Position** (of a statement) — the place of a statement in its section, counted from 1.
+**Done** — said of a statement whose latest row in the attempt is `finished`, or `resolved` with the answer that it ran.
+**To send again** — said of a statement whose latest row in the attempt is `refused`, or `resolved` with the answer that it did not run.
+**Waiting for a person** — the state of a statement that is unknown: its latest row in the attempt is `unknown`, or `started` with no row after it.
+**Pending** — in the source, not yet applied to the target. Also said of a migration of a ledger that is not applied: its latest `applied`, `adopted` or `reverted` row is `reverted`, or it has none of the three.
 **Applied** — said of a migration whose up finished, or that was adopted, and that was not reverted since. Its latest `applied`, `adopted` or `reverted` row in the ledger is `applied` or `adopted`.
 **Reverted** — applied, then undone by its down. The ledger keeps both events, and the migration is pending again. _Avoid_: rolled back, downgraded.
 **Failed** — recorded in the ledger as started and not finished. A failed statement is either refused or unknown. _Avoid_: dirty.
@@ -52,9 +58,11 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 **Refused list** — the list, in the format, of the failures that prove a statement never started.
 **Unknown** — failed, with nothing to prove that the statement did not run: an error that is not on the refused list, a lost connection, or no outcome on record. A person must resolve it.
 **Resolve** — a person's word on whether a statement ran, for a statement of a migration that stopped partway. Also the command that records it.
-**Attempt** — the rows of a migration's statements after its latest `applied`, `adopted` or `reverted` row.
-**Partly applied** — said of a pending migration with a statement of its attempt done or unknown. The target holds part of its up.
-**Partly reverted** — said of an applied migration with a statement of its attempt done or unknown. The target holds part of its down.
+**Attempt** — the rows of a migration's statements after its latest `applied`, `adopted` or `reverted` row. With none of the three, all the rows of its statements.
+**Stopped partway** — said of a migration with a statement of its attempt done or waiting for a person. It is then partly applied or partly reverted.
+**Stored down** — the statements of a down as an `applied` or `adopted` row holds them.
+**Partly applied** — said of a pending migration with a statement of its attempt done or waiting for a person. The target may hold part of its up.
+**Partly reverted** — said of an applied migration with a statement of its attempt done or waiting for a person. The target may hold part of its down.
 **Adopt** — recording migrations as applied without running them, for a target that already holds their result. _Avoid_: stamp, baseline.
 **Disposable** — said of a target whose data may be destroyed. Only a disposable target can be rebuilt.
 **Drift** — the source, the ledger and the target's real schema no longer agree. _Avoid_: mismatch.
@@ -65,7 +73,7 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 ## The parts of the tool
 
 **Plan** — the ordered list of steps the tool will take, worked out in full before anything runs.
-**Core** — the part that holds the rules: reading the source, ordering, checksums, planning. It does no input or output.
+**Core** — the part that holds the rules: reading the source, ordering, checksums, reading a ledger, planning. It does no input or output.
 **Splitter** — the part of the core that cuts the text of a migration into its up and its down, and each into statements, and refuses a text it cannot cut with certainty.
 **Lexer** — the part of the splitter that reads the text one token at a time. A server has a lexer of its own, which the captures compare with it.
 **Runner** — the part that carries out a plan against a target. _Avoid_: executor, driver.
@@ -76,9 +84,9 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 ## Beyond Rust
 
 **Format** — the written rules for migration files and for the ledger, with a version number. Every implementation follows it.
-**Format version** — the number of the format a source is written for, set by `format` in the settings. Not a migration's version.
+**Format version** — the number of the format a source is written for, set by `format` in the settings, and the number that a row of the ledger was written under. Not a migration's version.
 **Conformance suite** — tests written as data, not as Rust, that every implementation must pass.
-**Case** — one folder of the conformance suite: a source and its expected result. _Avoid_: case alone for upper and lower case letters; write letter case.
+**Case** — one folder of the conformance suite: a source or a ledger, and its expected result. _Avoid_: case alone for upper and lower case letters; write letter case.
 **Error kind** — the stable name of an error in the format, such as `duplicate-version`. Every implementation reports the same kind. _Avoid_: error code, which is a ClickHouse server's number for an error.
 **Probe** — one SQL text in `conformance/captures/` that is sent to a real server and checked against the splitter. A probe may name request settings.
 **Request setting** — a ClickHouse setting sent in the URL of the request that carries SQL, such as `async_insert=1`. It overrides the user's profile, and the `SETTINGS` clause of a statement overrides it. Not the source's settings, which are in `housemartin.toml`. _Avoid_: query setting, option.

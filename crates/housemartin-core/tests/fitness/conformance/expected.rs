@@ -1,11 +1,13 @@
-//! The result that a case in `read/` or `statements/` expects: an accepted source or one error.
+//! The result that a case in `read/`, `statements/` or `ledger/` expects: what the core accepted,
+//! or one error.
 
-use housemartin_core::SourceError;
+use std::fmt;
+
 use serde::Deserialize;
 
 use super::error::ExpectedError;
 
-/// The result a case expects: a source that the core accepts, shaped as `A`, or one error.
+/// The result a case expects: what the core accepts, shaped as `A`, or one error.
 #[derive(Debug, Deserialize)]
 pub(super) enum Expected<A> {
     #[serde(rename = "ok")]
@@ -14,7 +16,11 @@ pub(super) enum Expected<A> {
     Refused(ExpectedError),
 }
 
-pub(super) fn refused_problems(error: &SourceError, expected: &ExpectedError) -> Vec<String> {
+pub(super) fn refused_problems<E>(error: &E, expected: &ExpectedError) -> Vec<String>
+where
+    E: fmt::Display,
+    ExpectedError: for<'error> From<&'error E>,
+{
     let mut problems = Vec::new();
     let actual = ExpectedError::from(error);
     if actual != *expected {

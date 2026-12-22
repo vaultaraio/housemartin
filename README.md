@@ -46,16 +46,16 @@ CI runs `just ci` on every pull request. That adds a secret scan of the history,
 | `crates/housemartin-macros` | Compile-time support for building migrations into a binary |
 | `crates/housemartin-cli` | The standalone `housemartin` binary |
 | `docs/adr/` | One short record for each design decision |
-| `docs/format.md` | The format of a source, which every implementation follows |
+| `docs/format.md` | The format of a source and of the ledger, which every implementation follows |
 | `conformance/` | Test cases written as data, for every implementation |
 | `CONTEXT.md` | The words the project uses, with one meaning each |
 | `justfile` | The everyday commands |
 
-`housemartin-core` reads a source and its settings, and gives each migration its checksum, the statements of its up and either the statements of its down or the mark that it is irreversible. The other three crates are placeholders today.
+`housemartin-core` reads a source and its settings, and gives each migration its checksum, the statements of its up and either the statements of its down or the mark that it is irreversible. It also reads the rows of a ledger, given to it as data, and works out the state of each statement and migration. Nothing creates or reads the ledger's table on a server yet. The other three crates are placeholders today.
 
 ## Design
 
-The reasons behind the design are in [docs/adr/](docs/adr/). The format of a source is in [docs/format.md](docs/format.md), a draft that may change until the first release. The words the project uses are defined in [CONTEXT.md](CONTEXT.md).
+The reasons behind the design are in [docs/adr/](docs/adr/). The format of a source and of the ledger is in [docs/format.md](docs/format.md), a draft that may change until the first release. The words the project uses are defined in [CONTEXT.md](CONTEXT.md).
 
 ## Contributing
 

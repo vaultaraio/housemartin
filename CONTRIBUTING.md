@@ -1,6 +1,6 @@
 # Contributing
 
-housemartin is at the design stage. `housemartin-core` reads a source and its settings, and gives each migration its checksum, the statements of its up and either the statements of its down or the mark that it is irreversible. The other three crates are placeholders, and the checks around all four are in place. This file grows with the project.
+housemartin is at the design stage. `housemartin-core` reads a source and its settings, and gives each migration its checksum, the statements of its up and either the statements of its down or the mark that it is irreversible. It also reads the rows of a ledger, given to it as data, and works out their state. The other three crates are placeholders, and the checks around all four are in place. This file grows with the project.
 
 ## Before you propose a change
 

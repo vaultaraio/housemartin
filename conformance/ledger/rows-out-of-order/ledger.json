@@ -1,0 +1,17 @@
+{
+  "rows": [
+    { "seq": 13, "kind": "applied", "format": 1, "version": 1, "name": "create_trades", "checksum": "ad98f694d33895a6902c6c2e2401c129eab631c72914d7f1833aa229f8d71d5f", "down": ["ALTER TABLE trades DROP COLUMN note", "DROP TABLE trades"] },
+    { "seq": 10, "kind": "finished", "format": 1, "version": 1, "name": "create_trades", "section": "up", "position": 1 },
+    { "seq": 5, "kind": "applied", "format": 1, "version": 1, "name": "create_trades", "checksum": "e16d9d9a394c8970d7fca9c84868c5967a69f54d614e165e7663e815ed9a9f94", "down": ["DROP TABLE trades"] },
+    { "seq": 8, "kind": "reverted", "format": 1, "version": 1, "name": "create_trades" },
+    { "seq": 2, "kind": "finished", "format": 1, "version": 1, "name": "create_trades", "section": "up", "position": 1 },
+    { "seq": 12, "kind": "finished", "format": 1, "version": 1, "name": "create_trades", "section": "up", "position": 2 },
+    { "seq": 1, "kind": "started", "format": 1, "version": 1, "name": "create_trades", "section": "up", "position": 1, "text": "CREATE TABLE trades (id UInt64) ENGINE = MergeTree ORDER BY id" },
+    { "seq": 9, "kind": "started", "format": 1, "version": 1, "name": "create_trades", "section": "up", "position": 1, "text": "CREATE TABLE trades (id UInt64, day Date) ENGINE = MergeTree ORDER BY id" },
+    { "seq": 3, "kind": "started", "format": 1, "version": 1, "name": "create_trades", "section": "up", "position": 2, "text": "ALTER TABLE trades ADD COLUMN note String" },
+    { "seq": 11, "kind": "started", "format": 1, "version": 1, "name": "create_trades", "section": "up", "position": 2, "text": "ALTER TABLE trades ADD COLUMN note String DEFAULT ''" },
+    { "seq": 7, "kind": "finished", "format": 1, "version": 1, "name": "create_trades", "section": "down", "position": 1 },
+    { "seq": 4, "kind": "finished", "format": 1, "version": 1, "name": "create_trades", "section": "up", "position": 2 },
+    { "seq": 6, "kind": "started", "format": 1, "version": 1, "name": "create_trades", "section": "down", "position": 1, "text": "DROP TABLE trades" }
+  ]
+}

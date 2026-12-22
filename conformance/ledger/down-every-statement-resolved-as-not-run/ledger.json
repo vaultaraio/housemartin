@@ -1,0 +1,10 @@
+{
+  "rows": [
+    { "seq": 1, "kind": "started", "format": 1, "version": 1, "name": "create_trades", "section": "up", "position": 1, "text": "CREATE TABLE trades (id UInt64) ENGINE = MergeTree ORDER BY id" },
+    { "seq": 2, "kind": "finished", "format": 1, "version": 1, "name": "create_trades", "section": "up", "position": 1 },
+    { "seq": 3, "kind": "applied", "format": 1, "version": 1, "name": "create_trades", "checksum": "e16d9d9a394c8970d7fca9c84868c5967a69f54d614e165e7663e815ed9a9f94", "down": ["DROP TABLE trades"] },
+    { "seq": 4, "kind": "started", "format": 1, "version": 1, "name": "create_trades", "section": "down", "position": 1, "text": "DROP TABLE trades" },
+    { "seq": 5, "kind": "finished", "format": 1, "version": 1, "name": "create_trades", "section": "down", "position": 1 },
+    { "seq": 6, "kind": "resolved", "format": 1, "version": 1, "name": "create_trades", "section": "down", "position": 1, "ran": false }
+  ]
+}
