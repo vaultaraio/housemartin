@@ -6,8 +6,8 @@ use alloc::vec::Vec;
 use core::num::NonZeroU32;
 
 use super::error::LedgerError;
-use super::row::{Change, LedgerRow, MigrationRow, Section, StatementState};
-use crate::migration::{Checksum, Version};
+use super::row::{Change, LedgerRow, MigrationRow, StatementState};
+use crate::migration::{Checksum, Section, Version};
 
 /// What the rows of a ledger say about each migration. No row stores it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -97,7 +97,7 @@ impl LedgerState {
 pub struct MigrationState {
     name: String,
     applied: Option<Applied>,
-    /// Sorted by section and then position, with one entry for each statement.
+    /// Sorted by section and then position. Each statement is in it once.
     attempt: Vec<AttemptStatement>,
 }
 

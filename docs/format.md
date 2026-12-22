@@ -2,9 +2,9 @@
 
 Format version 1, a draft that may change until the first release.
 
-This document says what a source is and how an implementation reads it, and what the ledger holds and how it is read. A source is the set of migrations and the settings that the tool is given. The ledger is the table in the target where the tool records what it did. Every implementation, in Rust or in another language, follows these rules, and the cases in [the conformance suite](../conformance/README.md) check them. A change to a rule changes this document and its cases in the same pull request.
+This document says what a source is and how an implementation reads it, what the ledger holds and how it is read, and what an `up` or a `down` sends. A source is the set of migrations and the settings that the tool is given. The ledger is the table in the target where the tool records what it did. Every implementation, in Rust or in another language, follows these rules, and the cases in [the conformance suite](../conformance/README.md) check them. A change to a rule changes this document and its cases in the same pull request.
 
-This version covers reading a source and its settings, the text, the checksum, the sections and the statements of each migration, and reading the rows of [the ledger](#the-ledger). Creating and writing the table on a server, the runner and the commands are not built yet.
+This version covers reading a source and its settings, the text, the checksum, the sections and the statements of each migration, reading the rows of [the ledger](#the-ledger), and [the plan](#the-plan) of an `up` and of a `down`. Creating and writing the table on a server, the runner and the command line are not built yet.
 
 ## What an implementation is given
 
@@ -398,6 +398,120 @@ As an example, take these rows, all with `format` 1, `version` 1, the name `crea
 
 Migration 1, `create_trades`, is pending and partly applied. Its first statement is done and its second is waiting for a person, each with the text of its `started` row. A fifth row, `resolved` for position 2 with `ran` false, would make the second statement one to send again. The migration would stay partly applied, because the first statement is done.
 
+## The plan
+
+A *plan* is what an `up` or a `down` will do to a target, worked out in full before anything is sent. It lists the migrations that the command touches, in order, each with the statements to send and the row that closes it. An implementation works it out from the source, [the state of the ledger](#the-state-of-a-ledger) and the command. Nothing is sent while the plan is made, and a command that is refused sends nothing.
+
+### The commands
+
+| Command | Meaning |
+| --- | --- |
+| `up` | Apply every pending migration of the source. |
+| `up --to N` | The same, but stop at version N, N included. |
+| `down N` | Revert the N applied migrations with the highest versions. N is at least 1. |
+| `down --to N` | Revert every applied migration with a version above N. So `down --to 0` reverts every applied migration. |
+
+The N of `--to` is an unsigned 64-bit whole number, 0 included, and so is the N of `down N`, which cannot be 0. A `down` with no argument does not exist ([record 0008](adr/0008-the-command-line-tool.md)). This part takes the command as data. It does not say how a command line is read.
+
+### What is given and what is returned
+
+For an `up` an implementation is given a source that it accepted, the state of a ledger that it accepted, and the command. For a `down` it is given the state and the command, and no source: a `down` runs the stored down, so it works with a source that no longer holds the migration ([record 0006](adr/0006-down-migrations.md), [record 0050](adr/0050-an-applied-migration-whose-file-is-not-in-the-source.md)). It returns a plan or one error. The error is the first problem in [the order of the checks of a plan](#the-order-of-the-checks-of-a-plan).
+
+In this part a migration *has a file* when the source holds a migration with its version. It is *applied* or *pending* as the state says. A migration that the ledger does not hold is pending and its attempt is empty.
+
+### What a plan holds
+
+A plan holds each migration that it touches, in the order in which they are carried out: ascending version for an `up`, descending version for a `down`. A plan with no migration is valid and means that there is nothing to do. For each migration it holds:
+
+- its version,
+- its name: for an `up` the name in the source, for a `down` the name in the state,
+- the statements to send, in ascending position, each with its position in its section, counted from 1, and its text. The list may be empty.
+- the *closing row*, which is written after the last statement ([record 0036](adr/0036-a-row-marks-a-migration-as-applied-and-holds-its-down.md)). For an `up` it is `applied`, with the checksum of the file and the texts of the statements of its down, in order. That list is empty when the migration is irreversible. For a `down` it is `reverted`.
+
+The plan of an `up` also holds the versions of the applied migrations that have no file in the source, in ascending order. When there is at least one, the target is *ahead* of the source ([record 0050](adr/0050-an-applied-migration-whose-file-is-not-in-the-source.md)). The checks below refuse every such migration that is not above the highest version of the source, unless the source holds no migration. Record 0050 speaks of applied migrations only, so a target is not ahead because of a migration that stopped partway.
+
+### The plan of an up
+
+The migrations of the plan are the migrations of the source that are pending, in ascending version. With `--to N` they are only those with a version of N or below.
+
+For each one, every statement of the up of the file is sent, at its position from 1, unless the attempt of that migration holds a statement with the section `up`, that position and the state *done*. So a statement to send again is sent. Statements of the section `down` in the attempt are not looked at. The name, the checksum, the texts and the down all come from the source.
+
+A migration whose statements are all done is in the plan with no statement and its closing row: a run that ended between the last statement and the `applied` row is finished this way ([record 0036](adr/0036-a-row-marks-a-migration-as-applied-and-holds-its-down.md)).
+
+### The plan of a down
+
+The migrations of the plan are the applied migrations that the command chooses, in descending version: with `down N` the N with the highest versions, and with `down --to N` every one with a version above N.
+
+For each one, every statement of its stored down is sent, at its position from 1, unless the attempt holds a statement with the section `down`, that position and the state *done*. Statements of the section `up` in the attempt are not looked at, and neither is a done statement at a position beyond the stored down.
+
+### The refusals of a plan
+
+| Kind | Command | When | Details |
+| --- | --- | --- | --- |
+| `statement-waiting-for-a-person` | both | A statement of any migration in the ledger is waiting for a person ([record 0010](adr/0010-after-a-failure.md), [record 0035](adr/0035-a-statement-leaves-a-row-before-it-is-sent-and-a-row-for-its-outcome.md)) | `version`, `section`, `position` |
+| `migration-partly-reverted` | `up` | A migration is partly reverted ([record 0037](adr/0037-a-migration-that-stopped-partway.md)) | `version` |
+| `migration-partly-applied` | `down` | A migration is partly applied ([record 0037](adr/0037-a-migration-that-stopped-partway.md)) | `version` |
+| `version-not-in-source` | `up` | With `--to N`, the source holds no migration with version N ([record 0008](adr/0008-the-command-line-tool.md)) | `version` (the N that was given) |
+| `version-not-applied` | `down` | With `--to N`, N is not 0 and no applied migration has version N ([record 0008](adr/0008-the-command-line-tool.md)) | `version` (the N that was given) |
+| `down-count-too-large` | `down` | With `down N`, fewer than N migrations are applied ([record 0008](adr/0008-the-command-line-tool.md)) | `count` (the N that was given), `applied` (how many migrations are applied) |
+| `applied-migration-changed` | `up` | The file of an applied migration has another checksum than its latest `applied` or `adopted` row ([record 0007](adr/0007-a-reverted-file-may-be-edited.md)) | `version`, `file` |
+| `applied-migration-missing` | `up` | An applied migration has no file, and its version is below the highest version in the source ([record 0050](adr/0050-an-applied-migration-whose-file-is-not-in-the-source.md)). With a source that holds no migration this never holds | `version`, `name` (the name in the state) |
+| `pending-below-applied` | `up` | A pending migration of the source has a version below the highest applied version of the ledger ([record 0004](adr/0004-versions-are-whole-numbers.md)). This holds with both kinds of numbering, and also when the applied migration above it has no file | `version`, `file`, `highest_applied` |
+| `done-statement-changed` | `up` | A done statement of the up of a pending migration was changed or removed, as below ([record 0010](adr/0010-after-a-failure.md), [record 0037](adr/0037-a-migration-that-stopped-partway.md)) | `version`, `position` |
+| `irreversible-migration` | `down` | A migration that the down would revert is irreversible: its stored down is empty ([record 0006](adr/0006-down-migrations.md)) | `version` |
+
+`file` is the name of a file of the source, as given, and `section` is `up` or `down`.
+
+For `done-statement-changed`, take each statement of the section `up` in the attempt of a pending migration that is done and has a text on record. It is changed when the up of the file has no statement at its position, or has one whose text is not the same, byte for byte. A done statement with no text on record is not compared, and a statement to send again is not compared.
+
+The rule also holds for a pending migration with no file, because such a migration has no statement at any position, so its done statement with a text on record is refused, whatever its version. The reasons: a done statement must not change ([record 0010](adr/0010-after-a-failure.md)), and nothing else changes the target until the migration is whole again ([record 0037](adr/0037-a-migration-that-stopped-partway.md)). That record names this case, a release that is rolled back after its migration stopped, and its remedy: a person undoes the done statements by hand and resolves them as not run, or the file comes back. A pending migration with no file whose done statements have no text on record, or that has only statements to send again, is not refused and is not in the plan.
+
+### The order of the checks of a plan
+
+A command that is refused gives one error, the first in this order. The checks cover every migration, including one above the N of `up --to N`. Every version is compared as a number.
+
+For an `up`:
+
+1. `statement-waiting-for-a-person`: the lowest version with such a statement, then the up before the down, then the lowest position.
+2. `migration-partly-reverted`: the lowest version.
+3. `version-not-in-source`.
+4. Every version that occurs in the source or in the ledger, in ascending order. For each version, in this order:
+   1. `applied-migration-changed`,
+   2. `applied-migration-missing`,
+   3. `pending-below-applied`,
+   4. `done-statement-changed`, at the lowest position.
+
+For a `down`:
+
+1. `statement-waiting-for-a-person`, as for an `up`.
+2. `migration-partly-applied`: the lowest version.
+3. `version-not-applied` or `down-count-too-large`, by the command.
+4. `irreversible-migration`: the migrations that the down would revert, in descending version.
+
+### What a plan does not check
+
+Nothing else is checked when a plan is made. In particular:
+
+- A `down` compares no text. It sends the stored down.
+- A done statement of the other section is not looked at by the plan: of the section `down` in an `up`, and of the section `up` in a `down`. The first two checks do look at both sections.
+- The name in the ledger is not compared with the name in the source.
+- A statement to send again is not compared, even when the file no longer has its position.
+- The versions that put the target ahead are not cut at the N of `up --to N`.
+- A `down` looks for an irreversible migration only among those that it would revert. So `down --to N` is accepted when N itself is irreversible or partly reverted, and its plan is empty when N is the highest applied version.
+
+### An example of a plan
+
+The source has one file, `0001_create_trades.sql`:
+
+```sql
+CREATE TABLE trades (id UInt64) ENGINE = MergeTree ORDER BY id;
+ALTER TABLE trades ADD COLUMN note String;
+-- housemartin:down
+DROP TABLE trades;
+```
+
+The ledger holds the four rows of [the example of a ledger](#the-state-of-a-ledger), so the second statement is waiting for a person. An `up` is refused with `statement-waiting-for-a-person`: version 1, section `up`, position 2. After the fifth row, `resolved` with `ran` false, the plan of an `up` holds one migration: version 1, `create_trades`, one statement to send, `ALTER TABLE trades ADD COLUMN note String` at position 2, and the closing row `applied` with the checksum of the file and the down `DROP TABLE trades`. A `down 1` is refused with `migration-partly-applied` at version 1, because the first statement is done.
+
 ## Order of checks of a source
 
 An implementation reports the first problem it finds, in this order:
@@ -454,5 +568,16 @@ Each error has a stable kind name. A program that must tell errors apart uses th
 | `unknown-row-format` | A row of the ledger was written under a format version other than 1 | `seq`, `value` |
 | `unknown-row-kind` | A row of the ledger has a kind that is not one of the nine | `seq`, `value` |
 | `bad-row` | A row of the ledger does not fit its kind | `seq` |
+| `statement-waiting-for-a-person` | A statement in the ledger is waiting for a person | `version`, `section`, `position` |
+| `migration-partly-reverted` | An `up` finds a migration that a `down` left partway | `version` |
+| `migration-partly-applied` | A `down` finds a migration that an `up` left partway | `version` |
+| `version-not-in-source` | `up --to` names a version that the source does not hold | `version` |
+| `version-not-applied` | `down --to` names a version, other than 0, that is not applied | `version` |
+| `down-count-too-large` | `down N` asks for more migrations than are applied | `count`, `applied` |
+| `applied-migration-changed` | The file of an applied migration has another checksum | `version`, `file` |
+| `applied-migration-missing` | An applied migration has no file and is below the highest version in the source | `version`, `name` |
+| `pending-below-applied` | A pending migration of the source is below the highest applied version | `version`, `file`, `highest_applied` |
+| `done-statement-changed` | A statement that is done was changed or removed | `version`, `position` |
+| `irreversible-migration` | A `down` would revert an irreversible migration | `version` |
 
-In the cases, a number is a JSON number, `file` and `files` hold file names as given, and `files` is in ascending byte order. `line` is a JSON number, counted as [What a statement is](#what-a-statement-is) says, and `character` is text such as `U+1680`. For a ledger, `seq` and `missing` are JSON numbers, and `value` is a number for `unknown-row-format` and text for `unknown-row-kind`.
+In the cases, a number is a JSON number, `file` and `files` hold file names as given, and `files` is in ascending byte order. `line` is a JSON number, counted as [What a statement is](#what-a-statement-is) says, and `character` is text such as `U+1680`. For a ledger, `seq` and `missing` are JSON numbers, and `value` is a number for `unknown-row-format` and text for `unknown-row-kind`. For a plan, `version`, `position`, `count`, `applied` and `highest_applied` are JSON numbers, `section` is `up` or `down`, and `name` and `file` are text.

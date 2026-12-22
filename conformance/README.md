@@ -23,16 +23,22 @@ conformance/
     <case-name>/
       ledger.json    the rows of the ledger
       expected.json  the state of the ledger, or the error
+  plan/              cases for the plan of an up and of a down
+    <case-name>/
+      source/        the files of the source, in a case of an up that has any
+      ledger.json    the rows of the ledger
+      command.json   the command
+      expected.json  the plan, or the error
   captures/          what a real server did with SQL texts
     probes.json      the SQL that was tried, and what the splitter must do with it
     answers.json     the server's answers, with its version and the date
 ```
 
-A case is one folder. Nothing else may sit in `conformance/` or in a case folder, and nothing but the two files may sit in `captures/`. A case folder in `ledger/` holds exactly `ledger.json` and `expected.json`. The Rust test fails on a stray file, such as a `.DS_Store` that Finder writes, and names it. That is on purpose: a case that is not read is a case that does not protect anyone.
+A case is one folder. Nothing else may sit in `conformance/` or in a case folder, and nothing but the two files may sit in `captures/`. A case folder in `ledger/` holds exactly `ledger.json` and `expected.json`. A case folder in `plan/` holds `ledger.json`, `command.json`, `expected.json` and, for an up with files, `source/`. The Rust test fails on a stray file, such as a `.DS_Store` that Finder writes, and names it. That is on purpose: a case that is not read is a case that does not protect anyone.
 
 ## The input of a case
 
-This holds for the cases in `read/`, `checksum/` and `statements/`. The input of a case in `ledger/` is [its rows](#the-input-of-a-case-in-ledger).
+This holds for the cases in `read/`, `checksum/` and `statements/`, and for `source/` in `plan/`. The input of a case in `ledger/` is [its rows](#the-input-of-a-case-in-ledger), and a case in `plan/` has [its own parts](#the-input-of-a-case-in-plan).
 
 The input is the set of every file under `source/`, each with its name and its bytes.
 
@@ -189,6 +195,62 @@ Every key is written in every case.
 { "error": { "kind": "bad-row", "seq": 3 } }
 ```
 
+## The input of a case in `plan/`
+
+A case in `plan/` asks for [the plan](../docs/format.md#the-plan) of one command.
+
+- `ledger.json` holds the rows of a ledger, in the form of [the cases in `ledger/`](#the-input-of-a-case-in-ledger). Read it into the state of the ledger. It is always a ledger that the format accepts.
+- `command.json` holds one JSON object with one key, `up` or `down`:
+
+```json
+{ "up": {} }
+{ "up": { "to": 2 } }
+{ "down": { "count": 1 } }
+{ "down": { "to": 0 } }
+```
+
+  The value of `up` is an object that is empty or holds `to`. The value of `down` is an object with exactly one key, `count` or `to`. Each number is a JSON number up to 18446744073709551615, and `count` is at least 1.
+- `source/` holds the source of an up, with its files as in `read/`. It is absent when the source has no file. The source is always one that the format accepts. A case of a down holds no source, because a down takes none.
+
+## The expected result of a case in `plan/`
+
+`expected.json` holds one JSON object with one key, as in `read/`. `ok` means that the command is accepted. Its value is the plan. For an up:
+
+```json
+{
+  "ok": {
+    "migrations": [
+      {
+        "version": 1,
+        "name": "create_trades",
+        "statements": [
+          { "position": 2, "text": "ALTER TABLE trades ADD COLUMN note String" }
+        ],
+        "closing_row": {
+          "kind": "applied",
+          "checksum": "4deecc2aa7abb136b72c1864d98b5b2a1be72ce9579d9f01f6e719ee3e2c94b7",
+          "down": ["ALTER TABLE trades DROP COLUMN note", "DROP TABLE trades"]
+        }
+      }
+    ],
+    "ahead": []
+  }
+}
+```
+
+- `migrations` holds the migrations of the plan in the order in which they are carried out: ascending version for an up, descending version for a down.
+- `statements` holds the statements to send, in ascending position. It is `[]` when only the closing row is left.
+- `closing_row` of an up has `kind` `applied`, the `checksum` of the file and `down`, which is `[]` when the migration is irreversible. That of a down is `{ "kind": "reverted" }`.
+- `ahead` holds the versions of the applied migrations that have no file in the source, in ascending order. The plan of an up always has it, and the plan of a down never does.
+
+Every key is written in every case, apart from `ahead` in a down. A checksum in a case comes from [the command for checksums](#how-a-case-gets-its-expected-checksum), never from the code under test.
+
+`error` means that the command is refused. Its value holds `kind` and the details of that kind, which are in the format document:
+
+```json
+{ "error": { "kind": "done-statement-changed", "version": 1, "position": 2 } }
+```
+
 ## The captures
 
 `captures/` holds the evidence for the rules on statements. No document states how a server reads every text, and a rule without evidence is only a guess. So each rule that depends on how a server reads a text has probes: SQL texts that were sent to a real server, each with its answer. [docs/captures.md](../docs/captures.md) names the probes behind each rule and says what the server did.
@@ -258,6 +320,13 @@ The command makes a scratch database named `housemartin_capture`, refuses to run
 - The latest row of a statement decides its state, whatever came before it. A `started` row after a `resolved` row makes the statement wait for a person again, and a second `resolved` row replaces the first.
 - The checksum and the stored down of an applied migration are those of its latest `applied` or `adopted` row, also when no `reverted` row stands between that row and an earlier one.
 - Only a `started` row of the attempt gives a statement its text. A text on a row of another kind is not read, and a `started` row from before the attempt gives none.
+- In a plan, compare versions, positions and the N of a command as numbers. `18446744073709551615` must come out exactly. The cases in `plan/` whose names end in `-in-order-of-number` hold versions that sort in another order as text, such as 9 and 10.
+- The checks of a plan run in a fixed order, and the cases in `plan/` whose names start with `order-` pin it. The checks of the versions, from a changed file to a changed statement, are one pass over the versions, not one pass for each check.
+- Compare the text of a done statement with the text in the file byte for byte. Find both a statement of the attempt and a statement of a file by its position, not by its place in the list of the attempt.
+- A down never reads the source.
+- A statement of the other section in an attempt is not looked at by the plan, although the checks for a waiting statement and for a migration that stopped partway look at both sections.
+- Only an applied migration puts a target ahead.
+- `up --to 0` is refused, because no migration has version 0. `down --to 0` is not.
 - The probes in `captures/probes.json` are test data for a port too: `splitter` is the expected result for each `sql` once the two lines are added, as [the test of the captures](#the-test-of-the-captures) says.
 
 The rules for statements are in [the format document](../docs/format.md#the-statements-of-a-migration), and they are not repeated here.
@@ -265,7 +334,7 @@ The rules for statements are in [the format document](../docs/format.md#the-stat
 ## Writing a case
 
 - Name the folder for the rule it shows, in lowercase words joined with hyphens.
-- In a case in `ledger/`, write one row on one line, with only the keys that matter to it. In a case that is refused, everything except the problem that the case names must hold, so that it cannot pass for another reason. End each of the two files with one line feed.
+- In `ledger.json`, write one row on one line, with only the keys that matter to it. In a case that is refused, everything except the problem that the case names must hold, so that it cannot pass for another reason. A case whose name starts with `order-` holds exactly the two problems that it names. End each JSON file with one line feed.
 - Work out `expected.json` by hand from the format document, never by running the code under test.
 - A migration file in a case in `read/` holds plain ASCII SQL with LF line endings, such as `SELECT 1;`, with a different number in each file, unless the case is about the text. The core decodes every migration file as UTF-8 and hashes its text, so the bytes matter. The files of a case in `checksum/` hold the bytes that their rule needs, and may hold the same text.
 - The files under `source/` keep their bytes exactly. `.gitattributes` stops git from converting line endings there, and the commit hooks that fix whitespace skip them. Write such a file with a tool that writes bytes, such as `printf`, and not with an editor.
@@ -277,4 +346,4 @@ The rules for statements are in [the format document](../docs/format.md#the-stat
 
 ## The Rust test
 
-`crates/housemartin-core/tests/fitness/conformance/` runs every case in `read/`, in `checksum/`, in `statements/` and in `ledger/`, each ledger twice: with the rows in the order of the file and in reverse. It also fails if a case is malformed, if a case in `checksum/` or in `statements/` lists no migration, if an error kind has no case, or if `expected.json` or `ledger.json` holds a field it does not know. The test in its `captures` folder checks the splitter against `captures/`.
+`crates/housemartin-core/tests/fitness/conformance/` runs every case in `read/`, in `checksum/`, in `statements/`, in `ledger/` and in `plan/`. It reads each ledger of `ledger/` twice: with the rows in the order of the file and in reverse. It also fails if a case is malformed, if a case in `checksum/` or in `statements/` lists no migration, if an error kind has no case, if the source or the ledger of a case in `plan/` is refused, if a case of a down holds `source/`, or if `expected.json`, `ledger.json` or `command.json` holds a field it does not know. The test in its `captures` folder checks the splitter against `captures/`.

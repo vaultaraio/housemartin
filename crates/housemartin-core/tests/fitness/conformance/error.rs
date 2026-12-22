@@ -1,11 +1,11 @@
 //! The errors that a case or a probe expects, with the details of each, and the list of every
 //! error kind of the format.
 
-use housemartin_core::{LedgerError, SourceError, TextProblem};
+use housemartin_core::{LedgerError, PlanError, Section, SourceError, TextProblem};
 use serde::Deserialize;
 
 /// Every error kind of the format. Each one needs at least one case.
-pub(super) const KINDS: [&str; 36] = [
+pub(super) const KINDS: [&str; 47] = [
     "settings-not-toml",
     "unknown-setting",
     "setting-wrong-type",
@@ -42,6 +42,17 @@ pub(super) const KINDS: [&str; 36] = [
     "unknown-row-format",
     "unknown-row-kind",
     "bad-row",
+    "statement-waiting-for-a-person",
+    "migration-partly-reverted",
+    "migration-partly-applied",
+    "version-not-in-source",
+    "version-not-applied",
+    "down-count-too-large",
+    "applied-migration-changed",
+    "applied-migration-missing",
+    "pending-below-applied",
+    "done-statement-changed",
+    "irreversible-migration",
 ];
 
 /// An error as the JSON of a case or a probe names it: its kind, and the details beside it. There
@@ -106,6 +117,42 @@ pub(super) enum ExpectedError {
         seq: u64,
         value: String,
     },
+    Statement {
+        kind: String,
+        version: u64,
+        section: String,
+        position: u32,
+    },
+    Version {
+        kind: String,
+        version: u64,
+    },
+    Count {
+        kind: String,
+        count: u64,
+        applied: u64,
+    },
+    VersionFile {
+        kind: String,
+        version: u64,
+        file: String,
+    },
+    VersionName {
+        kind: String,
+        version: u64,
+        name: String,
+    },
+    BelowApplied {
+        kind: String,
+        version: u64,
+        file: String,
+        highest_applied: u64,
+    },
+    VersionPosition {
+        kind: String,
+        version: u64,
+        position: u32,
+    },
     NoDetails {
         kind: String,
     },
@@ -126,6 +173,13 @@ impl ExpectedError {
             | Self::Row { kind, .. }
             | Self::RowNumber { kind, .. }
             | Self::RowText { kind, .. }
+            | Self::Statement { kind, .. }
+            | Self::Version { kind, .. }
+            | Self::Count { kind, .. }
+            | Self::VersionFile { kind, .. }
+            | Self::VersionName { kind, .. }
+            | Self::BelowApplied { kind, .. }
+            | Self::VersionPosition { kind, .. }
             | Self::NoDetails { kind } => kind,
         }
     }
@@ -154,6 +208,35 @@ impl ExpectedError {
             Self::Row { seq, .. } => vec![seq.to_string()],
             Self::RowNumber { seq, value, .. } => vec![seq.to_string(), value.to_string()],
             Self::RowText { seq, value, .. } => vec![seq.to_string(), value.clone()],
+            // A bare `up` or `down` can occur anywhere in a message, so the section is looked for
+            // with the words around it.
+            Self::Statement {
+                version,
+                section,
+                position,
+                ..
+            } => vec![
+                version.to_string(),
+                format!("of the {section} of"),
+                position.to_string(),
+            ],
+            Self::Version { version, .. } => vec![version.to_string()],
+            Self::Count { count, applied, .. } => vec![count.to_string(), applied.to_string()],
+            Self::VersionFile { version, file, .. } => vec![version.to_string(), file.clone()],
+            Self::VersionName { version, name, .. } => vec![version.to_string(), name.clone()],
+            Self::BelowApplied {
+                version,
+                file,
+                highest_applied,
+                ..
+            } => vec![
+                version.to_string(),
+                file.clone(),
+                highest_applied.to_string(),
+            ],
+            Self::VersionPosition {
+                version, position, ..
+            } => vec![version.to_string(), position.to_string()],
             Self::NoDetails { .. } => Vec::new(),
         }
     }
@@ -243,6 +326,62 @@ impl From<&LedgerError> for ExpectedError {
                 sequence_number: seq,
                 value,
             } => Self::RowText { kind, seq, value },
+        }
+    }
+}
+
+impl From<&PlanError> for ExpectedError {
+    fn from(error: &PlanError) -> Self {
+        let kind = error.kind().to_string();
+        match error.clone() {
+            PlanError::StatementWaitingForAPerson {
+                version,
+                section,
+                position,
+            } => Self::Statement {
+                kind,
+                version,
+                section: match section {
+                    Section::Up => "up".to_string(),
+                    Section::Down => "down".to_string(),
+                },
+                position,
+            },
+            PlanError::MigrationPartlyReverted { version }
+            | PlanError::MigrationPartlyApplied { version }
+            | PlanError::VersionNotInSource { version }
+            | PlanError::VersionNotApplied { version }
+            | PlanError::IrreversibleMigration { version } => Self::Version { kind, version },
+            PlanError::DownCountTooLarge { count, applied } => Self::Count {
+                kind,
+                count,
+                applied,
+            },
+            PlanError::AppliedMigrationChanged { version, file } => Self::VersionFile {
+                kind,
+                version,
+                file,
+            },
+            PlanError::AppliedMigrationMissing { version, name } => Self::VersionName {
+                kind,
+                version,
+                name,
+            },
+            PlanError::PendingBelowApplied {
+                version,
+                file,
+                highest_applied,
+            } => Self::BelowApplied {
+                kind,
+                version,
+                file,
+                highest_applied,
+            },
+            PlanError::DoneStatementChanged { version, position } => Self::VersionPosition {
+                kind,
+                version,
+                position,
+            },
         }
     }
 }

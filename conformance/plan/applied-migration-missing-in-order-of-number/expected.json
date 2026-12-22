@@ -1,0 +1,1 @@
+{ "error": { "kind": "applied-migration-missing", "version": 9, "name": "create_trades" } }

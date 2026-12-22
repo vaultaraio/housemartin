@@ -1,0 +1,43 @@
+{
+  "ok": {
+    "migrations": [
+      {
+        "version": 7,
+        "name": "create_trades",
+        "statements": [
+          { "position": 1, "text": "CREATE TABLE trades (id UInt64) ENGINE = MergeTree ORDER BY id" }
+        ],
+        "closing_row": {
+          "kind": "applied",
+          "checksum": "a249abb3e0d11d352687001df46dfa46fd3203a2ea1c84f743f65b1bd0b30fed",
+          "down": ["DROP TABLE trades"]
+        }
+      },
+      {
+        "version": 9,
+        "name": "add_note",
+        "statements": [
+          { "position": 1, "text": "ALTER TABLE trades ADD COLUMN note String" }
+        ],
+        "closing_row": {
+          "kind": "applied",
+          "checksum": "42f4f69a03137d26dbc0c252ecacbd1563a6e0fc43ab80d60d6e2475fdc1b809",
+          "down": ["ALTER TABLE trades DROP COLUMN note"]
+        }
+      },
+      {
+        "version": 100,
+        "name": "add_venue",
+        "statements": [
+          { "position": 1, "text": "ALTER TABLE trades ADD COLUMN venue String" }
+        ],
+        "closing_row": {
+          "kind": "applied",
+          "checksum": "847e7a4dfbdcb1f1268a5ec5ff80da2ed77a582bfcfd1f5060c42b9882aa412c",
+          "down": ["ALTER TABLE trades DROP COLUMN venue"]
+        }
+      }
+    ],
+    "ahead": []
+  }
+}

@@ -1,0 +1,113 @@
+//! Works out what an `up` or a `down` will do to a target: the statements to send, in order, and
+//! the row that closes each migration. The whole plan is made before anything is sent.
+
+mod applied;
+mod attempt;
+mod down;
+mod error;
+mod up;
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use crate::migration::{Checksum, Version};
+
+pub use down::DownCommand;
+pub use error::PlanError;
+pub use up::UpCommand;
+
+/// What an `up` or a `down` will do, worked out in full before anything is sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Plan {
+    migrations: Vec<PlannedMigration>,
+    ahead: Vec<Version>,
+}
+
+impl Plan {
+    /// The migrations that the command touches, in the order in which they are carried out:
+    /// ascending version for an up, descending version for a down. It is empty when there is
+    /// nothing to do.
+    #[must_use]
+    pub fn migrations(&self) -> &[PlannedMigration] {
+        &self.migrations
+    }
+
+    /// The applied migrations that have no file in the source, in ascending order. When there is
+    /// one, the target is ahead of the source. The plan of a down holds none, because a down
+    /// takes no source.
+    #[must_use]
+    pub fn ahead(&self) -> &[Version] {
+        &self.ahead
+    }
+}
+
+/// One migration of a plan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannedMigration {
+    version: Version,
+    name: String,
+    statements: Vec<PlannedStatement>,
+    closing_row: ClosingRow,
+}
+
+impl PlannedMigration {
+    /// The migration's version.
+    #[must_use]
+    pub fn version(&self) -> Version {
+        self.version
+    }
+
+    /// The name in the source for an up, and the name in the ledger for a down.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The statements to send, in ascending position. It is empty when every statement is done and
+    /// only the closing row is left.
+    #[must_use]
+    pub fn statements(&self) -> &[PlannedStatement] {
+        &self.statements
+    }
+
+    /// The row to write after the last statement.
+    #[must_use]
+    pub fn closing_row(&self) -> &ClosingRow {
+        &self.closing_row
+    }
+}
+
+/// One statement to send.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannedStatement {
+    position: u32,
+    text: String,
+}
+
+impl PlannedStatement {
+    /// The place of the statement in its section, counted from 1.
+    #[must_use]
+    pub fn position(&self) -> u32 {
+        self.position
+    }
+
+    /// The SQL to send.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+}
+
+/// The row that records a migration of a plan as applied or as reverted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClosingRow {
+    /// The row `applied`, which ends a migration of an up.
+    Applied {
+        /// The checksum of the file.
+        checksum: Checksum,
+        /// The statements of the down, in order. It is empty when the migration is irreversible.
+        down: Vec<String>,
+    },
+    /// The row `reverted`, which ends a migration of a down.
+    Reverted,
+}

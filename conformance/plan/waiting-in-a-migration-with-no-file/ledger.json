@@ -1,0 +1,5 @@
+{
+  "rows": [
+    { "seq": 1, "kind": "started", "format": 1, "version": 2, "name": "add_note", "section": "up", "position": 1, "text": "ALTER TABLE trades ADD COLUMN note String" }
+  ]
+}

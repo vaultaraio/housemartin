@@ -2,7 +2,7 @@
 //! of a ledger from the caller, so a binary can run it at compile time and a port can wrap it. It
 //! reads a source and its settings, and gives each migration its checksum and the statements of
 //! its up and of its down. It also reads a ledger and works out what its rows say about each
-//! migration.
+//! migration. From those it makes the plan of an up or of a down: what to send, in order.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -12,14 +12,17 @@ extern crate alloc;
 mod error;
 mod ledger;
 mod migration;
+mod plan;
 mod settings;
 mod source;
 
 pub use error::{SourceError, TextProblem};
 pub use ledger::{
-    Applied, AttemptStatement, LedgerError, LedgerRow, LedgerState, MigrationState, Section,
-    StatementState,
+    Applied, AttemptStatement, LedgerError, LedgerRow, LedgerState, MigrationState, StatementState,
 };
-pub use migration::{Checksum, Down, Migration, Statement, Version};
+pub use migration::{Checksum, Down, Migration, Section, Statement, Version};
+pub use plan::{
+    ClosingRow, DownCommand, Plan, PlanError, PlannedMigration, PlannedStatement, UpCommand,
+};
 pub use settings::{FormatVersion, Numbering, Settings};
 pub use source::Source;

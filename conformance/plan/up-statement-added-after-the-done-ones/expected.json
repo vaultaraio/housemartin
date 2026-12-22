@@ -1,0 +1,19 @@
+{
+  "ok": {
+    "migrations": [
+      {
+        "version": 1,
+        "name": "create_trades",
+        "statements": [
+          { "position": 3, "text": "ALTER TABLE trades ADD COLUMN venue String" }
+        ],
+        "closing_row": {
+          "kind": "applied",
+          "checksum": "177e9167f1c3a828eb5ba62b3b171692be254ec8c42043d9ac78b879846f3621",
+          "down": ["DROP TABLE trades"]
+        }
+      }
+    ],
+    "ahead": []
+  }
+}

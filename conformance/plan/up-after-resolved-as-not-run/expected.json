@@ -1,0 +1,19 @@
+{
+  "ok": {
+    "migrations": [
+      {
+        "version": 1,
+        "name": "create_trades",
+        "statements": [
+          { "position": 2, "text": "ALTER TABLE trades ADD COLUMN note String" }
+        ],
+        "closing_row": {
+          "kind": "applied",
+          "checksum": "4deecc2aa7abb136b72c1864d98b5b2a1be72ce9579d9f01f6e719ee3e2c94b7",
+          "down": ["ALTER TABLE trades DROP COLUMN note", "DROP TABLE trades"]
+        }
+      }
+    ],
+    "ahead": []
+  }
+}

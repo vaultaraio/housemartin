@@ -3,6 +3,7 @@
 
 mod checksum;
 mod file;
+mod section;
 mod splitter;
 
 use alloc::string::{String, ToString};
@@ -13,6 +14,7 @@ use super::settings::Settings;
 pub use checksum::Checksum;
 pub use file::Version;
 pub(crate) use file::is_sql_file;
+pub use section::Section;
 pub use splitter::{Down, Statement};
 
 /// One migration file of a source.

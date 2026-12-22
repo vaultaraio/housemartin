@@ -1,5 +1,5 @@
-//! The result that a case in `read/`, `statements/` or `ledger/` expects: what the core accepted,
-//! or one error.
+//! The result that a case in `read/`, `statements/`, `ledger/` or `plan/` expects: what the core
+//! accepted, or one error.
 
 use std::fmt;
 

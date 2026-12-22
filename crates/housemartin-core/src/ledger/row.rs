@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use core::num::NonZeroU32;
 
 use super::error::LedgerError;
-use crate::migration::{Checksum, Version};
+use crate::migration::{Checksum, Section, Version};
 
 /// One row of a ledger as data: the eleven columns that a rule of the format reads. Every value
 /// is allowed here, and [`LedgerState::read`](super::LedgerState::read) judges it.
@@ -35,25 +35,6 @@ pub struct LedgerRow {
     pub down: Vec<String>,
     /// The column `ran`: a person's answer on a `resolved` row, true when the statement ran.
     pub ran: bool,
-}
-
-/// The up or the down part of a migration. The up sorts before the down.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Section {
-    /// The statements that make the change.
-    Up,
-    /// The statements that undo it.
-    Down,
-}
-
-impl Section {
-    fn named(name: &str) -> Option<Self> {
-        match name {
-            "up" => Some(Self::Up),
-            "down" => Some(Self::Down),
-            _ => None,
-        }
-    }
 }
 
 /// What the latest row of a statement says about it.

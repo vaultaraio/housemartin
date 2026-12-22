@@ -54,7 +54,7 @@ pub(crate) struct Sections {
 
 /// Which section the reader is in. Once the marker is read, it keeps the statements of the up.
 #[derive(Debug)]
-enum Section {
+enum CurrentSection {
     Up,
     /// The down, which starts at the marker on this line.
     Down {
@@ -83,7 +83,7 @@ enum Place {
 #[derive(Debug)]
 pub(super) struct SectionReader {
     is_one_statement_only: bool,
-    section: Section,
+    current_section: CurrentSection,
     /// The statements read so far in the current section.
     statements: Vec<Statement>,
     place: Place,
@@ -93,7 +93,7 @@ impl SectionReader {
     pub(super) fn new(settings: &Settings) -> Self {
         Self {
             is_one_statement_only: settings.one_statement_per_migration(),
-            section: Section::Up,
+            current_section: CurrentSection::Up,
             statements: Vec::new(),
             place: Place::BetweenStatements,
         }
@@ -102,7 +102,7 @@ impl SectionReader {
     /// A marker ends the up, which must hold a statement. Only one marker may come, and no
     /// statement may be open there.
     pub(super) fn read_marker(&mut self, marker: Marker, token: &Token) -> Result<(), Problem> {
-        if !matches!(self.section, Section::Up) {
+        if !matches!(self.current_section, CurrentSection::Up) {
             return Err(TextProblem::DuplicateMarker.on_line(token.line));
         }
         if self.place == Place::InStatement {
@@ -113,12 +113,12 @@ impl SectionReader {
         }
         let up = mem::take(&mut self.statements);
         self.place = Place::BetweenStatements;
-        self.section = match marker {
-            Marker::Down => Section::Down {
+        self.current_section = match marker {
+            Marker::Down => CurrentSection::Down {
                 up,
                 marker_line: token.line,
             },
-            Marker::Irreversible => Section::Irreversible { up },
+            Marker::Irreversible => CurrentSection::Irreversible { up },
         };
         Ok(())
     }
@@ -128,7 +128,7 @@ impl SectionReader {
         if self.place == Place::InStatement {
             return Ok(());
         }
-        if matches!(self.section, Section::Irreversible { .. }) {
+        if matches!(self.current_section, CurrentSection::Irreversible { .. }) {
             return Err(TextProblem::StatementAfterIrreversible.on_line(token.line));
         }
         if self.is_one_statement_only && !self.statements.is_empty() {
@@ -157,19 +157,19 @@ impl SectionReader {
 
     /// The text has ended. It must have had a marker, and a down must have a statement.
     pub(super) fn finish(self, text: &str) -> Result<Sections, Problem> {
-        match self.section {
-            Section::Up => {
+        match self.current_section {
+            CurrentSection::Up => {
                 let last_line = 1 + text.matches('\n').count();
                 Err(TextProblem::MissingMarker.on_line(last_line))
             }
-            Section::Down { marker_line, .. } if self.statements.is_empty() => {
+            CurrentSection::Down { marker_line, .. } if self.statements.is_empty() => {
                 Err(TextProblem::EmptyDown.on_line(marker_line))
             }
-            Section::Down { up, .. } => Ok(Sections {
+            CurrentSection::Down { up, .. } => Ok(Sections {
                 up,
                 down: Down::Statements(self.statements),
             }),
-            Section::Irreversible { up } => Ok(Sections {
+            CurrentSection::Irreversible { up } => Ok(Sections {
                 up,
                 down: Down::Irreversible,
             }),
