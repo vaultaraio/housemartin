@@ -8,5 +8,6 @@ mod lock;
 mod parse_check;
 mod refusal;
 mod resolve;
+mod status;
 mod unlock;
 mod up;

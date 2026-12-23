@@ -1,6 +1,6 @@
 # Contributing
 
-housemartin is in early development. `housemartin-core` reads a source and its settings, and gives each migration its checksum, the statements of its up and either the statements of its down or the mark that it is irreversible. It also reads the rows of a ledger, given to it as data, and works out their state, and from a source, that state and a command, it makes the plan of an up or of a down. It also says whether a person may resolve a statement of a ledger. `housemartin` reads a source from a folder, carries such a plan out on one server, records a person's resolve of a statement and clears a stale lock. `housemartin-macros` and `housemartin-cli` are placeholders, and the checks around all four crates are in place. This file grows with the project.
+housemartin is in early development. `housemartin-core` reads a source and its settings, and gives each migration its checksum, the statements of its up and either the statements of its down or the mark that it is irreversible. It also reads the rows of a ledger, given to it as data, and works out their state, and from a source, that state and a command, it makes the plan of an up or of a down. It also says whether a person may resolve a statement of a ledger. `housemartin` reads a source from a folder, carries such a plan out on one server, records a person's resolve of a statement, clears a stale lock and reads the status of a target. `housemartin-macros` and `housemartin-cli` are placeholders, and the checks around all four crates are in place. This file grows with the project.
 
 ## Before you propose a change
 
@@ -45,8 +45,9 @@ CI then runs `just ci` on the pull request. That is `just check` plus a secret s
 - `#[ignore]` is used for nothing else, because `just test-all` and `just ci` would run a test that is ignored for another reason.
 - Do not mark a doc example `ignore` either. Those runs report it as passed although it never ran (checked with Rust 1.99.1 on 22 December 2026). Use `text` or `no_run` for an example that must not run.
 - Such a test reads the address of the server from `CLICKHOUSE_HOST` and `CLICKHOUSE_HTTP_PORT` and connects as the user `default` with no password. It fails if a variable is missing.
-- Any ClickHouse server on your machine that accepts that user will do. It must be a throwaway one, because the tests may create and drop databases on it.
-- Such a test leaves no database on the server, because it drops its databases when it ends, also when it fails, but a run that was killed cannot do that and leaves databases whose names start with `hm_ledger_` or `hm_data_`.
+- One test also creates a database user of its own, with no password, and connects as it.
+- Any ClickHouse server on your machine that accepts the user `default` will do, when that user may create a database user, grant to it and drop it. A server started with no configuration file allows this (checked on ClickHouse 27.1.1.785 on 23 December 2026). It must be a throwaway server, because the tests create and drop databases and a database user on it.
+- Such a test leaves no database on the server, because it drops its databases when it ends, also when it fails, but a run that was killed cannot do that and leaves databases whose names start with `hm_ledger_` or `hm_data_`. The database user is dropped in the same way, and a killed run can leave one whose name starts with `hm_user_`.
 
 To start a throwaway server with `clickhousectl` (checked with `clickhousectl` 1.0.1 on 22 December 2026):
 

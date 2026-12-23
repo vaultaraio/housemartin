@@ -1,7 +1,7 @@
 //! Schema migrations for ClickHouse. This crate reads a source from a folder, carries out an `up`
-//! or a `down` on one server, records a person's resolve and clears a stale lock: it reads the
-//! files and talks to the server, and the rules for a source, a ledger, a plan and a resolve come
-//! from the core, which it re-exports.
+//! or a `down` on one server, records a person's resolve, clears a stale lock and reads the status
+//! of a target: it reads the files and talks to the server, and the rules for a source, a ledger,
+//! a plan and a resolve come from the core, which it re-exports.
 //!
 //! A whole program, with Tokio as its async runtime (the features `macros` and `rt-multi-thread`
 //! of `tokio`, checked with version 1.55.0 on 23 December 2026):
@@ -52,7 +52,7 @@ mod run;
 pub use clickhouse;
 pub use folder::{FolderError, read_folder};
 pub use housemartin_core::*;
-pub use run::{LockHolder, RequestError, Resolution, RunError, Runner};
+pub use run::{LockHolder, RequestError, Resolution, RunError, Runner, Status};
 
 /// `housemartin::runner!(client, source)` makes a [`Runner`] whose build names the calling
 /// program: the package name, a space and the package version of the crate that calls the macro,

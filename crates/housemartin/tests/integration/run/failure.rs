@@ -1,14 +1,25 @@
-//! A run that fails against a real server: what the ledger records, what the caller is told and
-//! what the next run does.
+//! A run that fails: against a real server, what the ledger records, what the caller is told and
+//! what the next run does, and with no server, that the run ends at its first step.
 
-use housemartin::{PlanError, RunError, Section, UpCommand};
+use housemartin::{LockHolder, PlanError, RunError, Runner, Section, UpCommand};
 
+use crate::server::client_of_no_server;
 use crate::target::{StoredRow, Target, macro_build};
 
 /// A statement that passes the parse check and fails when it runs, with code 60: it names a table
 /// that does not exist.
 pub(super) fn into_a_missing_table(target: &Target) -> String {
     format!("INSERT INTO {}.missing SELECT 1", target.data)
+}
+
+/// The table that a failed statement names, as a person would create it.
+pub(super) async fn create_the_missing_table(target: &Target) {
+    target
+        .execute(&format!(
+            "CREATE TABLE {}.missing (x UInt64) ENGINE = MergeTree ORDER BY x",
+            target.data
+        ))
+        .await;
 }
 
 /// A migration with one statement that succeeds, and the statement.
@@ -225,4 +236,35 @@ async fn a_failed_statement_whose_row_cannot_be_written_gives_the_servers_answer
             && message.ends_with(&request.message),
         "{message}"
     );
+}
+
+/// This test needs no server, so it runs with the tests that need none.
+#[tokio::test]
+async fn a_server_that_does_not_answer_ends_the_run_at_its_first_step() {
+    let source = housemartin::Source::read(Default::default()).expect("an empty source is valid");
+    let runner = Runner::new(client_of_no_server(), source, "a test");
+
+    let error = runner
+        .up(UpCommand::All)
+        .await
+        .expect_err("no server answers");
+
+    assert_eq!(error.kind(), "server-not-answering");
+    let RunError::ServerNotAnswering { error: request } = &error else {
+        panic!("expected a server that does not answer, got {error:?}");
+    };
+    assert_eq!(request.error_code, 0);
+    assert!(!request.message.starts_with("Code:"));
+    let message = error.to_string();
+    assert!(
+        message.contains("nothing was changed") && message.contains("check the address"),
+        "{message}"
+    );
+
+    let error = runner
+        .unlock(&LockHolder::default())
+        .await
+        .expect_err("no server answers");
+
+    assert_eq!(error.kind(), "server-not-answering");
 }
