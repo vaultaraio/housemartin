@@ -68,11 +68,13 @@ impl Settings {
         let text = core::str::from_utf8(bytes).map_err(|error| SourceError::SettingsNotToml {
             message: format!("the file is not UTF-8 text ({error})"),
         })?;
-        let not_toml = |error: toml::de::Error| SourceError::SettingsNotToml {
-            message: error.to_string(),
-        };
-        toml::from_str::<TomlValue>(text).map_err(not_toml)?;
-        let parsed: SettingsFile = toml::from_str(text).map_err(not_toml)?;
+        // The second read cannot fail once the first has passed: every key of `SettingsFile` takes
+        // a value of any type. The two share one `?`, so that every exit can be tested.
+        let parsed: SettingsFile = toml::from_str::<TomlValue>(text)
+            .and_then(|_| toml::from_str(text))
+            .map_err(|error| SourceError::SettingsNotToml {
+                message: error.to_string(),
+            })?;
         parsed.into_settings()
     }
 }
