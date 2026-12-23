@@ -6,6 +6,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use housemartin::FolderError;
+
 /// A folder of one test, removed with all that is in it when the test ends, also when it fails.
 struct TestFolder {
     path: PathBuf,
@@ -91,6 +93,26 @@ fn the_version_is_the_name_and_the_version_of_the_tool() {
 
     let version = format!("housemartin {}\n", env!("CARGO_PKG_VERSION"));
     assert_eq!(ran, (Some(0), version, String::new()));
+}
+
+#[test]
+fn a_default_folder_that_is_not_there_gets_the_hint_to_make_it() {
+    let folder = TestFolder::new("missing-default-folder");
+
+    let ran = housemartin(&folder.path, &["check"]);
+
+    let error = fs::read_dir(folder.path.join("migrations")).expect_err("there is no such folder");
+    let error = FolderError::FolderNotRead {
+        path: "migrations".into(),
+        error,
+    };
+    let program = format!("housemartin{}", std::env::consts::EXE_SUFFIX);
+    let err = format!(
+        "error (folder-not-read): {error}\n\
+         hint: to make the folder and its first migration, run this command with a name of your own in place of `<name>`; to read another folder, give `--source <folder>`:\n\
+         \x20 {program} new \"<name>\"\n"
+    );
+    assert_eq!(ran, (Some(1), String::new(), err));
 }
 
 /// Makes the folder `migrations`, which with no file is a sound source.

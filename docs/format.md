@@ -1066,7 +1066,7 @@ A dry run ends with `server-not-answering`, with `request-failed` when the read 
 
 ## The command line
 
-The *command line* is the commands that a person types, with their options, what each prints and its exit status. Two programs have it, and they are one implementation ([record 0009](adr/0009-the-command-set-from-one-line.md), [record 0058](adr/0058-the-first-build-of-the-command-line.md), [record 0059](adr/0059-the-command-line-is-a-feature-and-one-macro.md), [record 0060](adr/0060-how-the-command-line-is-told-its-server.md), [record 0061](adr/0061-what-status-prints.md), [record 0062](adr/0062-up-and-down-on-the-command-line.md)):
+The *command line* is the commands that a person types, with their options, what each prints and its exit status. Two programs have it, and they are one implementation ([record 0009](adr/0009-the-command-set-from-one-line.md), [record 0058](adr/0058-the-first-build-of-the-command-line.md), [record 0059](adr/0059-the-command-line-is-a-feature-and-one-macro.md), [record 0060](adr/0060-how-the-command-line-is-told-its-server.md), [record 0061](adr/0061-what-status-prints.md), [record 0062](adr/0062-up-and-down-on-the-command-line.md), [record 0063](adr/0063-how-resolve-is-typed.md), [record 0064](adr/0064-unlock-on-the-command-line.md), [record 0065](adr/0065-the-command-line-writes-the-hint.md)):
 
 - The *standalone tool*, the binary `housemartin`, which reads its source from a folder.
 - A program with a built-in source, which gets the commands from one line of its own code.
@@ -1119,7 +1119,7 @@ All of these refusals come before any request is sent.
 
 #### The text
 
-The text is for people and is not part of the format. It holds, in this order: the address; the database, when one is named; the name of the ledger's database; who holds the lock, or that no lock was seen; one line for each entry of [the listing](#the-listing) with its version, name and state, a mark when it has no file and a mark when it is ahead, and under it each of its reasons; and what an `up` would do now.
+The text is for people and is not part of the format. It holds, in this order: the address; the database, when one is named; the name of the ledger's database; who holds the lock, or that no lock was seen; one line for each entry of [the listing](#the-listing) with its version, name and state, a mark when it has no file and a mark when it is ahead, and under it each of its reasons; and what an `up` would do now. A lock that is held and a statement that waits for a person each have their [hint](#the-hint) under them.
 
 #### The JSON
 
@@ -1188,7 +1188,7 @@ When the file is written and its path cannot be printed, `new` ends with `output
 
 `down` takes exactly one of the count and `--to`. With neither or with both it is wrong usage. Both take [the options that name the server](#the-options-that-name-the-server).
 
-The text is for people and is not part of the format; the options, the exit statuses and the kinds are. It starts with the address, and the database when one is named. A run lists each migration that it applied or reverted, then, for an `up` of a target that is ahead of the source, the versions that have no file, then how many there were or that there was nothing to do. A dry run lists each migration with the text of every statement that would be sent, then says how many there are, or that there is nothing to do, and that nothing was changed. The plan that `down` prints before it asks or goes on is the same without the words that nothing was changed, because the run follows it. When an `up` or its dry run fails, standard output stays empty and only the error is printed. A `down` that fails after it printed its plan leaves the plan there. Neither lists the migrations that a run applied or reverted before it failed: a `status` shows what the target holds.
+The text is for people and is not part of the format; the options, the exit statuses and the kinds are. It starts with the address, and the database when one is named. A run lists each migration that it applied or reverted, then, for an `up` of a target that is ahead of the source, the versions that have no file, then how many there were or that there was nothing to do. A dry run lists each migration with the text of every statement that would be sent, then says how many there are, or that there is nothing to do, and that nothing was changed. The plan that `down` prints before it asks or goes on is the same without the words that nothing was changed, because the run follows it. When an `up` or its dry run fails, standard output stays empty and only the error is printed, with its [hint](#the-hint) if it has one. A `down` that fails after it printed its plan leaves the plan there. Neither lists the migrations that a run applied or reverted before it failed: a `status` shows what the target holds.
 
 `down` asks before it reverts. It takes a dry run and prints the plan. With `--dry-run`, or when there is nothing to revert, it ends there and asks nothing. Else it asks a question that names the address and what will be done. The question goes to standard error, and the answer is one line of standard input. Only the answer `yes`, in lowercase and with nothing around it, lets it go on, and any other answer ends it with `not-confirmed`. `--yes` goes on with no question. Without `--yes`, when standard input is not a terminal, it is refused with `confirmation-needed` and no question is asked. So the plan can stand on standard output of a `down` that ends with status 1. Every target counts as protected until the mark of a disposable target exists ([record 0014](adr/0014-protected-unless-marked-disposable.md)); a target that is marked disposable will then skip the question. The plan that `down` shows is a look that can be out of date, because the run reads the ledger again under the lock (see [what a dry run returns](#what-a-dry-run-returns)).
 
@@ -1237,7 +1237,7 @@ There is no `--yes`: the lock is named, or a person answers. The time alone name
 
 The text that `unlock` prints is for people and is not part of the format; the options, the exit statuses and the kinds are. The exit status is 0 when the lock was cleared, the row was written, the lock of the unlock was released and the text was printed. The lines of steps 2 and 4 can stand on standard output of an `unlock` that ends with status 1.
 
-`unlock` ends with a kind of a source or of a folder that is read, with a kind that [a status](#the-kinds-that-a-status-can-end-with) can end with, with a kind that [a run of `unlock`](#the-error-kinds-of-a-run) can end with, or with one of [the kinds of the command line](#the-error-kinds-of-the-command-line). A ledger that the checks refuse ends it at step 1, and the lock stays. With `unlock-not-recorded`, with `lock-not-released` and with `output-not-written` at step 8 the lock that was named is cleared, so a script must not read status 1 with one of those kinds as "nothing was changed". With `request-failed` at step 7 it may be cleared too ([the known limit](#the-takeover)).
+`unlock` ends with a kind of a source or of a folder that is read, with a kind that [a status](#the-kinds-that-a-status-can-end-with) can end with, with a kind that [a run of `unlock`](#the-error-kinds-of-a-run) can end with, or with one of [the kinds of the command line](#the-error-kinds-of-the-command-line). A ledger that the checks refuse ends it at step 1, and the lock stays. From an `unlock` too, `lock-differs` and `lock-not-released` are followed by [the hint](#the-hint) of a lock. With `unlock-not-recorded`, with `lock-not-released` and with `output-not-written` at step 8 the lock that was named is cleared, so a script must not read status 1 with one of those kinds as "nothing was changed". With `request-failed` at step 7 it may be cleared too ([the known limit](#the-takeover)).
 
 ### Output and exit status
 
@@ -1248,6 +1248,25 @@ The text that `unlock` prints is for people and is not part of the format; the o
 | 2 | It was typed wrong |
 
 A result goes to standard output. An error goes to standard error as `error (<kind>): <message>` and a line end, where the kind is the error's stable name. A message can end with the lines of another tool, as `settings-not-toml` does with those of the TOML reader. Wrong usage has the parser's own message on standard error, whose text is not part of the format. The texts for people are not part of the format. The kinds and the statuses are.
+
+### The hint
+
+After the line of some errors, a command writes a *hint* to standard error: a line that starts with `hint:` and says what to check first, and then each command to type, alone on its line after two spaces ([record 0065](adr/0065-the-command-line-writes-the-hint.md)).
+
+| Error | The hint gives |
+| --- | --- |
+| `statement-failed`, `outcome-not-written`, `statement-waiting-for-a-person` | `resolve` for that statement, once with `--ran` and once with `--not-run` |
+| `statement-not-parsed` from `down` or its dry run, for a statement of a down | `resolve` with `--ran`, after the person has reverted the statement by hand |
+| `locked`, `lock-differs`, `lock-not-released` | `unlock --since` with the time of the lock |
+| `folder-not-read` | `new`, to make the folder and its first migration |
+
+No other error has one. `unlock-not-recorded` has none, because its lock is already cleared, and `statement-not-parsed` from an `up` or its dry run has none, because the statement is in a file, which the message says to correct.
+
+A command in a hint starts with the file name of the program that was started. It repeats `--source`, `--url`, `--user`, `--database` and `--ask-password` as they were typed, and the command `new` repeats `--source` alone. A `--source` that names the default folder is not repeated. A value that a POSIX shell would split or change is in single quotes. An address is repeated only after the command accepted it, by the rules of [the options that name the server](#the-options-that-name-the-server). A hint never holds the password that was typed at the terminal, or anything that came from a variable.
+
+The text of `status`, and not its JSON, shows the same hints under a lock that is held and under a statement that waits for a person. When it shows both, look at the lock first: its run may be alive and the statement may be running, and a `resolve` is refused with `locked` while the lock is held.
+
+A hint is for people and its text is not part of the format. A program reads the kind of the error and never the hint.
 
 ### The error kinds of the command line
 

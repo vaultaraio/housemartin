@@ -12,7 +12,7 @@ use super::{BUILD, folder_with, no_shown_question, program_of, run, run_apart, s
 use crate::target::{LOCK_BY_HAND, StoredRow, Target, holder_by_hand};
 
 /// What an `unlock` shows of the lock of [`Target::lock_by_hand`] before anyone agrees.
-fn shown_lock() -> String {
+pub(super) fn shown_lock() -> String {
     let holder = holder_by_hand();
     format!(
         "server: {}\nlock: held by user `{}` since {} UTC, build `{}`, label `{}`\n\
@@ -27,7 +27,7 @@ fn shown_lock() -> String {
 }
 
 /// What an `unlock` shows when it cleared that lock.
-fn cleared() -> String {
+pub(super) fn cleared() -> String {
     format!(
         "{}cleared the lock; the ledger holds a row `unlocked` for it\n",
         shown_lock()
@@ -37,7 +37,7 @@ fn cleared() -> String {
 /// A terminal with a person at it, who answers a question that is shown with `ask`.
 // SMELL: the tests of the question that `down` asks hold the same function. One terminal with a
 // person at it, beside the helpers that every test of the command line shares, would do.
-fn person(ask: fn(&str) -> io::Result<String>) -> Terminal {
+pub(super) fn person(ask: fn(&str) -> io::Result<String>) -> Terminal {
     Terminal {
         is_interactive: || true,
         ask,

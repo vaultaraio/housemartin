@@ -5,6 +5,7 @@ use std::ffi::OsString;
 
 use super::shown::{Shown, ShownLock, ShownServer, ShownUp, assert_shows, migration, server};
 use super::{irreversible, timestamp_source, two_files, up};
+use crate::command_line::hint::{indented, source_and_url, unlock_hint};
 use crate::command_line::{folder_with, program_of, server_url, status_of_folder, tool};
 use crate::target::{LOCK_BY_HAND, Target};
 
@@ -97,12 +98,16 @@ async fn a_lock_that_is_held_is_shown_with_its_four_values() {
     target.lock_by_hand(LOCK_BY_HAND).await;
     let folder = folder_with("status-lock", ledger, &two_files());
     let url = server_url();
+    let options = source_and_url(&folder);
+    let hint = unlock_hint("housemartin", "2026-01-02 03:04:05.006", &options);
+    let hint = indented(&hint, "  ");
 
     let text = format!(
         "server: {url}\n\
          ledger database: {ledger}\n\
          lock: held by user `someone` since 2026-01-02 03:04:05.006 UTC, build `another 1.0`, \
          label `by hand`; `up`, `down` and `resolve` are refused while it is held\n\
+         {hint}\
          migrations:\n\
          \x20 1  first   applied\n\
          \x20 2  second  applied\n\

@@ -9,22 +9,35 @@ use serde::Serialize;
 use super::CommandLine;
 use super::arguments::StatusArguments;
 use super::error::{CommandLineError, write_json, write_result};
+use super::hint::Typed;
 use super::server::{Server, wait_for};
 use crate::{LockHolder, Source, Status};
 
+/// What a `status` works from: its options, the source, and what the hints in its text repeat of
+/// what was typed.
+pub(super) struct Asked<'a> {
+    pub(super) arguments: &'a StatusArguments,
+    pub(super) source: &'a Source,
+    pub(super) typed: &'a Typed,
+}
+
 pub(super) fn status(
     command_line: &CommandLine,
-    arguments: &StatusArguments,
-    source: &Source,
+    asked: Asked<'_>,
     out: &mut dyn Write,
 ) -> Result<(), CommandLineError> {
+    let Asked {
+        arguments,
+        source,
+        typed,
+    } = asked;
     let (server, runner) = command_line.runner(&arguments.server, source.clone())?;
     let status = wait_for(runner.status())??;
     let report = Report::of(&server, &status);
     if arguments.json {
         write_json(out, &report)
     } else {
-        write_result(out, format_args!("{}", report.text()))
+        write_result(out, format_args!("{}", report.text(typed)))
     }
 }
 
@@ -124,7 +137,7 @@ impl<'a> Report<'a> {
     }
 
     /// The text for people. It may change, and is not part of the format.
-    fn text(&self) -> String {
+    fn text(&self, typed: &Typed) -> String {
         let mut lines = vec![format!("server: {}", self.server.url)];
         if let Some(database) = &self.server.database {
             lines.push(format!("database: {database}"));
@@ -141,6 +154,10 @@ impl<'a> Report<'a> {
                 "lock: held by user `{user}` since {since} UTC, build `{build}`, label `{label}`; `up`, `down` and `resolve` are refused while it is held"
             ),
         });
+        if let Some(holder) = self.lock {
+            let hint = typed.hint_for_lock(holder).lines();
+            lines.extend(hint.iter().map(|line| format!("  {line}")));
+        }
         lines.push("migrations:".to_owned());
         let version_width = self.widest(|entry| entry.version.to_string());
         let name_width = self.widest(|entry| entry.name.to_owned());
@@ -158,12 +175,12 @@ impl<'a> Report<'a> {
             lines.push(format!(
                 "  {version:>version_width$}  {name:<name_width$}  {state}{no_file}{ahead}"
             ));
-            // A reason starts under the name.
-            lines.extend(
-                reasons
-                    .iter()
-                    .map(|reason| format!("  {:version_width$}  {}", "", reason.message)),
-            );
+            for reason in reasons {
+                // A reason and its hint start under the name.
+                let indent = format!("  {:version_width$}  ", "");
+                let reason_lines = reason.lines(typed);
+                lines.extend(reason_lines.iter().map(|line| format!("{indent}{line}")));
+            }
         }
         lines.push(self.up.text());
         lines.push(String::new());
@@ -257,6 +274,20 @@ impl<'a> Reason<'a> {
             details,
             message: error.to_string(),
         }
+    }
+
+    /// The lines of the message, and then of the hint when a person must resolve a statement.
+    fn lines(&self, typed: &Typed) -> Vec<String> {
+        let mut lines = vec![self.message.clone()];
+        if let Details::Statement {
+            version,
+            section,
+            position,
+        } = self.details
+        {
+            lines.extend(typed.hint_for_statement(version, section, position).lines());
+        }
+        lines
     }
 }
 

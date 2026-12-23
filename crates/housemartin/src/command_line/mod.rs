@@ -7,6 +7,7 @@ mod confirm;
 mod down;
 mod environment;
 mod error;
+mod hint;
 mod new;
 mod resolve;
 mod server;
@@ -21,6 +22,7 @@ use std::process::ExitCode;
 
 use self::arguments::{SharedCommand, ToolCommand};
 use self::error::{CommandLineError, report, write_result};
+use self::hint::Typed;
 use crate::{Source, read_folder};
 
 pub use self::environment::Environment;
@@ -93,7 +95,7 @@ impl CommandLine {
     {
         let arguments = arguments.into_iter().map(Into::into).collect();
         self.answer(arguments, out, err)
-            .unwrap_or_else(|error| report(&error, err))
+            .unwrap_or_else(|error| report(&error, None, err))
     }
 
     /// [`CommandLine::run`] with the arguments and the streams of this process.
@@ -110,22 +112,30 @@ impl CommandLine {
         out: &mut dyn Write,
         err: &mut dyn Write,
     ) -> Result<ExitCode, CommandLineError> {
+        let program = arguments.first().cloned();
         match &self.source {
             ProgramSource::BuiltIn(source) => match arguments::parse_program(arguments) {
-                Ok(typed) => self.run_shared(&typed.command, source, out)?,
-                Err(refusal) => return self.answer_parser(&refusal, out, err),
+                Ok(parsed) => {
+                    let typed = Typed::by_program(program.as_deref(), &parsed);
+                    let ran = self.run_shared(&parsed.command, source, &typed, out);
+                    Ok(finish(ran, &typed, err))
+                }
+                Err(refusal) => self.answer_parser(&refusal, out, err),
             },
             ProgramSource::Folder => match arguments::parse_tool(arguments) {
-                Ok(typed) => match typed.command {
-                    ToolCommand::New { name } => new::new_migration(&typed.source, &name, out)?,
-                    ToolCommand::Shared(command) => {
-                        self.run_shared(&command, &read_folder(&typed.source)?, out)?;
-                    }
-                },
-                Err(refusal) => return self.answer_parser(&refusal, out, err),
+                Ok(parsed) => {
+                    let typed = Typed::by_tool(program.as_deref(), &parsed);
+                    let ran = match parsed.command {
+                        ToolCommand::New { name } => new::new_migration(&parsed.source, &name, out),
+                        ToolCommand::Shared(command) => read_folder(&parsed.source)
+                            .map_err(CommandLineError::from)
+                            .and_then(|source| self.run_shared(&command, &source, &typed, out)),
+                    };
+                    Ok(finish(ran, &typed, err))
+                }
+                Err(refusal) => self.answer_parser(&refusal, out, err),
             },
         }
-        Ok(ExitCode::SUCCESS)
     }
 
     /// Writes what the parser has to say when no command is to be run: help, the version or what
@@ -154,15 +164,31 @@ impl CommandLine {
         &self,
         command: &SharedCommand,
         source: &Source,
+        typed: &Typed,
         out: &mut dyn Write,
     ) -> Result<(), CommandLineError> {
         match command {
             SharedCommand::Check => check::check(source, out),
-            SharedCommand::Status(arguments) => status::status(self, arguments, source, out),
+            SharedCommand::Status(arguments) => {
+                let asked = status::Asked {
+                    arguments,
+                    source,
+                    typed,
+                };
+                status::status(self, asked, out)
+            }
             SharedCommand::Up(arguments) => up::up(self, arguments, source, out),
             SharedCommand::Down(arguments) => down::down(self, arguments, source, out),
             SharedCommand::Resolve(arguments) => resolve::resolve(self, arguments, source, out),
             SharedCommand::Unlock(arguments) => unlock::unlock(self, arguments, source, out),
         }
+    }
+}
+
+/// Gives the exit status of a command that was run. If it failed, its error is written first.
+fn finish(ran: Result<(), CommandLineError>, typed: &Typed, err: &mut dyn Write) -> ExitCode {
+    match ran {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => report(&error, Some(typed), err),
     }
 }
