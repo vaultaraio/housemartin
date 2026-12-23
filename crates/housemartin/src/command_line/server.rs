@@ -113,8 +113,36 @@ fn holds_credentials(url: &str) -> bool {
     url.contains('@')
         || query.split('&').any(|part| {
             let name = part.split_once('=').map_or(part, |(name, _)| name);
-            name == "user" || name == "password"
+            let name = percent_decode(name);
+            // The server takes both names in any letter case when it checks who asks (measured on
+            // ClickHouse 27.1.1.785).
+            name.eq_ignore_ascii_case(b"user") || name.eq_ignore_ascii_case(b"password")
         })
+}
+
+/// Reads the percent escapes of a name in a query, because the server does so before it compares
+/// the name. A `%` with two hex digits behind it is one byte, and everything else stays as it was
+/// typed.
+fn percent_decode(name: &str) -> Vec<u8> {
+    let hex_digit = |byte: u8| {
+        char::from(byte)
+            .to_digit(16)
+            .and_then(|digit| u8::try_from(digit).ok())
+    };
+    let mut decoded = Vec::with_capacity(name.len());
+    let mut rest = name.as_bytes();
+    while let [first, after_first @ ..] = rest {
+        if let [b'%', high, low, after_escape @ ..] = rest
+            && let (Some(high), Some(low)) = (hex_digit(*high), hex_digit(*low))
+        {
+            decoded.push(high * 16 + low);
+            rest = after_escape;
+        } else {
+            decoded.push(*first);
+            rest = after_first;
+        }
+    }
+    decoded
 }
 
 /// Waits for one call of the library on a runtime that lives for that call.
