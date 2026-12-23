@@ -9,6 +9,7 @@ mod new;
 mod resolve;
 mod server;
 mod status;
+mod unlock;
 mod up;
 
 use std::collections::BTreeMap;

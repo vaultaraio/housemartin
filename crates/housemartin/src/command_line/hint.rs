@@ -177,6 +177,7 @@ fn server_and_down(command: &SharedCommand) -> (Option<&ServerOptions>, bool) {
         SharedCommand::Up(arguments) => (Some(&arguments.server), false),
         SharedCommand::Down(arguments) => (Some(&arguments.server), true),
         SharedCommand::Resolve(arguments) => (Some(&arguments.server), false),
+        SharedCommand::Unlock(arguments) => (Some(&arguments.server), false),
     }
 }
 

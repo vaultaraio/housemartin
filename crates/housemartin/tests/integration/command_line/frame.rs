@@ -23,7 +23,7 @@ fn help_lists_the_commands_and_the_options_of_each_program() {
     assert_eq!(tool_help.err, "");
     assert_eq!(
         listed_commands(&tool_help.out),
-        ["new", "check", "status", "up", "down", "resolve"]
+        ["new", "check", "status", "up", "down", "resolve", "unlock"]
     );
     assert!(
         tool_help.out.contains("--source <FOLDER>") && tool_help.out.contains("--version"),
@@ -36,7 +36,7 @@ fn help_lists_the_commands_and_the_options_of_each_program() {
     assert_eq!(program_help.err, "");
     assert_eq!(
         listed_commands(&program_help.out),
-        ["check", "status", "up", "down", "resolve"]
+        ["check", "status", "up", "down", "resolve", "unlock"]
     );
     assert!(
         !program_help.out.contains("--source"),
@@ -54,6 +54,8 @@ fn help_lists_the_commands_and_the_options_of_each_program() {
         (&tool, "status", "[default: http://localhost:8123]"),
         (&program, "status", "--ask-password"),
         (&program, "resolve", "--migration <VERSION>"),
+        (&tool, "unlock", "--since <TIME>"),
+        (&program, "unlock", "--label <TEXT>"),
     ] {
         let help = run(command_line, &[command, "--help"]);
         assert_eq!(help.status, ExitCode::SUCCESS, "{command}");
@@ -92,7 +94,7 @@ fn wrong_usage_ends_with_status_2_and_the_parsers_message() {
         (&tool, &["status", "--password", "x"], "'--password'"),
         (&tool, &["check", "--url", "x"], "'--url'"),
         (&program, &["--url", "x", "status"], "'--url'"),
-        (&tool, &["unlock"], "'unlock'"),
+        (&tool, &["history"], "'history'"),
         (&tool, &["help"], "'help'"),
         (&tool, &["new"], "<NAME>"),
         (&program, &["new", "x"], "'new'"),

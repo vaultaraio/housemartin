@@ -187,6 +187,11 @@ macro_rules! source {
 /// - `resolve` records whether a failed statement ran, after a person checked the target:
 ///   `resolve --migration <version> --section <up|down> --statement <position>` with `--ran` or
 ///   `--not-run`, and `--label <text>` for a label on the row. It sends no statement of a migration.
+/// - `unlock` clears the lock that a dead run left, after a person made sure that no run is alive.
+///   It shows the lock and asks, and only the answer `yes` goes on. `--since "<time>"` names the
+///   lock by its time and asks nothing. A script needs it, and that person gives it the time: a
+///   program must not read the time and pass it on by itself. `--label <text>` gives a label for
+///   the row.
 /// - `--help` describes the program, or a command when it follows one.
 /// - `--version` prints the build: the package name and the package version of the crate that calls
 ///   the macro, taken when that crate is compiled, as with [`runner!`].

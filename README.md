@@ -2,7 +2,7 @@
 
 Schema migrations for ClickHouse, written in Rust: a library, a command-line tool, and a written format that other languages can implement.
 
-> **Status: early development.** What works now, with the code of this repository: building the migrations of a folder into a Rust program or reading them from the folder, an `up`, a `down`, a `resolve` of a statement, an `unlock` of a stale lock, a `status` of a target and a dry run of an `up` or of a `down` on one server, called from Rust, and a command line with `check`, `new`, `status`, `up`, `down` and `resolve`. What does not work yet: `unlock` on the command line, and clusters. Nothing is released: each 0.0.0 release on crates.io is a placeholder that holds a name.
+> **Status: early development.** What works now, with the code of this repository: building the migrations of a folder into a Rust program or reading them from the folder, an `up`, a `down`, a `resolve` of a statement, an `unlock` of a stale lock, a `status` of a target and a dry run of an `up` or of a `down` on one server, called from Rust, and a command line with `check`, `new`, `status`, `up`, `down`, `resolve` and `unlock`. What does not work yet: clusters. Nothing is released: each 0.0.0 release on crates.io is a placeholder that holds a name.
 
 ## What it is being built to do
 
@@ -190,7 +190,7 @@ Two names are worth knowing now, because they differ:
 
 ### The command line
 
-The command line has six commands so far: `new` writes the next migration file and `check` says whether the source is sound, and neither needs a server; `status` reads a server and shows what is applied, what is pending and who holds the lock; `up` applies the pending migrations and `down` reverts applied ones; and `resolve` records on a server whether a failed statement ran. Build the tool from this repository with `cargo build -p housemartin-cli`, which makes `target/debug/housemartin`, or run it with cargo:
+The command line has seven commands so far: `new` writes the next migration file and `check` says whether the source is sound, and neither needs a server; `status` reads a server and shows what is applied, what is pending and who holds the lock; `up` applies the pending migrations and `down` reverts applied ones; `resolve` records on a server whether a failed statement ran; and `unlock` clears the lock that a dead run left. Build the tool from this repository with `cargo build -p housemartin-cli`, which makes `target/debug/housemartin`, or run it with cargo:
 
 ```sh
 cargo run -p housemartin-cli -- --source crates/housemartin/migrations check
@@ -224,7 +224,7 @@ fn main() -> std::process::ExitCode {
 }
 ```
 
-Such a program has `check`, `status`, `up`, `down` and `resolve`, and no `--source` and no `new`, because its source is inside it. `unlock` is called from Rust for now.
+Such a program has `check`, `status`, `up`, `down`, `resolve` and `unlock`, and no `--source` and no `new`, because its source is inside it.
 
 `status` shows what a target holds. It only reads. With the one migration that was written above, on a server with no ledger yet:
 
@@ -307,6 +307,19 @@ the next up sends the statement again
 
 `resolve` only records: it sends no statement of a migration. `--label <text>` puts a text of your own on the row of the ledger. The text that `resolve` prints is for people and may change.
 
+A run whose process was killed leaves its lock, and every later `up`, `down` and `resolve` is refused with `locked`. **Make sure first that no run is alive**: `unlock` cannot check it, and clearing the lock of a live run can leave a ledger that every later run refuses. `unlock` shows the lock that it found and asks, and only the answer `yes` goes on:
+
+```text
+$ housemartin unlock --url http://localhost:8137
+server: http://localhost:8137
+lock: held by user `default` since 2026-12-23 21:43:51.430 UTC, build `housemartin 0.0.0`, label ``
+make sure that no run is alive: unlock cannot check it, and clearing the lock of a live run can leave a ledger that every later run refuses
+This will clear the lock held since 2026-12-23 21:43:51.430 UTC on the server at http://localhost:8137. Type yes to go on, or anything else to stop: yes
+cleared the lock; the ledger holds a row `unlocked` for it
+```
+
+A script has no one to answer. A person who made sure that no run is alive gives it the time of the lock with `--since "<time>"`, which names the lock and asks nothing. The error `locked` and `status` show that time. Both also print the whole `unlock` command, with that time, as a hint. A script must not read the time and pass it on by itself, because a program never unlocks by itself. There is no `--yes`. `unlock` takes `--label <text>` too, and the text that it prints is for people and may change.
+
 A command that needs a server is told it in the same way in the tool and in a program with a built-in source. A flag wins over its variable:
 
 | Option | Variable | When neither is given |
@@ -349,7 +362,7 @@ CI runs `just ci` on every pull request. That adds a secret scan of the history,
 | `CONTEXT.md` | The words the project uses, with one meaning each |
 | `justfile` | The everyday commands |
 
-`housemartin-core` reads a source and its settings, and gives each migration its checksum, the statements of its up and either the statements of its down or the mark that it is irreversible. It also reads the rows of a ledger, given to it as data, and works out the state of each statement and migration. From a source, that state and a command, it makes the plan of an up or of a down: the statements to send, in order, and the row that closes each migration, or one error. It also lists every migration with its state. It also says whether a person may resolve a statement of a ledger. `housemartin` reads the files of a source from a folder, or has the macro of `housemartin-macros` put them into a binary, and carries such a plan out on one server: it creates the ledger, holds a lock, has the server parse every statement first, and records each statement as it sends it. It also records a person's resolve of a statement, clears a stale lock, reads the status of a target and makes a dry run of an `up` or of a `down`. `housemartin-cli` is the standalone tool: the command line with `check`, `new`, `status`, `up`, `down` and `resolve`.
+`housemartin-core` reads a source and its settings, and gives each migration its checksum, the statements of its up and either the statements of its down or the mark that it is irreversible. It also reads the rows of a ledger, given to it as data, and works out the state of each statement and migration. From a source, that state and a command, it makes the plan of an up or of a down: the statements to send, in order, and the row that closes each migration, or one error. It also lists every migration with its state. It also says whether a person may resolve a statement of a ledger. `housemartin` reads the files of a source from a folder, or has the macro of `housemartin-macros` put them into a binary, and carries such a plan out on one server: it creates the ledger, holds a lock, has the server parse every statement first, and records each statement as it sends it. It also records a person's resolve of a statement, clears a stale lock, reads the status of a target and makes a dry run of an `up` or of a `down`. `housemartin-cli` is the standalone tool: the command line with `check`, `new`, `status`, `up`, `down`, `resolve` and `unlock`.
 
 ## Design
 

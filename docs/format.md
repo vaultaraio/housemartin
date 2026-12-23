@@ -4,7 +4,7 @@ Format version 1, a draft that may change until the first release.
 
 This document says what a source is and how an implementation reads it, what the ledger holds and how it is read, what an `up` or a `down` sends, how every migration is listed with its state, how a run carries that out on a server, how a person resolves a statement, how a person clears a stale lock, how a status reads a target, what a dry run returns, and what the command line takes and prints. A source is the set of migrations and the settings that the tool is given. The ledger is the table in the target where the tool records what it did. Every implementation, in Rust or in another language, follows these rules, and the cases in [the conformance suite](../conformance/README.md) check them. A change to a rule changes this document and its cases in the same pull request.
 
-This version covers reading a source and its settings, [building a source into a binary](#a-source-that-is-built-into-a-binary), the text, the checksum, the sections and the statements of each migration, the [session statements](#session-statements) that are refused, reading the rows of [the ledger](#the-ledger), [the plan](#the-plan) of an `up` and of a `down`, [the listing](#the-listing) of every migration, [a run](#a-run) on one server, [a resolve](#resolve), [an unlock](#unlock), [a status](#status), [a dry run](#a-dry-run) and [the command line](#the-command-line) with `check`, `new`, `status`, `up`, `down` and `resolve`. Not built yet: `unlock` on the command line, and a run on a cluster.
+This version covers reading a source and its settings, [building a source into a binary](#a-source-that-is-built-into-a-binary), the text, the checksum, the sections and the statements of each migration, the [session statements](#session-statements) that are refused, reading the rows of [the ledger](#the-ledger), [the plan](#the-plan) of an `up` and of a `down`, [the listing](#the-listing) of every migration, [a run](#a-run) on one server, [a resolve](#resolve), [an unlock](#unlock), [a status](#status), [a dry run](#a-dry-run) and [the command line](#the-command-line) with `check`, `new`, `status`, `up`, `down`, `resolve` and `unlock`. Not built yet: a run on a cluster.
 
 ## What an implementation is given
 
@@ -1066,7 +1066,7 @@ A dry run ends with `server-not-answering`, with `request-failed` when the read 
 
 ## The command line
 
-The *command line* is the commands that a person types, with their options, what each prints and its exit status. Two programs have it, and they are one implementation ([record 0009](adr/0009-the-command-set-from-one-line.md), [record 0058](adr/0058-the-first-build-of-the-command-line.md), [record 0059](adr/0059-the-command-line-is-a-feature-and-one-macro.md), [record 0060](adr/0060-how-the-command-line-is-told-its-server.md), [record 0061](adr/0061-what-status-prints.md), [record 0062](adr/0062-up-and-down-on-the-command-line.md)):
+The *command line* is the commands that a person types, with their options, what each prints and its exit status. Two programs have it, and they are one implementation ([record 0009](adr/0009-the-command-set-from-one-line.md), [record 0058](adr/0058-the-first-build-of-the-command-line.md), [record 0059](adr/0059-the-command-line-is-a-feature-and-one-macro.md), [record 0060](adr/0060-how-the-command-line-is-told-its-server.md), [record 0061](adr/0061-what-status-prints.md), [record 0062](adr/0062-up-and-down-on-the-command-line.md), [record 0063](adr/0063-how-resolve-is-typed.md), [record 0064](adr/0064-unlock-on-the-command-line.md), [record 0065](adr/0065-the-command-line-writes-the-hint.md)):
 
 - The *standalone tool*, the binary `housemartin`, which reads its source from a folder.
 - A program with a built-in source, which gets the commands from one line of its own code.
@@ -1081,6 +1081,7 @@ The *command line* is the commands that a person types, with their options, what
 | `up` | yes | yes | yes |
 | `down` | yes | yes | yes |
 | `resolve` | yes | yes | yes |
+| `unlock` | yes | yes | yes |
 
 A program with a built-in source has no `new`, because `new` writes a file into a source folder and its source is inside the program. There is no `help` command.
 
@@ -1212,6 +1213,32 @@ The text that `resolve` prints is for people and is not part of the format. It h
 
 `resolve` ends with a kind of a source or of a folder that is read, with a kind that [a run of `resolve`](#the-error-kinds-of-a-run) can end with, with the kind of [a ledger](#the-checks-of-a-ledger) that the checks refuse, with `statement-not-resolvable`, or with one of [the kinds of the command line](#the-error-kinds-of-the-command-line). With `lock-not-released` and with `output-not-written` the row is written, so a script must not read status 1 with one of those two kinds as "nothing was recorded". With `request-failed` the row may be written too, when the answer to its write was lost.
 
+### `unlock`
+
+`unlock` clears the lock that a dead run left, by [an unlock](#unlock) ([record 0064](adr/0064-unlock-on-the-command-line.md)). It cannot check that no run is alive, so a person makes sure of it first. It takes these steps, in this order, and the first one that fails ends it.
+
+1. Take [a status](#status) of the target with the source. It changes nothing.
+2. Print the address, and the database when one is named.
+3. When the status shows no lock, end with `not-locked`.
+4. Print the four values of the holder of the lock, and the warning to make sure that no run is alive.
+5. With `--since`, compare its value with the `since` of the lock, as text. The value names the lock when it is that `since`, or that `since` followed by one space and `UTC`, the form in which the texts for people show the time. The first form is compared first. Nothing is trimmed, the letter case counts and the value is not read as a time. With any other value, end with `since-differs`.
+6. Without `--since`, ask, as [`down`](#up-and-down) asks: the question names the address and the lock, it goes to standard error, and the answer is one line of standard input. Only the answer `yes`, in lowercase and with nothing around it, goes on, and any other answer ends the command with `not-confirmed`. When standard input is not a terminal, the command is refused with `confirmation-needed` and no question is asked.
+7. Take [the steps of an unlock](#the-steps-of-an-unlock) with the four values that step 1 read and with the settings of the source.
+8. Print one line that says that the lock was cleared and that the ledger holds a row for it.
+
+Nothing is changed before step 7.
+
+| Option | Holds |
+| --- | --- |
+| `--since "<time>"` | The `since` of the lock to clear, as the lock holds it, such as `2026-12-23 10:15:02.123`, or that text followed by ` UTC`, as the texts for people show it. It names the lock, and nothing is asked |
+| `--label <text>` | [The label](adr/0049-where-the-build-and-the-label-come-from.md) of the run, stored as given. Without the option the label is empty |
+
+There is no `--yes`: the lock is named, or a person answers. The time alone names the lock, because the command compares it with the lock that it has just read. The unlock of step 7 compares all four values again just before [the takeover](#the-takeover), so a lock that changed before that comparison is not cleared: the command ends with `lock-differs`, or with `not-locked` when the lock is gone. The known limit of the takeover remains. `--since` does not let a program unlock by itself: a person makes sure that no run is alive and gives the time, and a script must not read the time from an error or from a status and pass it on. The command also takes [the options that name the server](#the-options-that-name-the-server).
+
+The text that `unlock` prints is for people and is not part of the format; the options, the exit statuses and the kinds are. The exit status is 0 when the lock was cleared, the row was written, the lock of the unlock was released and the text was printed. The lines of steps 2 and 4 can stand on standard output of an `unlock` that ends with status 1.
+
+`unlock` ends with a kind of a source or of a folder that is read, with a kind that [a status](#the-kinds-that-a-status-can-end-with) can end with, with a kind that [a run of `unlock`](#the-error-kinds-of-a-run) can end with, or with one of [the kinds of the command line](#the-error-kinds-of-the-command-line). A ledger that the checks refuse ends it at step 1, and the lock stays. From an `unlock` too, `lock-differs` and `lock-not-released` are followed by [the hint](#the-hint) of a lock. With `unlock-not-recorded`, with `lock-not-released` and with `output-not-written` at step 8 the lock that was named is cleared, so a script must not read status 1 with one of those kinds as "nothing was changed". With `request-failed` at step 7 it may be cleared too ([the known limit](#the-takeover)).
+
 ### Output and exit status
 
 | Status | When |
@@ -1243,7 +1270,7 @@ A hint is for people and its text is not part of the format. A program reads the
 
 ### The error kinds of the command line
 
-A command ends with a kind of a source, of a folder that is read, of [a status](#the-kinds-that-a-status-can-end-with), of [a run](#the-error-kinds-of-a-run) (`up` and `down`), of [a dry run](#the-kinds-that-a-dry-run-can-end-with) (`up` and `down`), with one of the kinds that the part on `resolve` names, or with one of these.
+A command ends with a kind of a source, of a folder that is read, of [a status](#the-kinds-that-a-status-can-end-with), of [a run](#the-error-kinds-of-a-run) (`up` and `down`), of [a dry run](#the-kinds-that-a-dry-run-can-end-with) (`up` and `down`), with one of the kinds that the part on `resolve` or the part on `unlock` names, or with one of these.
 
 | Kind | When | The error holds |
 | --- | --- | --- |
@@ -1259,8 +1286,9 @@ A command ends with a kind of a source, of a folder that is read, of [a status](
 | `not-a-terminal` | `--ask-password` when standard input is not a terminal | nothing |
 | `password-not-read` | The password cannot be read from the terminal | what the operating system answered |
 | `runtime-not-started` | The runtime that the command needs cannot be started | what the operating system answered |
-| `confirmation-needed` | `down` must ask, because it has something to revert and neither `--yes` nor `--dry-run` was given, and standard input is not a terminal | nothing |
-| `not-confirmed` | The answer to the question of `down` is not `yes`, or cannot be read | the answer, or what the operating system answered |
+| `confirmation-needed` | A command must ask and standard input is not a terminal: `down`, because it has something to revert and neither `--yes` nor `--dry-run` was given, or `unlock`, because it found a lock and `--since` was not given | the option of the command that goes on with no question |
+| `not-confirmed` | The answer to the question of `down` or of `unlock` is not `yes`, or cannot be read | the answer, or what the operating system answered, and the option of the command that goes on with no question |
+| `since-differs` | `unlock --since` names another time than the lock that was read holds | the time that was named, and the `since` of the lock |
 
 These kinds have no case in the conformance suite. Each implementation tests them on real folders, and against a real server where a request is sent.
 
