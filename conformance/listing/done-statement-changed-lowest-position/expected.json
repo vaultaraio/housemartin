@@ -1,0 +1,5 @@
+{
+  "migrations": [
+    { "version": 1, "name": "create_trades", "file": "0001_create_trades.sql", "state": "partly-applied", "reasons": [ { "kind": "done-statement-changed", "version": 1, "position": 1 } ], "ahead": false }
+  ]
+}

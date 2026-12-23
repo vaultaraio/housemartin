@@ -1,8 +1,8 @@
 //! Schema migrations for ClickHouse. This crate builds a source into a program with [`source!`] or
 //! reads one from a folder with [`read_folder`], carries out an `up` or a `down` on one server,
-//! records a person's resolve, clears a stale lock and reads the status of a target: it reads the
-//! files and talks to the server, and the rules for a source, a ledger, a plan and a resolve come
-//! from the core, which it re-exports.
+//! records a person's resolve, clears a stale lock, reads the status of a target and makes a dry
+//! run of an `up` or of a `down`: it reads the files and talks to the server, and the rules for a
+//! source, a ledger, a plan and a resolve come from the core, which it re-exports.
 //!
 //! A whole program, with Tokio as its async runtime (the features `macros` and `rt-multi-thread`
 //! of `tokio`, checked with version 1.55.0 on 23 December 2026):

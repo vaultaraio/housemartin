@@ -1,0 +1,7 @@
+{
+  "migrations": [
+    { "version": 1, "name": "create_trades", "file": "0001_create_trades.sql", "state": "applied", "reasons": [], "ahead": false },
+    { "version": 2, "name": "add_note", "file": "0002_add_note.sql", "state": "pending", "reasons": [ { "kind": "pending-below-applied", "version": 2, "file": "0002_add_note.sql", "highest_applied": 3 } ], "ahead": false },
+    { "version": 3, "name": "add_venue", "file": "0003_add_venue.sql", "state": "applied", "reasons": [], "ahead": false }
+  ]
+}

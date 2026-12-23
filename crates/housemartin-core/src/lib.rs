@@ -3,7 +3,8 @@
 //! reads a source and its settings, and gives each migration its checksum and the statements of
 //! its up and of its down. It also reads a ledger and works out what its rows say about each
 //! migration. From those it makes the plan of an up or of a down: what to send, in order. It also
-//! says which statement of a ledger a person may resolve.
+//! says which statement of a ledger a person may resolve, and it lists every migration of a source
+//! and a ledger with its state.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -27,7 +28,8 @@ pub use migration::{
     Checksum, Down, Migration, Section, Statement, Version, without_data_after_values,
 };
 pub use plan::{
-    ClosingRow, DownCommand, Plan, PlanError, PlannedMigration, PlannedStatement, UpCommand,
+    ClosingRow, DownCommand, ListedMigration, ListedState, Listing, Plan, PlanError,
+    PlannedMigration, PlannedStatement, UpCommand,
 };
 pub use resolve::{ResolveError, StatementToResolve};
 pub use settings::{FormatVersion, Numbering, Settings};

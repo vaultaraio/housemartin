@@ -2,9 +2,9 @@
 
 Format version 1, a draft that may change until the first release.
 
-This document says what a source is and how an implementation reads it, what the ledger holds and how it is read, what an `up` or a `down` sends, how a run carries that out on a server, how a person resolves a statement, how a person clears a stale lock, how a status reads a target, and what the command line takes and prints. A source is the set of migrations and the settings that the tool is given. The ledger is the table in the target where the tool records what it did. Every implementation, in Rust or in another language, follows these rules, and the cases in [the conformance suite](../conformance/README.md) check them. A change to a rule changes this document and its cases in the same pull request.
+This document says what a source is and how an implementation reads it, what the ledger holds and how it is read, what an `up` or a `down` sends, how every migration is listed with its state, how a run carries that out on a server, how a person resolves a statement, how a person clears a stale lock, how a status reads a target, what a dry run returns, and what the command line takes and prints. A source is the set of migrations and the settings that the tool is given. The ledger is the table in the target where the tool records what it did. Every implementation, in Rust or in another language, follows these rules, and the cases in [the conformance suite](../conformance/README.md) check them. A change to a rule changes this document and its cases in the same pull request.
 
-This version covers reading a source and its settings, [building a source into a binary](#a-source-that-is-built-into-a-binary), the text, the checksum, the sections and the statements of each migration, the [session statements](#session-statements) that are refused, reading the rows of [the ledger](#the-ledger), [the plan](#the-plan) of an `up` and of a `down`, [a run](#a-run) on one server, [a resolve](#resolve), [an unlock](#unlock), [a status](#status) and [the command line](#the-command-line) with `check` and `new`. Not built yet: the commands of the command line that need a server, and a run on a cluster.
+This version covers reading a source and its settings, [building a source into a binary](#a-source-that-is-built-into-a-binary), the text, the checksum, the sections and the statements of each migration, the [session statements](#session-statements) that are refused, reading the rows of [the ledger](#the-ledger), [the plan](#the-plan) of an `up` and of a `down`, [the listing](#the-listing) of every migration, [a run](#a-run) on one server, [a resolve](#resolve), [an unlock](#unlock), [a status](#status), [a dry run](#a-dry-run) and [the command line](#the-command-line) with `check` and `new`. Not built yet: the commands of the command line that need a server, and a run on a cluster.
 
 ## What an implementation is given
 
@@ -584,6 +584,74 @@ DROP TABLE trades;
 
 The ledger holds the four rows of [the example of a ledger](#the-state-of-a-ledger), so the second statement is waiting for a person. An `up` is refused with `statement-waiting-for-a-person`: version 1, section `up`, position 2. After the fifth row, `resolved` with `ran` false, the plan of an `up` holds one migration: version 1, `create_trades`, one statement to send, `ALTER TABLE trades ADD COLUMN note String` at position 2, and the closing row `applied` with the checksum of the file and the down `DROP TABLE trades`. A `down 1` is refused with `migration-partly-applied` at version 1, because the first statement is done.
 
+## The listing
+
+A *listing* is every migration of a source and a ledger, each with its state and with each reason that an `up` is refused because of it ([record 0056](adr/0056-a-listing-gives-every-migration-its-state.md)). It is given a source that an implementation accepted and [the state of a ledger](#the-state-of-a-ledger) that it accepted, and it returns the list. It never returns an error. The words *has a file*, *applied* and *pending* mean what they mean in [the plan](#what-is-given-and-what-is-returned).
+
+### Which migrations are listed
+
+Take every version that occurs in the source or in the state, in ascending order, compared as numbers. A version is listed when it has a file, or the state shows it as applied, or the state shows it as partly applied. So a migration is left out exactly when it has no file, is pending and has not stopped partway: for example one that was reverted and whose file is gone, or one that has only statements to send again and no file.
+
+### What an entry holds
+
+- The version.
+- The **name**: the name in the state when the ledger holds the migration, also when it is pending there, and else the name in the source. The two names are not compared.
+- The **file**: the name of the file, as given, or nothing when the source holds no file.
+- The **state**, one of `applied`, `partly-reverted`, `partly-applied` and `pending`. An applied migration that has [stopped partway](#the-state-of-a-ledger) is `partly-reverted` and not also `applied`. A pending one that has stopped partway is `partly-applied` and not also `pending`.
+- The **reasons**: none or more. Each one is an error of [the plan](#the-refusals-of-a-plan), with the same kind and details.
+- Whether it is **ahead**. Here the word is said of one migration: it is applied, it has no file, and its version is above the highest version in the source. With a source that holds no migration, every applied migration is. So an applied migration with no file is either ahead or has the reason `applied-migration-missing`, never both. A pending migration is never ahead.
+
+The reasons of one migration stand in this order:
+
+1. `statement-waiting-for-a-person`, one for each statement of the attempt that is waiting for a person, the up before the down, then by ascending position.
+2. `migration-partly-reverted`, when the migration is partly reverted.
+3. For an applied migration, also a partly reverted one: `applied-migration-changed` or `applied-migration-missing`, as [the refusals of a plan](#the-refusals-of-a-plan) say.
+4. For a pending migration: `pending-below-applied` when it has a file, then one `done-statement-changed`, at the lowest position, as the same part says.
+
+### The listing and the plan
+
+An `up` with no `--to` is refused exactly when the listing holds a reason. Its error is the first `statement-waiting-for-a-person` in the list, else the first `migration-partly-reverted`, else the first reason of the list. So it is the first one in [the order of the checks of a plan](#the-order-of-the-checks-of-a-plan). When the plan is made, what it calls ahead is the versions of the migrations that are ahead in the listing.
+
+`version-not-in-source`, and every refusal of a `down`, is about a command, not about a migration, so a listing holds none of them.
+
+### An example of a listing
+
+The source has three files. `0001_create_trades.sql`:
+
+```sql
+CREATE TABLE trades (id UInt64) ENGINE = MergeTree ORDER BY id;
+-- housemartin:down
+DROP TABLE trades;
+```
+
+`0002_add_columns.sql`:
+
+```sql
+ALTER TABLE trades ADD COLUMN note String;
+ALTER TABLE trades ADD COLUMN venue String;
+-- housemartin:down
+ALTER TABLE trades DROP COLUMN venue;
+ALTER TABLE trades DROP COLUMN note;
+```
+
+`0003_create_quotes.sql`:
+
+```sql
+CREATE TABLE quotes (id UInt64) ENGINE = MergeTree ORDER BY id;
+-- housemartin:down
+DROP TABLE quotes;
+```
+
+The ledger shows migration 1 applied. Of the up of migration 2, statement 1 is done and statement 2 is waiting for a person. The listing holds:
+
+| Version | Name | File | State | Reasons | Ahead |
+| --- | --- | --- | --- | --- | --- |
+| 1 | `create_trades` | `0001_create_trades.sql` | `applied` | none | no |
+| 2 | `add_columns` | `0002_add_columns.sql` | `partly-applied` | `statement-waiting-for-a-person` (version 2, section `up`, position 2) | no |
+| 3 | `create_quotes` | `0003_create_quotes.sql` | `pending` | none | no |
+
+An `up` is refused with that reason. The case `conformance/listing/a-statement-waits-in-the-second-of-three` holds this example.
+
 ## A run
 
 A *run* is one use of `up`, of `down`, of `resolve` or of `unlock`, on one server. This part covers a run of `up` or of `down`, the part [Resolve](#resolve) says what a run of `resolve` does, and the part [Unlock](#unlock) what a run of `unlock` does. The facts about a server in this part were checked against ClickHouse 27.1.1.785 on 22 December 2026.
@@ -755,7 +823,7 @@ When the `started` row cannot be written, the statement is not sent. When the ou
 | `statement-failed` | A statement was sent and failed | version, name, section, position, query id, and the request's error |
 | `outcome-not-written` | The row of an outcome could not be written | version, name, section, position, query id, the statement's error if it failed, and the error of the write |
 
-The error of a request is an error code, read as above, and a text. The [kinds of a ledger, of a plan and of a resolve](#error-kinds) reach the caller unchanged, except that an unlock gives an error of the ledger inside `unlock-not-recorded`. A run of `resolve` can end with `server-not-answering`, `request-failed`, `locked` or `lock-not-released`. A run of `unlock` can end with `server-not-answering`, `request-failed`, `not-locked`, `lock-differs`, `unlock-not-recorded` or `lock-not-released`. A [status](#status) is not a run, and [its kinds](#the-kinds-that-a-status-can-end-with) are listed with it. The kind `bad-ledger-database` ends no run, because the caller gets it when it gives the name.
+The error of a request is an error code, read as above, and a text. The [kinds of a ledger, of a plan and of a resolve](#error-kinds) reach the caller unchanged, except that an unlock gives an error of the ledger inside `unlock-not-recorded`. A run of `resolve` can end with `server-not-answering`, `request-failed`, `locked` or `lock-not-released`. A run of `unlock` can end with `server-not-answering`, `request-failed`, `not-locked`, `lock-differs`, `unlock-not-recorded` or `lock-not-released`. A [status](#status) is not a run, and [its kinds](#the-kinds-that-a-status-can-end-with) are listed with it. A [dry run](#a-dry-run) is not a run either, and [its kinds](#the-kinds-that-a-dry-run-can-end-with) are listed with it. The kind `bad-ledger-database` ends no run, because the caller gets it when it gives the name.
 
 Apart from `bad-ledger-database`, the kinds of a run have no case in the conformance suite, because a case holds no server, and each implementation tests those against a real server. The rule behind `bad-ledger-database` has its cases with the settings, in `read/`, and the check of a name that a caller gives needs no server.
 
@@ -913,6 +981,7 @@ A status takes these steps in this order, on [the ledger's database](#the-ledger
    A success, code 81 (no such database) and code 60 (no such table) leave the result at "no lock". The read of step 2 stands, also when a lock was taken between the two reads. Any other error ends the status with `request-failed`.
 4. Read the whole ledger with the `SELECT` of [what is read and written](#what-is-read-and-written), sent to the table directly, and [check it](#the-checks-of-a-ledger). Code 81 and code 60 read as [a ledger with no row](#a-target-with-no-ledger).
 5. Make [the plan](#the-plan) of `up`, with no `--to`, from the source and [the state of the ledger](#the-state-of-a-ledger).
+6. Make [the listing](#the-listing) from the same two.
 
 A status creates nothing, takes no lock and writes no row. It sends no request twice. A lock that is held does not refuse it.
 
@@ -922,10 +991,11 @@ A status creates nothing, takes no lock and writes no row. It sends no request t
 - The four values of the holder of the lock, or that no lock was seen.
 - The state of the ledger.
 - The plan of that `up`, or the error that refuses it. The error is part of what is returned. It is not the error of the status.
+- The listing.
 
 The plan compares the source with the ledger only. An `up` is still refused with `locked` while the lock is held, and it still makes [the parse check](#the-parse-check), which a status does not.
 
-An applied migration whose file is not in the source is always in the state, with the name that the ledger holds. When the plan is made, its version is also in what the plan calls ahead ([record 0050](adr/0050-an-applied-migration-whose-file-is-not-in-the-source.md)). When the plan is refused, the status holds the first problem in [the order of the checks of a plan](#the-order-of-the-checks-of-a-plan) and no plan. So it then lists neither the pending migrations that have no row in the ledger nor what the plan calls ahead. A person clears that problem and looks again.
+An applied migration whose file is not in the source is always in the state, with the name that the ledger holds. When the plan is made, its version is also in what the plan calls ahead ([record 0050](adr/0050-an-applied-migration-whose-file-is-not-in-the-source.md)). When the plan is refused, the status holds the first problem in [the order of the checks of a plan](#the-order-of-the-checks-of-a-plan) and no plan. The listing still holds every migration and every reason.
 
 ### A target with no ledger
 
@@ -960,6 +1030,39 @@ These checks do not cover everything. A resolve accepts a statement whose state 
 ### The kinds that a status can end with
 
 A status ends with `server-not-answering`, with `request-failed`, or with the kind of [a ledger](#the-checks-of-a-ledger) that the checks refuse. It never ends with a kind of a plan.
+
+## A dry run
+
+A *dry run* shows what an `up` or a `down` would do on a target, and changes nothing ([record 0057](adr/0057-a-dry-run-returns-the-plan-and-changes-nothing.md)). It takes the [command](#the-commands) that the real one takes, and it returns the plan, or the error that would end the command before its first statement. It is not a [run](#a-run): it takes no lock. The facts about a server in this part were checked against ClickHouse 27.1.1.785 on 23 December 2026.
+
+### The steps of a dry run
+
+A dry run takes these steps in this order, on [the ledger's database](#the-ledgers-database-and-table) in use, and ends at the first that fails.
+
+1. Check that the server answers, with `SELECT 1`.
+2. Read the whole ledger and check it, with the request and the rule of step 4 of [a status](#the-steps-of-a-status): code 81 (no such database) and code 60 (no such table) read as [a ledger with no row](#a-target-with-no-ledger), and every other error of the read ends the dry run with `request-failed`.
+3. Make [the plan](#the-plan) of the command: from the source and [the state of the ledger](#the-state-of-a-ledger) for an `up`, and from the state alone for a `down`.
+4. Make [the parse check](#the-parse-check) of the plan, as step 5 of [a run](#the-steps-of-a-run) makes it.
+
+A dry run creates no database and no table, takes no lock, writes no row and sends no statement of a migration. It adds no request: each one that it sends is one that a run or a status sends too.
+
+A dry run does not look at the lock. A lock that is held does not refuse it, and it does not say whether one is held. So the command itself can still end with `locked`, and a [status](#status) shows the holder.
+
+### What a dry run returns
+
+The plan that the command would carry out, as [what a plan holds](#what-a-plan-holds) says, and no text. A plan with no migration means that the command has nothing to do.
+
+A dry run is a look, and it can be out of date. The command takes the lock, reads the ledger again and makes the plan and the parse check again. While a run is alive, the ledger can hold a `started` row with no outcome, and a dry run then ends with `statement-waiting-for-a-person` while that statement is running. A dry run shows no holder of the lock. So before a [resolve](#resolve), a person looks with a status for a holder of the lock, makes sure that no run is alive, and checks the target. [What a status cannot see](#what-a-status-needs-and-what-it-cannot-see) says more.
+
+A plan from a dry run does not promise that the command succeeds. A statement that passes [the parse check](#the-parse-check) can still fail when it runs, for example one that names a table that does not exist. And a dry run does not check that the database user has the rights that the command needs, for [the ledger and the lock](#the-ledgers-database-and-table) or for the statements of the migrations. So the command can still end with `request-failed` or with `statement-failed`.
+
+### What a dry run needs
+
+The database user needs `SELECT` on the table `ledger` of the ledger's database, or on that database, and nothing when there is no ledger. A ledger that the user may not read is `request-failed` with the server's text, and never an empty ledger. The parse check needs no right: a user with no grant got an answer with no error to `EXPLAIN AST` of a `CREATE TABLE`, of a `DROP TABLE` and of an `INSERT`. The command itself needs more, the rights of a run, which a dry run does not check.
+
+### The kinds that a dry run can end with
+
+A dry run ends with `server-not-answering`, with `request-failed` when the read of the ledger fails, with the kind of [a ledger](#the-checks-of-a-ledger) that the checks refuse, with the kind of [a plan that is refused](#the-refusals-of-a-plan), or with `statement-not-parsed`. Each holds what it holds for [a run](#the-error-kinds-of-a-run). It never ends with `locked`, `lock-not-released`, `statement-failed` or `outcome-not-written`, because it takes no lock and sends no statement of a migration. Like the kinds of a run, a dry run has no case in the conformance suite, because a case holds no server. The plan that it returns has its cases in `plan/`.
 
 ## The command line
 

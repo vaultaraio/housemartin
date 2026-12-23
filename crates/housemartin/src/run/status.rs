@@ -1,7 +1,7 @@
 //! A `status`: a look at a target that changes nothing, so that a person can see what is applied,
 //! what is pending, what waits for them and who holds the lock before they act.
 
-use housemartin_core::{LedgerState, Plan, PlanError, UpCommand};
+use housemartin_core::{LedgerState, Listing, Plan, PlanError, UpCommand};
 
 use super::error::{LockHolder, RunError};
 use super::{Runner, ledger, lock};
@@ -13,6 +13,7 @@ pub struct Status {
     lock_holder: Option<LockHolder>,
     ledger: LedgerState,
     up_plan: Result<Plan, PlanError>,
+    listing: Listing,
 }
 
 impl Status {
@@ -44,6 +45,14 @@ impl Status {
     pub fn up_plan(&self) -> Result<&Plan, &PlanError> {
         self.up_plan.as_ref()
     }
+
+    /// Every migration of the source and of the ledger with its state, and with each reason that
+    /// an `up` of every pending migration is refused because of it. It is there also when the plan
+    /// is refused.
+    #[must_use]
+    pub fn listing(&self) -> &Listing {
+        &self.listing
+    }
 }
 
 impl Runner {
@@ -54,13 +63,14 @@ impl Runner {
     /// - the state of the ledger: what is applied, what stopped partway and which statement waits
     ///   for a person,
     /// - what an `up` of every pending migration would do now: its plan, or the reason that the
-    ///   plan is refused. That reason is part of the status. It is not an error of `status`.
+    ///   plan is refused. That reason is part of the status. It is not an error of `status`,
+    /// - the listing: every migration with its state (applied, partly reverted, partly applied or
+    ///   pending) and each reason that such an `up` is refused because of it.
     ///
     /// The plan compares the source with the ledger only. An `up` is still refused with `locked`
     /// while the lock is held, and it still has the server parse every statement before it sends
     /// one. When the plan is refused, the status holds the first problem of the plan and no plan.
-    /// So it then lists neither the pending migrations that have no row in the ledger nor what
-    /// the plan calls ahead. Clear that problem and look again.
+    /// The listing still holds every migration and every reason.
     ///
     /// **It changes nothing.** It only reads: it creates no database and no table, takes no lock
     /// and writes no row, and a lock that is held does not refuse it. A target with no ledger
@@ -116,18 +126,16 @@ impl Runner {
     ///         holder.user, holder.since, holder.build, holder.label
     ///     );
     /// }
-    /// for (version, migration) in status.ledger().migrations() {
-    ///     if migration.applied().is_some() {
-    ///         println!("applied {} {}", version.get(), migration.name());
+    /// for migration in status.listing().migrations() {
+    ///     println!(
+    ///         "{} {} {}",
+    ///         migration.version().get(),
+    ///         migration.name(),
+    ///         migration.state().name()
+    ///     );
+    ///     for reason in migration.reasons() {
+    ///         println!("  an up would be refused: {reason}");
     ///     }
-    /// }
-    /// match status.up_plan() {
-    ///     Ok(plan) => {
-    ///         for migration in plan.migrations() {
-    ///             println!("pending {} {}", migration.version().get(), migration.name());
-    ///         }
-    ///     }
-    ///     Err(refusal) => println!("an up would be refused: {refusal}"),
     /// }
     /// # Ok(())
     /// # }
@@ -144,11 +152,13 @@ impl Runner {
         let lock_holder = lock::holder(target).await?;
         let ledger = ledger::read_state(target).await?;
         let up_plan = Plan::up(&self.source, &ledger, UpCommand::All);
+        let listing = Listing::of(&self.source, &ledger);
         Ok(Status {
             ledger_database: target.database.to_string(),
             lock_holder,
             ledger,
             up_plan,
+            listing,
         })
     }
 }

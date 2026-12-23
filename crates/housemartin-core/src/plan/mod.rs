@@ -1,10 +1,12 @@
 //! Works out what an `up` or a `down` will do to a target: the statements to send, in order, and
-//! the row that closes each migration. The whole plan is made before anything is sent.
+//! the row that closes each migration. The whole plan is made before anything is sent. It also
+//! lists every migration of a source and a ledger with its state.
 
 mod applied;
 mod attempt;
 mod down;
 mod error;
+mod listing;
 mod up;
 
 use alloc::string::String;
@@ -14,6 +16,7 @@ use super::migration::{Checksum, Version};
 
 pub use down::DownCommand;
 pub use error::PlanError;
+pub use listing::{ListedMigration, ListedState, Listing};
 pub use up::UpCommand;
 
 /// What an `up` or a `down` will do, worked out in full before anything is sent.

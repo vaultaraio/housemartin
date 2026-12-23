@@ -2,7 +2,7 @@
 
 The housemartin library: the crate that Rust programs depend on. The command-line tool is a separate package, `housemartin-cli`, which installs a command named `housemartin`.
 
-It builds the migrations of a folder into a program, or reads them from the folder when the program runs, carries out an `up` or a `down` on one ClickHouse server, records a person's resolve of a statement, clears a stale lock and reads the status of a target, through the official client.
+It builds the migrations of a folder into a program, or reads them from the folder when the program runs, carries out an `up` or a `down` on one ClickHouse server, records a person's resolve of a statement, clears a stale lock, reads the status of a target and makes a dry run of an `up` or of a `down`, through the official client.
 
 A whole program, with Tokio as its async runtime (the features `macros` and `rt-multi-thread` of `tokio`, checked with version 1.55.0 on 23 December 2026):
 
@@ -56,7 +56,7 @@ Without it, Cargo compiles the program again after the text of a file changes an
 
 `source!` takes a relative path from the folder of the package's manifest, and `read_folder` takes one from the folder that the program runs in. Stay with `read_folder` when the folder is chosen when the program runs.
 
-To look at a target before you act, call `status`. It shows what is applied, who holds the lock, and either the pending migrations or the reason an `up` would be refused. It only reads, and a lock that is held does not refuse it. Here `runner` is what `housemartin::runner!(client, source)` makes:
+To look at a target before you act, call `status`. It shows who holds the lock and lists every migration with its state (applied, pending or stopped partway) and with each reason that an `up` would be refused because of it. It only reads, and a lock that is held does not refuse it. Here `runner` is what `housemartin::runner!(client, source)` makes:
 
 ```rust
 let status = runner.status().await?;
@@ -68,20 +68,20 @@ if let Some(holder) = status.lock_holder() {
         holder.user, holder.since, holder.build, holder.label
     );
 }
-for (version, migration) in status.ledger().migrations() {
-    if migration.applied().is_some() {
-        println!("applied {} {}", version.get(), migration.name());
+for migration in status.listing().migrations() {
+    println!(
+        "{} {} {}",
+        migration.version().get(),
+        migration.name(),
+        migration.state().name()
+    );
+    for reason in migration.reasons() {
+        println!("  an up would be refused: {reason}");
     }
-}
-match status.up_plan() {
-    Ok(plan) => {
-        for migration in plan.migrations() {
-            println!("pending {} {}", migration.version().get(), migration.name());
-        }
-    }
-    Err(refusal) => println!("an up would be refused: {refusal}"),
 }
 ```
+
+To see what an `up` or a `down` would send before anything changes, call `dry_run_up` or `dry_run_down` with the same command. Each returns the plan, after the server has parsed every statement of it, and changes nothing; neither looks at the lock, so the command itself can still be refused with `locked`.
 
 A statement that fails stops every later `up` and `down` on its target. A person checks the target and then says with `Runner::resolve` whether the statement ran.
 

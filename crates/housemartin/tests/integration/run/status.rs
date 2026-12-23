@@ -1,6 +1,7 @@
 //! A `status` against a real server: what it shows of a target, that it changes nothing, and when
 //! it is an error.
 
+use housemartin::ListedState::{self, Applied, PartlyApplied, Pending};
 use housemartin::{
     LedgerError, LedgerState, MigrationState, PlanError, RunError, Runner, Section, Source,
     StatementState, Status,
@@ -212,6 +213,99 @@ async fn a_status_shows_an_applied_migration_with_no_file_by_its_name_in_the_led
     let ahead: Vec<u64> = plan.ahead().iter().map(|version| version.get()).collect();
     assert_eq!(ahead, [2]);
     assert!(plan.migrations().is_empty());
+}
+
+/// Everything that the listing of a status holds about one migration.
+type Listed<'a> = (
+    u64,
+    &'a str,
+    Option<&'a str>,
+    ListedState,
+    &'a [PlanError],
+    bool,
+);
+
+/// The listing of a status, in its order.
+fn listed(status: &Status) -> Vec<Listed<'_>> {
+    status
+        .listing()
+        .migrations()
+        .iter()
+        .map(|migration| {
+            (
+                migration.version().get(),
+                migration.name(),
+                migration.file_name(),
+                migration.state(),
+                migration.reasons(),
+                migration.is_ahead(),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+#[ignore = "needs a ClickHouse server"]
+async fn a_status_after_a_statement_failed_in_the_second_of_three_migrations_lists_the_third_as_pending()
+ {
+    let target = Target::new().await;
+    let (create, _) = one_table(&target);
+    let fails = into_a_missing_table(&target);
+    let irreversible = String::from("SELECT 1;\n-- housemartin:irreversible\n");
+    let files = [
+        ("0001_first.sql", irreversible.clone()),
+        (
+            "0002_second.sql",
+            format!("{create};\n{fails};\n-- housemartin:irreversible\n"),
+        ),
+        ("0003_third.sql", irreversible),
+    ];
+    failed_up(&target, &files).await;
+
+    let status = status_of(&target, &files).await;
+
+    let waiting = [PlanError::StatementWaitingForAPerson {
+        version: 2,
+        section: Section::Up,
+        position: 2,
+    }];
+    let expected: [Listed<'_>; 3] = [
+        (1, "first", Some("0001_first.sql"), Applied, &[], false),
+        (
+            2,
+            "second",
+            Some("0002_second.sql"),
+            PartlyApplied,
+            &waiting,
+            false,
+        ),
+        (3, "third", Some("0003_third.sql"), Pending, &[], false),
+    ];
+    assert_eq!(listed(&status), expected);
+    assert_eq!(status.up_plan(), Err(&waiting[0]));
+}
+
+#[tokio::test]
+#[ignore = "needs a ClickHouse server"]
+async fn a_status_lists_an_applied_migration_whose_file_is_gone_while_another_migration_has_a_reason()
+ {
+    let target = Target::new().await;
+    target.up(&two_files()).await;
+    let edited = String::from("SELECT 2;\n-- housemartin:irreversible\n");
+
+    let status = status_of(&target, &[("0001_first.sql", edited)]).await;
+
+    let changed = [PlanError::AppliedMigrationChanged {
+        version: 1,
+        file: "0001_first.sql".into(),
+    }];
+    let expected: [Listed<'_>; 2] = [
+        (1, "first", Some("0001_first.sql"), Applied, &changed, false),
+        (2, "second", None, Applied, &[], true),
+    ];
+    assert_eq!(listed(&status), expected);
+    // The plan alone shows no migration 2.
+    assert_eq!(status.up_plan(), Err(&changed[0]));
 }
 
 #[tokio::test]
