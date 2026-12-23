@@ -1,5 +1,5 @@
 //! Why a command was refused or failed, and the one place that turns that into the line a person
-//! reads and the status.
+//! reads, with its hint, and the status.
 
 use std::fmt;
 use std::io::{self, Write};
@@ -8,6 +8,7 @@ use std::process::ExitCode;
 
 use serde::Serialize;
 
+use super::hint::Typed;
 use crate::{FolderError, RunError};
 
 #[derive(Debug, thiserror::Error)]
@@ -126,8 +127,17 @@ pub(super) fn write_json(
     write_result(out, format_args!("\n"))
 }
 
-pub(super) fn report(error: &CommandLineError, err: &mut dyn Write) -> ExitCode {
+pub(super) fn report(
+    error: &CommandLineError,
+    typed: Option<&Typed>,
+    err: &mut dyn Write,
+) -> ExitCode {
     // If standard error cannot be written, only the status is left to tell.
     writeln!(err, "error ({}): {error}", error.kind()).ok();
+    if let Some(hint) = typed.and_then(|typed| typed.hint_after(error)) {
+        for line in hint.lines() {
+            writeln!(err, "{line}").ok();
+        }
+    }
     ExitCode::FAILURE
 }

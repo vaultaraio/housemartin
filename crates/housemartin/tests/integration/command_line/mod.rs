@@ -4,6 +4,7 @@ mod check;
 mod confirm;
 mod down;
 mod frame;
+mod hint;
 mod new;
 mod resolve;
 mod server;
@@ -98,6 +99,11 @@ struct Ran {
 fn run<A: AsRef<OsStr>>(command_line: &CommandLine, arguments: &[A]) -> Ran {
     let arguments =
         std::iter::once(OsStr::new("housemartin")).chain(arguments.iter().map(AsRef::as_ref));
+    run_words(command_line, arguments)
+}
+
+/// [`run`] for a test that gives the program's name itself, as the first word.
+fn run_words<'a>(command_line: &CommandLine, arguments: impl Iterator<Item = &'a OsStr>) -> Ran {
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let status = command_line.run(arguments, &mut out, &mut err);
     let text = |bytes| {

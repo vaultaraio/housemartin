@@ -6,6 +6,7 @@ use std::process::ExitCode;
 
 use housemartin::{DownCommand, ResolveError, RunError, Runner, Section, UpCommand};
 
+use super::hint::{unlock_hint, url_option};
 use super::{BUILD, folder_with, program, program_of, run, run_apart, server_url, tool};
 use crate::target::{LOCK_BY_HAND, StoredRow, Target, holder_by_hand};
 
@@ -192,7 +193,8 @@ async fn a_resolve_on_a_locked_target_is_refused_and_no_row_is_written() {
         database: target.ledger.clone(),
         holder: Box::new(holder_by_hand()),
     };
-    assert_eq!(ran.err, format!("error (locked): {locked}\n"));
+    let hint = unlock_hint("housemartin", &holder_by_hand().since, &url_option());
+    assert_eq!(ran.err, format!("error (locked): {locked}\n{hint}"));
     assert_eq!(ran.status, ExitCode::FAILURE);
     assert_eq!(ran.out, "");
     assert!(!target.has_table(&target.ledger, "ledger").await);

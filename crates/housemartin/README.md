@@ -150,11 +150,21 @@ applied 1 create_trades
 applied 1 migration
 ```
 
-A person checked the target and found that statement 2 of the up of migration 1 did not run. The standalone tool records it so, and a program with a built-in source takes the same words:
+When a statement fails, the error is followed by a hint with the commands that record what happened, in the standalone tool and in a program with a built-in source. Here the second statement of a migration inserts into a table that does not exist (captured with ClickHouse 27.1.1.785 on 23 December 2026):
 
 ```text
-$ housemartin resolve --migration 1 --section up --statement 2 --not-run --url http://localhost:8136
-server: http://localhost:8136
+$ housemartin up --url http://localhost:8138
+error (statement-failed): statement 2 of the up of migration 1 (`create_trades`) failed, with query id `housemartin-3`; the ledger records it as unknown, and no up or down runs until a person checks on the target whether the statement ran and records that with resolve, which takes version 1, section up and position 2; the server's answer: Code: 60. DB::Exception: Table market.quotes does not exist. Maybe you meant system.quotas?. (UNKNOWN_TABLE) (version 27.1.1.785 (official build))
+hint: check on the target whether the statement ran, then record it with one of these commands:
+  housemartin resolve --migration 1 --section up --statement 2 --url http://localhost:8138 --ran
+  housemartin resolve --migration 1 --section up --statement 2 --url http://localhost:8138 --not-run
+```
+
+A person checked the target, found that the statement did not run, and typed the second command:
+
+```text
+$ housemartin resolve --migration 1 --section up --statement 2 --url http://localhost:8138 --not-run
+server: http://localhost:8138
 recorded statement 2 of the up of migration 1 as not run
 the next up sends the statement again
 ```

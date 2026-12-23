@@ -117,13 +117,16 @@ fn output_that_cannot_be_written_is_an_error() {
     let folder = TestFolder::new("output-not-written");
     // A file that is open for reading only refuses every write.
     let mut out = File::open(folder.write("out", "")).expect("the test opens its file");
-    let mut err = Vec::new();
+    // The result of a command and the text of the parser are written from different places.
+    for argument in ["check", "--version"] {
+        let mut err = Vec::new();
 
-    let status = program().run(["sample", "check"], &mut out, &mut err);
+        let status = program().run(["sample", argument], &mut out, &mut err);
 
-    assert_eq!(status, ExitCode::FAILURE);
-    let err = String::from_utf8_lossy(&err);
-    assert!(err.starts_with("error (output-not-written): "), "{err}");
+        assert_eq!(status, ExitCode::FAILURE, "{argument}");
+        let err = String::from_utf8_lossy(&err);
+        assert!(err.starts_with("error (output-not-written): "), "{err}");
+    }
 }
 
 // The coverage run builds no example (`cargo test --tests`, run by cargo-llvm-cov 0.9.4, checked on

@@ -7,6 +7,7 @@ use std::process::ExitCode;
 
 use housemartin::{Migration, RequestError, RunError, Section, UpCommand};
 
+use super::hint::{resolve_hint, source_and_url};
 use super::{
     BUILD, Ran, TestFolder, folder_with, program, program_of, run, run_apart, server_url, tool,
 };
@@ -185,7 +186,9 @@ async fn a_statement_that_fails_ends_the_up_with_the_error_of_the_library() {
             message: unknown.message.clone(),
         },
     };
-    let err = format!("error (statement-failed): {error}\n");
+    let options = source_and_url(&folder);
+    let hint = resolve_hint("housemartin", (1, "up", 2), &options);
+    let err = format!("error (statement-failed): {error}\n{hint}");
     ran_as(&ran, ExitCode::FAILURE, "", &err);
     assert!(target.has_table(data, "first").await);
 }
