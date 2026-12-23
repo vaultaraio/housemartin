@@ -306,7 +306,7 @@ async fn a_resolve_on_a_locked_target_is_refused_and_changes_nothing() {
         error,
         RunError::Locked {
             database: ledger.clone(),
-            holder: holder_by_hand(),
+            holder: Box::new(holder_by_hand()),
         }
     );
     assert!(!target.has_table(ledger, "ledger").await);

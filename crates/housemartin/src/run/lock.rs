@@ -28,7 +28,7 @@ pub(super) async fn take(runner: &Runner) -> Result<LockHolder, RunError> {
     match read_comment(target).await {
         Ok(Some(comment)) => Err(RunError::Locked {
             database: target.database.to_string(),
-            holder: holder_in(&comment),
+            holder: Box::new(holder_in(&comment)),
         }),
         Ok(None) | Err(_) => Err(request_failed("take the lock")(error)),
     }
@@ -54,7 +54,7 @@ pub(super) async fn take_over(
     if held != *named {
         return Err(RunError::LockDiffers {
             database: target.database.to_string(),
-            holder: held,
+            holder: Box::new(held),
         });
     }
     let own = this_run(runner).await?;
@@ -116,7 +116,7 @@ pub(super) async fn release(target: Target<'_>, holder: LockHolder) -> Result<()
         .await
         .map_err(|error| RunError::LockNotReleased {
             database: target.database.to_string(),
-            holder,
+            holder: Box::new(holder),
             error: error.into(),
         })
 }
