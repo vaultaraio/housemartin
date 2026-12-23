@@ -1,8 +1,8 @@
 //! Schema migrations for ClickHouse. This crate builds a source into a program with [`source!`] or
 //! reads one from a folder with [`read_folder`], carries out an `up` or a `down` on one server,
-//! records a person's resolve, clears a stale lock and reads the status of a target: it reads the
-//! files and talks to the server, and the rules for a source, a ledger, a plan and a resolve come
-//! from the core, which it re-exports.
+//! records a person's resolve, clears a stale lock, reads the status of a target and makes a dry
+//! run of an `up` or of a `down`: it reads the files and talks to the server, and the rules for a
+//! source, a ledger, a plan and a resolve come from the core, which it re-exports.
 //!
 //! A whole program, with Tokio as its async runtime (the features `macros` and `rt-multi-thread`
 //! of `tokio`, checked with version 1.55.0 on 23 December 2026):
@@ -69,10 +69,16 @@
 //! [`source!`] takes a relative path from the folder of the package's manifest, and
 //! [`read_folder`] takes one from the folder that the program runs in. Stay with [`read_folder`]
 //! when the folder is chosen when the program runs.
+//!
+//! With the feature `cli`, which is off by default, `command_line!` gives a program with a built-in
+//! source the commands of the standalone tool that work on such a source. It is the program's whole
+//! `main`.
 
 #![forbid(unsafe_code)]
 
 mod built_in;
+#[cfg(feature = "cli")]
+mod command_line;
 mod folder;
 mod run;
 
@@ -151,10 +157,52 @@ macro_rules! source {
     };
 }
 
-/// What the code that a macro of this library writes calls. It is not part of the interface and may
-/// change in any release.
+/// `housemartin::command_line!(source)` is the whole `main` of a program with a built-in source: it
+/// does what the program's arguments ask for, prints the result and gives the
+/// [`std::process::ExitCode`] to end with. The standalone tool `housemartin` is the same code, with
+/// the source read from a folder.
+///
+/// The macro needs the feature `cli`, which is off by default, so a program that only calls the
+/// library compiles no parser. A program turns it on in its manifest, with `features = ["cli"]` in
+/// its line for `housemartin`.
+///
+/// ```no_run
+/// fn main() -> std::process::ExitCode {
+///     housemartin::command_line!(housemartin::source!("migrations"))
+/// }
+/// ```
+///
+/// Such a program has these commands and options:
+///
+/// - `check` says that the source is sound and how many migrations it holds. It needs no server.
+/// - `--help` describes the program, or a command when it follows one.
+/// - `--version` prints the build: the package name and the package version of the crate that calls
+///   the macro, taken when that crate is compiled, as with [`runner!`].
+///
+/// It has no `--source` and no `new`: its source is inside the program, and `new` writes a file
+/// into a source folder.
+///
+/// A result goes to standard output. An error goes to standard error as
+/// `error (<kind>): <message>`, where the kind is the error's stable name. The status is 0 when the
+/// command did what was asked, 1 when it was refused or failed and 2 when it was typed wrong.
+#[cfg(feature = "cli")]
+#[macro_export]
+macro_rules! command_line {
+    ($source:expr $(,)?) => {
+        $crate::__private::CommandLine::with_built_in_source(
+            $source,
+            concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSION")),
+        )
+        .run_as_process()
+    };
+}
+
+/// What the code that a macro of this library writes calls, and what the standalone tool calls. It
+/// is not part of the interface and may change in any release.
 #[doc(hidden)]
 pub mod __private {
     pub use super::built_in::built_in_source;
+    #[cfg(feature = "cli")]
+    pub use super::command_line::CommandLine;
     pub use housemartin_macros::source;
 }

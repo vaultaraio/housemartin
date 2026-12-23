@@ -3,7 +3,12 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.dependencies]
+# Only the command line of the library uses it, behind the feature `cli`.
+clap = { version = "4.6.10", default-features = false, features = ["derive", "error-context", "help", "std", "usage"] }
 clickhouse = { version = "0.15.3", default-features = false }
+# The requirement is exact, because the standalone tool calls an item of the library that is hidden from its
+# documentation and may change in any release.
+housemartin = { version = "=0.0.0", path = "crates/housemartin" }
 housemartin-core = { version = "0.0.0", path = "crates/housemartin-core" }
 # The requirement is exact, so the library always gets the macro crate of its own release. The code that `source!`
 # writes calls a hidden function of the library, and both must check the files with the same core.
@@ -33,6 +38,8 @@ missing_docs = "warn"
 missing_debug_implementations = "warn"
 # An item is public only if a caller outside the crate can reach it.
 unreachable_pub = "warn"
+# cargo-llvm-cov sets `coverage` while it measures, and one test is left out of that run.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(coverage)"] }
 
 [workspace.lints.clippy]
 # A failure is a returned error, not a panic, outside tests.

@@ -3,6 +3,7 @@
 //! says so, and a test of what the library refuses before any request is here beside its feature.
 
 mod built_in;
+mod command_line;
 mod folder;
 mod run;
 mod server;
