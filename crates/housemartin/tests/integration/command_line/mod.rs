@@ -1,10 +1,13 @@
 //! Runs the command line in this process, on folders that the tests make for themselves.
 
 mod check;
+mod confirm;
+mod down;
 mod frame;
 mod new;
 mod server;
 mod status;
+mod up;
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
@@ -118,10 +121,10 @@ fn environment(variables: &[(&str, &str)]) -> Environment {
     )
 }
 
-/// Stands in for a question whose answer is shown, which no test of these asks.
+/// Stands in for a question whose answer is shown, where a test expects none.
 fn no_shown_question(question: &str) -> io::Result<String> {
     Err(io::Error::other(format!(
-        "no test asks a question that is shown: {question}"
+        "the test expects no question that is shown: {question}"
     )))
 }
 

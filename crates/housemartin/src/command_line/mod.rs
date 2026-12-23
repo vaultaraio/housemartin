@@ -3,12 +3,15 @@
 
 mod arguments;
 mod check;
+mod confirm;
+mod down;
 mod environment;
 mod error;
 mod new;
 mod server;
 mod status;
 mod terminal;
+mod up;
 
 use std::ffi::OsString;
 use std::io::{self, Write};
@@ -154,6 +157,8 @@ impl CommandLine {
         match command {
             SharedCommand::Check => check::check(source, out),
             SharedCommand::Status(arguments) => status::status(self, arguments, source, out),
+            SharedCommand::Up(arguments) => up::up(self, arguments, source, out),
+            SharedCommand::Down(arguments) => down::down(self, arguments, source, out),
         }
     }
 }
