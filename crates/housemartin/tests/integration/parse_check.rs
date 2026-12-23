@@ -59,6 +59,10 @@ async fn a_syntax_error_anywhere_in_the_plan_sends_nothing() {
             && message.ends_with(&answer.message),
         "{message}"
     );
+    assert!(
+        !message.contains("stored down") && !message.contains("resolve"),
+        "{message}"
+    );
     assert!(!target.has_table(data, "t").await);
 }
 
@@ -84,6 +88,13 @@ async fn a_down_that_the_server_cannot_parse_is_never_stored() {
             }
         ),
         "{error:?}"
+    );
+    let message = error.to_string();
+    assert!(
+        message.contains("correct the statement in its file and run the command again")
+            && message
+                .contains("resolve as ran, which takes version 1, section down and position 1;"),
+        "{message}"
     );
 }
 

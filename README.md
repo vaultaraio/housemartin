@@ -20,23 +20,39 @@ It is not a ClickHouse client, a query builder or a tool for moving data. It has
 
 ## Using it
 
-A Rust program depends on the `housemartin` crate of this repository. The library re-exports the official [`clickhouse`](https://crates.io/crates/clickhouse) client as `housemartin::clickhouse`, so a program builds its client from the version that the library uses and needs a line for `clickhouse` in its own manifest only to turn on a feature of the client, such as TLS. The program makes a client, names the folder of its migrations and calls `up`:
+A Rust program depends on the `housemartin` crate of this repository. The library re-exports the official [`clickhouse`](https://crates.io/crates/clickhouse) client as `housemartin::clickhouse`, so a program builds its client from the version that the library uses and needs a line for `clickhouse` in its own manifest only to turn on a feature of the client, such as TLS. The program below is whole, with Tokio as its async runtime (the features `macros` and `rt-multi-thread` of `tokio`, checked with version 1.55.0 on 23 December 2026): it makes a client, names the folder of its migrations and calls `up`.
 
 ```rust
+use std::process::ExitCode;
+
 use housemartin::UpCommand;
 use housemartin::clickhouse::Client;
 
-let client = Client::default().with_url("http://localhost:8123");
-let source = housemartin::read_folder("migrations")?;
+#[tokio::main]
+async fn main() -> ExitCode {
+    if let Err(error) = migrate().await {
+        eprintln!("{error}");
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}
 
-let plan = housemartin::runner!(client, source)
-    .up(UpCommand::All)
-    .await?;
+async fn migrate() -> Result<(), Box<dyn std::error::Error>> {
+    let client = Client::default().with_url("http://localhost:8123");
+    let source = housemartin::read_folder("migrations")?;
 
-for migration in plan.migrations() {
-    println!("applied {}", migration.name());
+    let plan = housemartin::runner!(client, source)
+        .up(UpCommand::All)
+        .await?;
+
+    for migration in plan.migrations() {
+        println!("applied {}", migration.name());
+    }
+    Ok(())
 }
 ```
+
+Its `main` prints the error's message and ends with a failure status, because a program that returns an error from `main` prints its debug form, and the message is the part that says what to do. (Checked with Rust 1.99.1 on 23 December 2026, in the source of its standard library.) `read_folder` returns a `FolderError` and `up` a `RunError`: call `kind()` on either, before `?` puts it in the `Box`, for the error's stable name, such as `locked`.
 
 One migration of that folder, `migrations/0001_create_trades.sql`:
 
