@@ -10,7 +10,7 @@ mod up;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::migration::{Checksum, Version};
+use super::migration::{Checksum, Version};
 
 pub use down::DownCommand;
 pub use error::PlanError;

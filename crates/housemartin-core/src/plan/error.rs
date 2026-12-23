@@ -13,8 +13,8 @@ use crate::migration::Section;
 pub enum PlanError {
     /// Nothing proves whether a statement in the ledger ran.
     #[error(
-        "statement {position} of the {} of migration {version} is waiting for a person; check the target, then record with resolve whether the statement ran",
-        .section.name()
+        "statement {position} of the {} of migration {version} is waiting for a person; check on the target whether it ran, then record that with resolve, which takes version {version}, section {} and position {position}",
+        .section.name(), .section.name()
     )]
     StatementWaitingForAPerson {
         /// The version of the migration.

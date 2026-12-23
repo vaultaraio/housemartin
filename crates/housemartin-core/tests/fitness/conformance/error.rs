@@ -1,11 +1,12 @@
 //! The errors that a case or a probe expects, with the details of each, and the list of every
-//! error kind of the format.
+//! error kind of the format. The core's error of reading a source is converted here, because more
+//! than one kind of case and the probes expect it. Each other error is converted beside its cases.
 
-use housemartin_core::{LedgerError, PlanError, SourceError, TextProblem};
+use housemartin_core::{SourceError, TextProblem};
 use serde::Deserialize;
 
 /// Every error kind of the format. Each one needs at least one case.
-pub(super) const KINDS: [&str; 48] = [
+pub(super) const KINDS: [&str; 49] = [
     "settings-not-toml",
     "unknown-setting",
     "setting-wrong-type",
@@ -54,6 +55,7 @@ pub(super) const KINDS: [&str; 48] = [
     "pending-below-applied",
     "done-statement-changed",
     "irreversible-migration",
+    "statement-not-resolvable",
 ];
 
 /// An error as the JSON of a case or a probe names it: its kind, and the details beside it. There
@@ -301,86 +303,6 @@ impl From<&SourceError> for ExpectedError {
                 files,
             },
             SourceError::VersionGap { missing } => Self::Gap { kind, missing },
-        }
-    }
-}
-
-impl From<&LedgerError> for ExpectedError {
-    fn from(error: &LedgerError) -> Self {
-        let kind = error.kind().to_string();
-        match error.clone() {
-            LedgerError::SequenceNumberGap { missing } => Self::Gap { kind, missing },
-            LedgerError::DuplicateSequenceNumber {
-                sequence_number: seq,
-            }
-            | LedgerError::BadRow {
-                sequence_number: seq,
-            } => Self::Row { kind, seq },
-            LedgerError::UnknownRowFormat {
-                sequence_number: seq,
-                value,
-            } => Self::RowNumber {
-                kind,
-                seq,
-                value: u64::from(value),
-            },
-            LedgerError::UnknownRowKind {
-                sequence_number: seq,
-                value,
-            } => Self::RowText { kind, seq, value },
-        }
-    }
-}
-
-impl From<&PlanError> for ExpectedError {
-    fn from(error: &PlanError) -> Self {
-        let kind = error.kind().to_string();
-        match error.clone() {
-            PlanError::StatementWaitingForAPerson {
-                version,
-                section,
-                position,
-            } => Self::Statement {
-                kind,
-                version,
-                section: section.name().to_string(),
-                position,
-            },
-            PlanError::MigrationPartlyReverted { version }
-            | PlanError::MigrationPartlyApplied { version }
-            | PlanError::VersionNotInSource { version }
-            | PlanError::VersionNotApplied { version }
-            | PlanError::IrreversibleMigration { version } => Self::Version { kind, version },
-            PlanError::DownCountTooLarge { count, applied } => Self::Count {
-                kind,
-                count,
-                applied,
-            },
-            PlanError::AppliedMigrationChanged { version, file } => Self::VersionFile {
-                kind,
-                version,
-                file,
-            },
-            PlanError::AppliedMigrationMissing { version, name } => Self::VersionName {
-                kind,
-                version,
-                name,
-            },
-            PlanError::PendingBelowApplied {
-                version,
-                file,
-                highest_applied,
-            } => Self::BelowApplied {
-                kind,
-                version,
-                file,
-                highest_applied,
-            },
-            PlanError::DoneStatementChanged { version, position } => Self::VersionPosition {
-                kind,
-                version,
-                position,
-            },
         }
     }
 }

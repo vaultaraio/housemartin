@@ -2,9 +2,9 @@
 
 Format version 1, a draft that may change until the first release.
 
-This document says what a source is and how an implementation reads it, what the ledger holds and how it is read, what an `up` or a `down` sends, and how a run carries that out on a server. A source is the set of migrations and the settings that the tool is given. The ledger is the table in the target where the tool records what it did. Every implementation, in Rust or in another language, follows these rules, and the cases in [the conformance suite](../conformance/README.md) check them. A change to a rule changes this document and its cases in the same pull request.
+This document says what a source is and how an implementation reads it, what the ledger holds and how it is read, what an `up` or a `down` sends, how a run carries that out on a server, and how a person resolves a statement. A source is the set of migrations and the settings that the tool is given. The ledger is the table in the target where the tool records what it did. Every implementation, in Rust or in another language, follows these rules, and the cases in [the conformance suite](../conformance/README.md) check them. A change to a rule changes this document and its cases in the same pull request.
 
-This version covers reading a source and its settings, the text, the checksum, the sections and the statements of each migration, the [session statements](#session-statements) that are refused, reading the rows of [the ledger](#the-ledger), [the plan](#the-plan) of an `up` and of a `down`, and [a run](#a-run) on one server. The command line is not built yet, and neither are `resolve`, `unlock` and a run on a cluster.
+This version covers reading a source and its settings, the text, the checksum, the sections and the statements of each migration, the [session statements](#session-statements) that are refused, reading the rows of [the ledger](#the-ledger), [the plan](#the-plan) of an `up` and of a `down`, [a run](#a-run) on one server and [a resolve](#resolve). The command line is not built yet, and neither are `unlock` and a run on a cluster.
 
 ## What an implementation is given
 
@@ -367,7 +367,7 @@ The ledger is one table in the target where the tool records what it did to the 
 | `text` | `String` | The text of the statement, on a `started` row |
 | `checksum` | `String` | The migration's [checksum](#the-checksum), on an `applied` or `adopted` row |
 | `down` | `Array(String)` | The *stored down*: the statements of the down, on an `applied` or `adopted` row. It is empty when the migration is irreversible. |
-| `ran` | `Bool` | A person's answer on a `resolved` row: whether the statement ran |
+| `ran` | `Bool` | A person's resolution on a `resolved` row: whether the statement ran |
 | `error_code` | `UInt32` | The server's error code on a `refused` or `unknown` row, or 0 if there is none |
 | `message` | `String` | The server's message on a `refused` or `unknown` row, and what the cleared lock said on an `unlocked` row |
 | `elapsed_ms` | `UInt32` | How long the statement took in milliseconds, as the runner measured it, on a row that gives its outcome |
@@ -578,11 +578,11 @@ The ledger holds the four rows of [the example of a ledger](#the-state-of-a-ledg
 
 ## A run
 
-A *run* is one use of `up` or of `down`, on one server. The facts about a server in this part were checked against ClickHouse 27.1.1.785 on 22 December 2026.
+A *run* is one use of `up`, of `down` or of `resolve`, on one server. This part covers a run of `up` or of `down`, and the part [Resolve](#resolve) says what a run of `resolve` does. The facts about a server in this part were checked against ClickHouse 27.1.1.785 on 22 December 2026.
 
 ### The steps of a run
 
-A run takes these steps in this order ([record 0043](adr/0043-the-steps-of-a-run.md)).
+A run of `up` or of `down` takes these steps in this order ([record 0043](adr/0043-the-steps-of-a-run.md)).
 
 1. Check that the server answers, with `SELECT 1`.
 2. Create [the ledger's database](#the-ledgers-database-and-table) if it is missing, take [the lock](#the-lock), and create the table `ledger` if it is missing.
@@ -686,8 +686,9 @@ Every row that a run writes holds `seq`, `kind`, `format`, `build` and `label`. 
 | `unknown` | `version`, `name`, `section`, `position`, `error_code`, `message`, `elapsed_ms` |
 | `applied` | `version`, `name`, `checksum`, `down` |
 | `reverted` | `version`, `name` |
+| `resolved` | `version`, `name`, `section`, `position`, `ran` |
 
-`name` is the name of the migration as the plan holds it.
+`name` is the name of the migration as the plan holds it. On a `resolved` row it is the name as the state of the ledger holds it.
 
 ### The parse check
 
@@ -695,7 +696,7 @@ Before the first statement is sent, the server parses every statement of the pla
 
 The request is `EXPLAIN AST`, one space, and the text of the statement, whole. An answer with no error passes. When the request fails and the statement has a [text without its data](#data-after-values), the runner sends `EXPLAIN AST`, one space and that text, and the statement passes if the server accepts it. The whole text goes first, because the cut can break a statement that only uses `VALUES` as a name: a server accepts `EXPLAIN AST GRANT INSERT ON values TO default` and refuses it when it is cut after `values`. A server accepts `EXPLAIN AST INSERT INTO t VALUES` and `EXPLAIN AST INSERT INTO t (id, s) VALUES`, and writes nothing.
 
-Any failure of the request counts, a lost connection included. When the check fails, the run ends with `statement-not-parsed`, nothing has been sent and no row has been written. The error holds the server's answer to the whole text, and its answer to the cut text when there was a second request.
+Any failure of the request counts, a lost connection included. When the check fails, the run ends with `statement-not-parsed`, nothing has been sent and no row has been written. The error holds the server's answer to the whole text, and its answer to the cut text when there was a second request. A statement of a file is then corrected in its file, and the command is run again. A statement of a stored down, which a `down` checks, cannot be corrected ([record 0037](adr/0037-a-migration-that-stopped-partway.md)): a person reverts it by hand and [resolves it](#which-statement-can-be-resolved) as ran, by rule (b).
 
 The runner sends `max_query_size` with no request, so the limit on the length of a statement is the server's own, 262144 bytes by default. Settings that the caller's client already holds go with every request of the run.
 
@@ -725,7 +726,7 @@ The `message` of an error from the server is its text, without the line feed at 
 
 `elapsed_ms` is the time that the runner measured around the request. A time that does not fit in the column is stored as the largest value of the column, 4294967295.
 
-This version never writes `refused`, because [the refused list has no entry](adr/0046-the-refused-list-starts-empty.md). After an `unknown` row the run ends, no closing row is written, and the next `up` or `down` is refused with `statement-waiting-for-a-person`.
+This version never writes `refused`, because [the refused list has no entry](adr/0046-the-refused-list-starts-empty.md). After an `unknown` row the run ends, no closing row is written, and the next `up` or `down` is refused with `statement-waiting-for-a-person` until a person [resolves](#resolve) the statement.
 
 When the `started` row cannot be written, the statement is not sent. When the outcome row cannot be written, the run ends with `outcome-not-written`, whose error holds what the server answered to the statement, and the ledger shows the statement as started.
 
@@ -741,9 +742,71 @@ When the `started` row cannot be written, the statement is not sent. When the ou
 | `statement-failed` | A statement was sent and failed | version, name, section, position, query id, and the request's error |
 | `outcome-not-written` | The row of an outcome could not be written | version, name, section, position, query id, the statement's error if it failed, and the error of the write |
 
-The error of a request is an error code, read as above, and a text. The [kinds of a ledger and of a plan](#error-kinds) reach the caller unchanged.
+The error of a request is an error code, read as above, and a text. The [kinds of a ledger, of a plan and of a resolve](#error-kinds) reach the caller unchanged. A run of `resolve` can end with `server-not-answering`, `request-failed`, `locked` or `lock-not-released`.
 
 The kinds of a run have no case in the conformance suite, because a case holds no server. Each implementation tests them against a real server.
+
+## Resolve
+
+Every failure of a statement that was sent is `unknown` ([record 0046](adr/0046-the-refused-list-starts-empty.md)), and no `up` or `down` runs until a person says whether the statement ran ([record 0010](adr/0010-after-a-failure.md), [record 0035](adr/0035-a-statement-leaves-a-row-before-it-is-sent-and-a-row-for-its-outcome.md)). A *resolve* records that word as one row. The word is the *resolution*: the statement ran, or it did not run.
+
+### Which statement can be resolved
+
+An implementation is given [the state of a ledger](#the-state-of-a-ledger) and the three values that name a statement: the version of its migration, its section and its position. It returns the name of that migration as the state holds it, or the error `statement-not-resolvable`. The resolution is not given, because the rule is the same for both resolutions.
+
+A statement can be resolved when one of these holds:
+
+- **(a)** The attempt of the migration holds a statement with that section and position, whatever its state. So a person can say what happened to a statement that is waiting, or record that a finished one was undone by hand ([record 0037](adr/0037-a-migration-that-stopped-partway.md)).
+- **(b)** The section is `down`, the migration is applied, and the position is one of its stored down, from 1 to the number of its statements. So a person who reverted by hand a statement that the server will not run can record that it ran ([record 0037](adr/0037-a-migration-that-stopped-partway.md)).
+
+Nothing else can be resolved:
+
+- a statement of a migration that the ledger does not hold,
+- a statement of an up that was never started,
+- a position beyond the stored down, when the attempt holds no such statement,
+- a statement of a down of a migration that is not applied and has no such statement in its attempt,
+- version 0 or position 0, which name no statement.
+
+A resolve is not refused because a statement waits for a person or because a migration stopped partway, because it is the way out of both.
+
+The rule checks nothing else. Rule (a) does not ask whether the migration is applied or pending and does not look at the state of the statement. A row from before the attempt does not count. Rule (b) is the only way this tool writes a `resolved` row with no `started` row before it.
+
+The error holds the three values as they were given. The errors `statement-waiting-for-a-person`, `statement-failed` and `outcome-not-written` each give the version, the section and the position of their statement, which are the three values that a resolve takes. `statement-not-parsed` gives them too, and its message says both ways out, because the error does not know which command ran. On an `up` the statement is one of a file and is corrected there: nothing was sent, so there is nothing to resolve. On a `down` it is one of the stored down of an applied migration, rule (b) holds, and a person who reverted it by hand resolves it as ran.
+
+### The steps of a resolve
+
+A run of `resolve` takes these steps in this order. The first three are those of [the steps of a run](#the-steps-of-a-run).
+
+1. Check that the server answers, with `SELECT 1`.
+2. Create [the ledger's database](#the-ledgers-database-and-table) if it is missing, take [the lock](#the-lock), and create the table `ledger` if it is missing.
+3. [Read the whole ledger](#what-is-read-and-written) and [check it](#the-checks-of-a-ledger).
+4. Ask [the rule](#which-statement-can-be-resolved) whether the statement can be resolved.
+5. Write [one row](#the-row) `resolved` with the next sequence number.
+6. Release the lock.
+
+The run ends at the first step that fails, and releases the lock as a run of `up` does. A run that does not live to step 6 leaves the lock, and its row may or may not be written. On a target with no ledger the steps still create it ([record 0042](adr/0042-the-ledger-is-created-on-first-use.md)), and the rule then refuses the statement. No statement of a migration is sent, and there is no parse check.
+
+### The row
+
+A resolve writes one row ([record 0035](adr/0035-a-statement-leaves-a-row-before-it-is-sent-and-a-row-for-its-outcome.md), [record 0041](adr/0041-the-columns-and-the-sort-order-of-the-ledger.md)):
+
+| Column | Holds |
+| --- | --- |
+| `seq` | the next sequence number |
+| `kind` | `resolved` |
+| `format` | the format version of the source's settings |
+| `version` | the migration's version |
+| `name` | the migration's name, as the state of the ledger holds it |
+| `section` | the section of the statement |
+| `position` | the position of the statement |
+| `ran` | `true` when the person says that the statement ran, `false` when it did not run |
+| `build`, `label` | [those of the run](#what-is-read-and-written) |
+
+Every other column holds the default of its type. The server fills in `at` and `user`.
+
+### After a resolve
+
+The next `up` or `down` reads the row as the latest one of its statement ([the state of a ledger](#the-state-of-a-ledger)). A statement resolved as ran is done, and [the plan](#the-plan) leaves it out. A statement resolved as not run is to send again. The [example of a ledger](#the-state-of-a-ledger) and [of a plan](#an-example-of-a-plan) show the second case, with a fifth row. When a statement of the stored down of an applied migration is resolved as ran, the migration is partly reverted, so an `up` is refused with `migration-partly-reverted` until a `down` finishes it.
 
 ## Order of checks of a source
 
@@ -813,5 +876,6 @@ Each error has a stable kind name. A program that must tell errors apart uses th
 | `pending-below-applied` | A pending migration of the source is below the highest applied version | `version`, `file`, `highest_applied` |
 | `done-statement-changed` | A statement that is done was changed or removed | `version`, `position` |
 | `irreversible-migration` | A `down` would revert an irreversible migration | `version` |
+| `statement-not-resolvable` | A `resolve` names a statement that the ledger does not hold to resolve | `version`, `section`, `position` |
 
-In the cases, a number is a JSON number, `file` and `files` hold file names as given, and `files` is in ascending byte order. `line` is a JSON number, counted as [What a statement is](#what-a-statement-is) says, and `character` is text such as `U+1680`. For a ledger, `seq` and `missing` are JSON numbers, and `value` is a number for `unknown-row-format` and text for `unknown-row-kind`. For a plan, `version`, `position`, `count`, `applied` and `highest_applied` are JSON numbers, `section` is `up` or `down`, and `name` and `file` are text.
+In the cases, a number is a JSON number, `file` and `files` hold file names as given, and `files` is in ascending byte order. `line` is a JSON number, counted as [What a statement is](#what-a-statement-is) says, and `character` is text such as `U+1680`. For a ledger, `seq` and `missing` are JSON numbers, and `value` is a number for `unknown-row-format` and text for `unknown-row-kind`. For a plan, `version`, `position`, `count`, `applied` and `highest_applied` are JSON numbers, `section` is `up` or `down`, and `name` and `file` are text. For a resolve, `version` and `position` are JSON numbers and `section` is `up` or `down`.

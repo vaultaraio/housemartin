@@ -1,8 +1,11 @@
-//! The parse check against a real server: nothing is sent when the server cannot parse a
-//! statement of the plan, and a long `INSERT` is checked without its data.
+//! The parse check against a real server: nothing is sent when the server cannot parse a statement,
+//! a resolve gets past one in a stored down, and a long `INSERT` is checked without its data.
 
-use housemartin::{RunError, Section, UpCommand};
+use std::num::NonZeroU64;
 
+use housemartin::{DownCommand, Resolution, RunError, Section, StatementToResolve, UpCommand};
+
+use super::resolve::{row, rows_after, up};
 use super::target::Target;
 
 /// Runs an up that must stop at the parse check, and checks that it left nothing behind.
@@ -82,6 +85,74 @@ async fn a_down_that_the_server_cannot_parse_is_never_stored() {
             }
         ),
         "{error:?}"
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs a ClickHouse server"]
+async fn a_stored_down_statement_that_the_server_cannot_parse_can_be_resolved_as_ran() {
+    let target = Target::new().await;
+    up(&target, &[]).await;
+    // An up never stores a down that the server cannot parse, so the test writes the row itself.
+    target
+        .execute(&format!(
+            "INSERT INTO {}.ledger (seq, kind, format, version, name, checksum, down, build, label) \
+             VALUES (1, 'applied', 1, 1, 'first', '{}', ['SELECT 1', 'THIS IS NOT SQL'], \
+             'written by hand', '')",
+            target.ledger,
+            "0".repeat(64)
+        ))
+        .await;
+    let runner = housemartin::runner!(target.client.clone(), target.source(&[]));
+
+    let error = runner
+        .down(DownCommand::Count(NonZeroU64::MIN))
+        .await
+        .expect_err("the server cannot parse the stored down");
+
+    assert_eq!(error.kind(), "statement-not-parsed");
+    let message = error.to_string();
+    let way_out = "resolve as ran, which takes version 1, section down and position 2;";
+    assert!(
+        message.contains(way_out),
+        "{message:?} does not say {way_out:?}"
+    );
+    let RunError::StatementNotParsed {
+        version,
+        section,
+        position,
+        ..
+    } = error
+    else {
+        panic!("expected a statement that was not parsed, got {error:?}");
+    };
+    assert_eq!(target.rows().await.len(), 1);
+    assert!(!target.has_lock().await);
+
+    runner
+        .resolve(
+            StatementToResolve {
+                version,
+                section,
+                position,
+            },
+            Resolution::Ran,
+        )
+        .await
+        .expect("the statement can be resolved");
+    runner
+        .down(DownCommand::Count(NonZeroU64::MIN))
+        .await
+        .expect("the down succeeds");
+
+    assert_eq!(
+        rows_after(&target, 1).await,
+        [
+            row(2, "resolved", 2, ""),
+            row(3, "started", 1, "SELECT 1"),
+            row(4, "finished", 1, ""),
+            row(5, "reverted", 0, ""),
+        ]
     );
 }
 

@@ -52,8 +52,8 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 **State** (of a ledger) — what its rows say when they are read in order, for each migration. No row stores it.
 **State** (of a statement) — what its latest row in the attempt says: done, to send again or waiting for a person.
 **Position** (of a statement) — the place of a statement in its section, counted from 1.
-**Done** — said of a statement whose latest row in the attempt is `finished`, or `resolved` with the answer that it ran.
-**To send again** — said of a statement whose latest row in the attempt is `refused`, or `resolved` with the answer that it did not run.
+**Done** — said of a statement whose latest row in the attempt is `finished`, or `resolved` as ran.
+**To send again** — said of a statement whose latest row in the attempt is `refused`, or `resolved` as not run.
 **Waiting for a person** — the state of a statement that is unknown: its latest row in the attempt is `unknown`, or `started` with no row after it.
 **Pending** — in the source, not yet applied to the target. Also said of a migration of a ledger that is not applied: its latest `applied`, `adopted` or `reverted` row is `reverted`, or it has none of the three.
 **Applied** — said of a migration whose up finished, or that was adopted, and that was not reverted since. Its latest `applied`, `adopted` or `reverted` row in the ledger is `applied` or `adopted`.
@@ -62,7 +62,8 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 **Refused** — failed, and proven not to have run. The next up sends the statement again.
 **Refused list** — the list, in the format, of the failures that prove a statement never started.
 **Unknown** — failed, with nothing to prove that the statement did not run: an error that is not on the refused list, a lost connection, or no outcome on record. A person must resolve it.
-**Resolve** — a person's word on whether a statement ran, for a statement of a migration that stopped partway. Also the command that records it.
+**Resolve** — a person's word on whether a statement ran, for a statement of an attempt or of the stored down of an applied migration. Also the command that records it.
+**Resolution** — what a person says about a statement with `resolve`: that it ran, or that it did not run. _Avoid_: answer, which is what a server gives back.
 **Attempt** — the rows of a migration's statements after its latest `applied`, `adopted` or `reverted` row. With none of the three, all the rows of its statements.
 **Stopped partway** — said of a migration with a statement of its attempt done or waiting for a person. It is then partly applied or partly reverted.
 **Stored down** — the statements of a down as an `applied` or `adopted` row holds them.
@@ -79,11 +80,11 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 ## The parts of the tool
 
 **Plan** — the migrations that a command touches, in order, each with the statements to send and its closing row, worked out in full before anything runs.
-**Core** — the part that holds the rules: reading the source, ordering, checksums, reading a ledger, planning. It does no input or output.
+**Core** — the part that holds the rules: reading the source, ordering, checksums, reading a ledger, planning and which statement a resolve may name. It does no input or output.
 **Splitter** — the part of the core that cuts the text of a migration into its up and its down, and each into statements. It refuses a text it cannot cut with certainty, and a text that holds a session statement.
 **Lexer** — the part of the splitter that reads the text one token at a time. A server has a lexer of its own, which the captures compare with it.
-**Runner** — the part that carries out a plan against a target. _Avoid_: executor, driver.
-**Run** — one use of a command that changes a target, from the check that the server answers to the release of the lock.
+**Runner** — the part that carries out a plan against a target and records a resolve. _Avoid_: executor, driver.
+**Run** — one use of `up`, `down` or `resolve` on a target, from the check that the server answers to the release of the lock.
 **Parse check** — the step of a run in which the server parses every statement of the plan and runs none of them.
 **Lock** — what stops two runners from applying migrations to one target at the same time: the table `lock` in the ledger's database, whose existence is the lock.
 **Holder** (of the lock) — the run that holds the lock, as the comment of the lock's table names it: its database user, since when, its build and its label.

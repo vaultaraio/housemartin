@@ -35,7 +35,7 @@ pub struct LedgerRow {
     /// The statements of the down, on an `applied` or `adopted` row. It is empty when the
     /// migration is irreversible.
     pub down: Vec<String>,
-    /// The column `ran`: a person's answer on a `resolved` row, true when the statement ran.
+    /// The column `ran`: a person's resolution on a `resolved` row, true when the statement ran.
     pub ran: bool,
 }
 

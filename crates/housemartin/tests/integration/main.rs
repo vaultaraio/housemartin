@@ -8,6 +8,7 @@ mod folder;
 mod lock;
 mod parse_check;
 mod refusal;
+mod resolve;
 mod server;
 mod target;
 mod up;

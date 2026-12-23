@@ -1,7 +1,7 @@
 //! Why a run ended before its end. Each message says what happened and then what to do next, and
 //! ends with the server's text where there is one, because that text can be many lines long.
 
-use housemartin_core::{LedgerError, PlanError, Section};
+use housemartin_core::{LedgerError, PlanError, ResolveError, Section};
 
 /// What a request gave in place of a success: the server's error, or the client's error when no
 /// answer came.
@@ -98,10 +98,13 @@ pub enum RunError {
     /// The command is refused.
     #[error(transparent)]
     Plan(#[from] PlanError),
+    /// The statement cannot be resolved.
+    #[error(transparent)]
+    Resolve(#[from] ResolveError),
     /// A statement of the plan did not pass the parse check, so nothing was sent.
     #[error(
-        "statement {position} of the {} of migration {version} (`{name}`) did not pass the parse check; nothing was sent and no row was written, so correct the statement and run the command again; the server's answer: {answer}{}",
-        .section.name(), second_answer(.answer_without_data.as_ref())
+        "statement {position} of the {} of migration {version} (`{name}`) did not pass the parse check; nothing was sent and no row was written, so correct the statement in its file and run the command again, or, if it is a statement of a stored down, which cannot be corrected, revert it by hand and record it with resolve as ran, which takes version {version}, section {} and position {position}; the server's answer: {answer}{}",
+        .section.name(), .section.name(), second_answer(.answer_without_data.as_ref())
     )]
     StatementNotParsed {
         /// The version of the migration.
@@ -119,8 +122,8 @@ pub enum RunError {
     },
     /// A statement was sent and failed. The ledger records it as unknown.
     #[error(
-        "statement {position} of the {} of migration {version} (`{name}`) failed, with query id `{query_id}`; the ledger records it as unknown, and no up or down runs until a person checks on the target whether the statement ran and records that with resolve; the server's answer: {answer}",
-        .section.name()
+        "statement {position} of the {} of migration {version} (`{name}`) failed, with query id `{query_id}`; the ledger records it as unknown, and no up or down runs until a person checks on the target whether the statement ran and records that with resolve, which takes version {version}, section {} and position {position}; the server's answer: {answer}",
+        .section.name(), .section.name()
     )]
     StatementFailed {
         /// The version of the migration.
@@ -138,8 +141,8 @@ pub enum RunError {
     },
     /// A statement was sent, and the row of its outcome could not be written.
     #[error(
-        "statement {position} of the {} of migration {version} (`{name}`) was sent with query id `{query_id}`, and the ledger shows it as started; no up or down runs until a person checks on the target whether it ran and records that with resolve; {}",
-        .section.name(), unrecorded_outcome(.answer.as_ref(), .error)
+        "statement {position} of the {} of migration {version} (`{name}`) was sent with query id `{query_id}`, and the ledger shows it as started; no up or down runs until a person checks on the target whether it ran and records that with resolve, which takes version {version}, section {} and position {position}; {}",
+        .section.name(), .section.name(), unrecorded_outcome(.answer.as_ref(), .error)
     )]
     OutcomeNotWritten {
         /// The version of the migration.
@@ -161,8 +164,8 @@ pub enum RunError {
 }
 
 impl RunError {
-    /// The error's stable kind name, such as `locked`. An error of the ledger or of the plan has
-    /// the kind that the core gives it.
+    /// The error's stable kind name, such as `locked`. An error of the ledger, of the plan or of a
+    /// resolve has the kind that the core gives it.
     #[must_use]
     pub fn kind(&self) -> &'static str {
         match self {
@@ -172,6 +175,7 @@ impl RunError {
             Self::LockNotReleased { .. } => "lock-not-released",
             Self::Ledger(error) => error.kind(),
             Self::Plan(error) => error.kind(),
+            Self::Resolve(error) => error.kind(),
             Self::StatementNotParsed { .. } => "statement-not-parsed",
             Self::StatementFailed { .. } => "statement-failed",
             Self::OutcomeNotWritten { .. } => "outcome-not-written",

@@ -1,20 +1,24 @@
-//! One run of an `up` or of a `down`: its steps in order, from the check that the server answers
-//! to the release of the lock.
+//! One run of an `up`, of a `down` or of a `resolve`: its steps in order, from the check that the
+//! server answers to the release of the lock.
 
 mod error;
 mod ledger;
 mod lock;
 mod parse_check;
+mod resolve;
 mod statement;
 
 use clickhouse::Client;
-use housemartin_core::{DownCommand, LedgerState, Plan, PlanError, Section, Source, UpCommand};
+use housemartin_core::{
+    DownCommand, LedgerState, Plan, PlanError, Section, Source, StatementToResolve, UpCommand,
+};
 
 use ledger::LedgerWriter;
 
 pub use error::{LockHolder, RequestError, RunError};
+pub use resolve::Resolution;
 
-/// Carries out an `up` or a `down` on one target.
+/// Carries out an `up` or a `down` on one target, and records a person's `resolve`.
 #[derive(Debug, Clone)]
 pub struct Runner {
     client: Client,
@@ -30,7 +34,7 @@ struct Target<'a> {
     database: &'a str,
 }
 
-/// What a run was asked to do.
+/// What a run of an up or of a down was asked to do.
 #[derive(Clone, Copy)]
 enum Command {
     Up(UpCommand),
@@ -108,12 +112,81 @@ impl Runner {
         self.run(Command::Down(command)).await
     }
 
-    /// The first failure is the result of the run. The lock is released after a failure too.
+    /// Records what a person found on the target about a statement: that it ran, or that it did
+    /// not. It is the way out when a statement waits for a person. `statement` holds the version,
+    /// the section and the position that the error which named the statement gives. After
+    /// [`Resolution::Ran`] the next `up` or `down` leaves the statement out, and after
+    /// [`Resolution::NotRun`] it sends it again.
+    ///
+    /// A statement that waits is not the only one that can be resolved. So can a finished
+    /// statement of a migration that stopped partway, when a person undid it by hand and resolves
+    /// it as not run. So can a statement of the stored down of an applied migration, also before
+    /// a `down` has sent it: when the server will not run it, a person reverts it by hand and
+    /// resolves it as ran.
+    ///
+    /// It only records the resolution and sends no statement of a migration, so check the target
+    /// first.
+    /// The source is used for its settings only.
+    ///
+    /// Dropping the future, as a timeout or a `select` can, ends the run as a crash does: the
+    /// lock stays, the row may or may not be written, and the next run says how to clear the
+    /// lock.
+    ///
+    /// ```no_run
+    /// use housemartin::{Resolution, RunError, Runner, StatementToResolve, UpCommand};
+    ///
+    /// # async fn example(runner: Runner) -> Result<(), Box<dyn std::error::Error>> {
+    /// if let Err(RunError::StatementFailed {
+    ///     version,
+    ///     section,
+    ///     position,
+    ///     ..
+    /// }) = runner.up(UpCommand::All).await
+    /// {
+    ///     // A person checks on the target whether the statement ran. Here it did not.
+    ///     let statement = StatementToResolve {
+    ///         version,
+    ///         section,
+    ///         position,
+    ///     };
+    ///     runner.resolve(statement, Resolution::NotRun).await?;
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// The first thing that ended the run. It is [`RunError::Resolve`] when the statement cannot
+    /// be resolved. [`RunError::kind`] names it, and its message says what to do next.
+    pub async fn resolve(
+        &self,
+        statement: StatementToResolve,
+        resolution: Resolution,
+    ) -> Result<(), RunError> {
+        self.under_lock(resolve::record(self, statement, resolution))
+            .await
+    }
+
     async fn run(&self, command: Command) -> Result<Plan, RunError> {
-        let target = Target {
+        self.under_lock(self.run_locked(command)).await
+    }
+
+    fn target(&self) -> Target<'_> {
+        Target {
             client: &self.client,
             database: self.source.settings().ledger_database(),
-        };
+        }
+    }
+
+    /// The steps around the work of every command that writes to the ledger: the check that the
+    /// server answers, the ledger's database, the lock, and the release of the lock, also after a
+    /// failure. The first failure is the result.
+    async fn under_lock<T>(
+        &self,
+        work: impl Future<Output = Result<T, RunError>>,
+    ) -> Result<T, RunError> {
+        let target = self.target();
         target
             .client
             .query("SELECT 1")
@@ -124,30 +197,21 @@ impl Runner {
             })?;
         ledger::create_database(target).await?;
         lock::take(target, &self.build, &self.label).await?;
-        let outcome = self.run_locked(target, command).await;
+        // A future does nothing until it is awaited, so the work starts only under the lock.
+        let outcome = work.await;
         let released = lock::release(target).await;
-        outcome.and_then(|plan| released.map(|()| plan))
+        outcome.and_then(|value| released.map(|()| value))
     }
 
-    /// The steps that only the run that holds the lock may take.
-    async fn run_locked(&self, target: Target<'_>, command: Command) -> Result<Plan, RunError> {
+    /// The steps of an up or a down that only the run that holds the lock may take.
+    async fn run_locked(&self, command: Command) -> Result<Plan, RunError> {
+        let target = self.target();
         ledger::create_table(target).await?;
         let rows = ledger::read(target).await?;
-        let last = rows
-            .iter()
-            .map(|row| row.sequence_number)
-            .max()
-            .unwrap_or(0);
+        let mut writer = LedgerWriter::after(&rows, self);
         let state = LedgerState::read(rows)?;
         let plan = command.plan(&self.source, &state)?;
         parse_check::check(target.client, &plan, command.section()).await?;
-        let mut writer = LedgerWriter {
-            target,
-            format: self.source.settings().format() as u16,
-            build: &self.build,
-            label: &self.label,
-            last,
-        };
         statement::carry_out(&mut writer, &plan, command.section()).await?;
         Ok(plan)
     }

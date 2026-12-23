@@ -1,10 +1,13 @@
 //! What a case in `ledger/` holds: the rows of a ledger and the state they give. Also how the
-//! core's state is compared with it.
+//! core's state is compared with it, and how the core's error becomes the error a case expects.
 
 use housemartin_core::{
-    AttemptStatement, LedgerRow, LedgerState, MigrationState, Section, StatementState, Version,
+    AttemptStatement, LedgerError, LedgerRow, LedgerState, MigrationState, Section, StatementState,
+    Version,
 };
 use serde::Deserialize;
+
+use super::error::ExpectedError;
 
 /// The file `ledger.json` of a case.
 #[derive(Debug, Deserialize)]
@@ -164,4 +167,31 @@ pub(super) fn state_problems(state: &LedgerState, expected: &ExpectedLedger) -> 
         problems.push(format!("expected {expected:?}, got {actual:?}"));
     }
     problems
+}
+
+impl From<&LedgerError> for ExpectedError {
+    fn from(error: &LedgerError) -> Self {
+        let kind = error.kind().to_string();
+        match error.clone() {
+            LedgerError::SequenceNumberGap { missing } => Self::Gap { kind, missing },
+            LedgerError::DuplicateSequenceNumber {
+                sequence_number: seq,
+            }
+            | LedgerError::BadRow {
+                sequence_number: seq,
+            } => Self::Row { kind, seq },
+            LedgerError::UnknownRowFormat {
+                sequence_number: seq,
+                value,
+            } => Self::RowNumber {
+                kind,
+                seq,
+                value: u64::from(value),
+            },
+            LedgerError::UnknownRowKind {
+                sequence_number: seq,
+                value,
+            } => Self::RowText { kind, seq, value },
+        }
+    }
 }

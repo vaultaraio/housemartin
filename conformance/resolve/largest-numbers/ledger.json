@@ -1,0 +1,5 @@
+{
+  "rows": [
+    { "seq": 1, "kind": "started", "format": 1, "version": 18446744073709551615, "name": "create_trades", "section": "up", "position": 4294967295, "text": "SELECT 1" }
+  ]
+}

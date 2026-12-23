@@ -2,7 +2,8 @@
 //! of a ledger from the caller, so a binary can run it at compile time and a port can wrap it. It
 //! reads a source and its settings, and gives each migration its checksum and the statements of
 //! its up and of its down. It also reads a ledger and works out what its rows say about each
-//! migration. From those it makes the plan of an up or of a down: what to send, in order.
+//! migration. From those it makes the plan of an up or of a down: what to send, in order. It also
+//! says which statement of a ledger a person may resolve.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -13,6 +14,7 @@ mod error;
 mod ledger;
 mod migration;
 mod plan;
+mod resolve;
 mod settings;
 mod source;
 
@@ -27,5 +29,6 @@ pub use migration::{
 pub use plan::{
     ClosingRow, DownCommand, Plan, PlanError, PlannedMigration, PlannedStatement, UpCommand,
 };
+pub use resolve::{ResolveError, StatementToResolve};
 pub use settings::{FormatVersion, Numbering, Settings};
 pub use source::Source;

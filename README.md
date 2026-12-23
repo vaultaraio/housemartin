@@ -2,7 +2,7 @@
 
 Schema migrations for ClickHouse, written in Rust: a library, a command-line tool, and a written format that other languages can implement.
 
-> **Status: early development.** What works now, with the code of this repository: reading the migrations from a folder, and an `up` and a `down` on one server, called from Rust. What does not work yet: the command line, `resolve`, `unlock` and clusters. Until `resolve` is built, a statement that fails stops every later run on its target, and the tool offers no way to record what happened to it. Nothing is released: each 0.0.0 release on crates.io is a placeholder that holds a name.
+> **Status: early development.** What works now, with the code of this repository: reading the migrations from a folder, an `up` and a `down` on one server, and a `resolve` of a statement, called from Rust. What does not work yet: the command line, `unlock` and clusters. Nothing is released: each 0.0.0 release on crates.io is a placeholder that holds a name.
 
 ## What it is being built to do
 
@@ -49,6 +49,18 @@ DROP DATABASE market;
 
 The first run creates the ledger, so there is no step before it. `down` takes a `DownCommand`, such as `DownCommand::To(0)` to revert every applied migration. The client has no TLS by default (read in the manifest of `clickhouse` 0.15.3 on 22 December 2026): a program that needs it adds `clickhouse` to its own manifest, in the version that the library uses (0.15 today), with a TLS feature, and Cargo then builds one copy of the client with that feature on (checked with Cargo 1.99.1 on 22 December 2026).
 
+A statement that fails stops every later `up` and `down` on its target until a person says whether it ran. The error names the statement: the version of its migration, its section and its position. Check the target, then tell the runner what you found. Here `runner` is what `housemartin::runner!(client, source)` makes:
+
+```rust
+use housemartin::{Resolution, Section, StatementToResolve};
+
+// Statement 2 of the up of migration 1 failed. A person checked the target: it did not run.
+let statement = StatementToResolve { version: 1, section: Section::Up, position: 2 };
+runner.resolve(statement, Resolution::NotRun).await?;
+```
+
+After `Resolution::NotRun` the next `up` sends the statement again, and after `Resolution::Ran` it goes on after it.
+
 The project's crates are on crates.io as `housemartin`, `housemartin-core`, `housemartin-macros` and `housemartin-cli`. Each is at version 0.0.0 there, a placeholder with no functionality. The install steps go here when the first version is released.
 
 Two names are worth knowing now, because they differ:
@@ -80,7 +92,7 @@ CI runs `just ci` on every pull request. That adds a secret scan of the history,
 | `CONTEXT.md` | The words the project uses, with one meaning each |
 | `justfile` | The everyday commands |
 
-`housemartin-core` reads a source and its settings, and gives each migration its checksum, the statements of its up and either the statements of its down or the mark that it is irreversible. It also reads the rows of a ledger, given to it as data, and works out the state of each statement and migration. From a source, that state and a command, it makes the plan of an up or of a down: the statements to send, in order, and the row that closes each migration, or one error. `housemartin` reads the files of a source from a folder, and carries such a plan out on one server: it creates the ledger, holds a lock, has the server parse every statement first, and records each statement as it sends it. `housemartin-macros` and `housemartin-cli` are placeholders today.
+`housemartin-core` reads a source and its settings, and gives each migration its checksum, the statements of its up and either the statements of its down or the mark that it is irreversible. It also reads the rows of a ledger, given to it as data, and works out the state of each statement and migration. From a source, that state and a command, it makes the plan of an up or of a down: the statements to send, in order, and the row that closes each migration, or one error. It also says whether a person may resolve a statement of a ledger. `housemartin` reads the files of a source from a folder, and carries such a plan out on one server: it creates the ledger, holds a lock, has the server parse every statement first, and records each statement as it sends it. It also records a person's resolve of a statement. `housemartin-macros` and `housemartin-cli` are placeholders today.
 
 ## Design
 
