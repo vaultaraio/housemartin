@@ -1,6 +1,6 @@
-//! What one test works on: a ledger database and a data database, and for one test a database user,
-//! with names of their own, so that tests can run at the same time and a test that failed earlier
-//! cannot disturb a later run.
+//! What one test works on: a ledger database and a data database, and for some tests a database
+//! user, with names of their own, so that tests can run at the same time and a test that failed
+//! earlier cannot disturb a later run.
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
