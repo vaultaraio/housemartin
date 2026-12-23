@@ -23,7 +23,7 @@ fn help_lists_the_commands_and_the_options_of_each_program() {
     assert_eq!(tool_help.err, "");
     assert_eq!(
         listed_commands(&tool_help.out),
-        ["new", "check", "status", "resolve"]
+        ["new", "check", "status", "up", "down", "resolve"]
     );
     assert!(
         tool_help.out.contains("--source <FOLDER>") && tool_help.out.contains("--version"),
@@ -36,7 +36,7 @@ fn help_lists_the_commands_and_the_options_of_each_program() {
     assert_eq!(program_help.err, "");
     assert_eq!(
         listed_commands(&program_help.out),
-        ["check", "status", "resolve"]
+        ["check", "status", "up", "down", "resolve"]
     );
     assert!(
         !program_help.out.contains("--source"),
@@ -86,14 +86,12 @@ fn wrong_usage_ends_with_status_2_and_the_parsers_message() {
     let tool = tool();
     let program = program();
     // Each case: the program, what a person typed and what the message must name.
-    let cases: [(_, &[&str], &str); 12] = [
+    let cases: [(_, &[&str], &str); 10] = [
         (&tool, &[], "Commands:"),
         (&program, &[], "Commands:"),
         (&tool, &["status", "--password", "x"], "'--password'"),
         (&tool, &["check", "--url", "x"], "'--url'"),
         (&program, &["--url", "x", "status"], "'--url'"),
-        (&tool, &["up"], "'up'"),
-        (&tool, &["down"], "'down'"),
         (&tool, &["unlock"], "'unlock'"),
         (&tool, &["help"], "'help'"),
         (&tool, &["new"], "<NAME>"),

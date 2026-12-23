@@ -66,6 +66,18 @@ pub(super) enum CommandLineError {
         "could not start the runtime that the command needs; make sure that the system can give the program more open files and threads: {error}"
     )]
     RuntimeNotStarted { error: io::Error },
+    #[error(
+        "the command asks before it changes the target, and standard input is not a terminal, so no one can answer and nothing was changed; run the command from a terminal, or give `--yes` to go on with no question"
+    )]
+    ConfirmationNeeded,
+    #[error(
+        "{}, so nothing was changed; to go on, run the command again and answer `yes`, or give `--yes` to go on with no question",
+        match .answer {
+            Ok(answer) => format!("the answer `{answer}` is not `yes`"),
+            Err(error) => format!("the answer could not be read ({error})"),
+        }
+    )]
+    NotConfirmed { answer: io::Result<String> },
 }
 
 impl CommandLineError {
@@ -86,6 +98,8 @@ impl CommandLineError {
             Self::NotATerminal => "not-a-terminal",
             Self::PasswordNotRead { .. } => "password-not-read",
             Self::RuntimeNotStarted { .. } => "runtime-not-started",
+            Self::ConfirmationNeeded => "confirmation-needed",
+            Self::NotConfirmed { .. } => "not-confirmed",
         }
     }
 }

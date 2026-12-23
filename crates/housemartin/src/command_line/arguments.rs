@@ -1,9 +1,12 @@
 //! The one place that reads what a person typed: the commands, their options and their help.
 
 use std::ffi::OsString;
+use std::num::NonZeroU64;
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
+
+use crate::{DownCommand, UpCommand};
 
 // The help texts are attributes and not doc comments, so that an edit of a comment cannot change
 // what a person reads.
@@ -57,6 +60,10 @@ pub(super) enum SharedCommand {
     Check,
     #[command(about = "Show what is applied, what is pending and who holds the lock")]
     Status(StatusArguments),
+    #[command(about = "Apply the pending migrations")]
+    Up(UpArguments),
+    #[command(about = "Revert applied migrations, after it shows its plan and asks")]
+    Down(DownArguments),
     #[command(
         about = "Record that a statement ran or did not run, after a person checked the target"
     )]
@@ -69,6 +76,74 @@ pub(super) struct StatusArguments {
     pub(super) server: ServerOptions,
     #[arg(long, help = "Print one JSON object in place of the text")]
     pub(super) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(super) struct UpArguments {
+    #[command(flatten)]
+    pub(super) server: ServerOptions,
+    #[arg(
+        long,
+        value_name = "VERSION",
+        help = "Stop at this version, the version included"
+    )]
+    pub(super) to: Option<u64>,
+    #[arg(long, help = "Print what would be sent, and change nothing")]
+    pub(super) dry_run: bool,
+    #[arg(
+        long,
+        value_name = "TEXT",
+        help = "A text of your own for every row of this run in the ledger, stored as given"
+    )]
+    pub(super) label: Option<String>,
+}
+
+impl UpArguments {
+    pub(super) fn command(&self) -> UpCommand {
+        self.to.map_or(UpCommand::All, UpCommand::To)
+    }
+}
+
+#[derive(Debug, Args)]
+pub(super) struct DownArguments {
+    #[command(flatten)]
+    pub(super) server: ServerOptions,
+    #[arg(
+        value_name = "COUNT",
+        required_unless_present = "to",
+        conflicts_with = "to",
+        help = "How many migrations to revert, the highest versions first; give this or --to"
+    )]
+    pub(super) count: Option<NonZeroU64>,
+    #[arg(
+        long,
+        value_name = "VERSION",
+        help = "Revert every migration above this version; 0 reverts everything"
+    )]
+    pub(super) to: Option<u64>,
+    #[arg(long, help = "Print what would be sent, and change nothing")]
+    pub(super) dry_run: bool,
+    #[arg(long, help = "Do not ask before the migrations are reverted")]
+    pub(super) yes: bool,
+    #[arg(
+        long,
+        value_name = "TEXT",
+        help = "A text of your own for every row of this run in the ledger, stored as given"
+    )]
+    pub(super) label: Option<String>,
+}
+
+impl DownArguments {
+    #[expect(
+        clippy::expect_used,
+        reason = "the parser takes exactly one of the count and `--to`, and a default could revert everything"
+    )]
+    pub(super) fn command(&self) -> DownCommand {
+        let count = self.count.map(DownCommand::Count);
+        count
+            .xor(self.to.map(DownCommand::To))
+            .expect("the parser takes exactly one of the count and `--to`")
+    }
 }
 
 /// The options of every command that needs a server.
@@ -139,7 +214,7 @@ pub(super) struct ResolveArguments {
     #[arg(
         long,
         value_name = "TEXT",
-        help = "A text of your own for the row of the ledger, stored as given"
+        help = "A text of your own for every row of this run in the ledger, stored as given"
     )]
     pub(super) label: Option<String>,
     #[command(flatten)]

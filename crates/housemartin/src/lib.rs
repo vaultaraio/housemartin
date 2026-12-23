@@ -177,6 +177,13 @@ macro_rules! source {
 /// - `check` says that the source is sound and how many migrations it holds. It needs no server.
 /// - `status` shows what is applied, what is pending and who holds the lock, as text or, with
 ///   `--json`, as one JSON object. It changes nothing.
+/// - `up` applies the pending migrations, with `--to <version>` only up to that version.
+/// - `down <count>` reverts that many migrations, and `down --to <version>` every one above that
+///   version. It prints its plan and asks before it reverts, and only the answer `yes` goes on.
+///   `--yes` goes on with no question, which a script needs: with no terminal to ask on, a `down`
+///   that would ask is refused.
+/// - `up` and `down` take `--dry-run`, which prints each statement that would be sent and changes
+///   nothing, and `--label <text>`, which every row of the run holds in the ledger.
 /// - `resolve` records whether a failed statement ran, after a person checked the target:
 ///   `resolve --migration <version> --section <up|down> --statement <position>` with `--ran` or
 ///   `--not-run`, and `--label <text>` for a label on the row. It sends no statement of a migration.
