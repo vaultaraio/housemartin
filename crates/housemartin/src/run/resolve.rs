@@ -1,10 +1,10 @@
 //! A `resolve`: one row `resolved` that records a person's word on a statement.
 
-use housemartin_core::{LedgerState, RowKind, StatementToResolve};
+use housemartin_core::{RowKind, StatementToResolve};
 
 use super::Runner;
 use super::error::{RunError, request_failed};
-use super::ledger::{self, LedgerWriter, NewRow};
+use super::ledger::{LedgerWriter, NewRow};
 
 /// What a person says about a statement, after checking on the target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -21,11 +21,7 @@ pub(super) async fn record(
     statement: StatementToResolve,
     resolution: Resolution,
 ) -> Result<(), RunError> {
-    let target = runner.target();
-    ledger::create_table(target).await?;
-    let rows = ledger::read(target).await?;
-    let mut writer = LedgerWriter::after(&rows, runner);
-    let state = LedgerState::read(rows)?;
+    let (mut writer, state) = LedgerWriter::open(runner).await?;
     let migration = statement.migration_in(&state)?;
     let row = NewRow {
         section: statement.section.name(),
