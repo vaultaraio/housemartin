@@ -220,6 +220,7 @@ version = "0.0.0"
 dependencies = [
  "clickhouse",
  "housemartin-core",
+ "housemartin-macros",
  "serde",
  "serde_json",
  "thiserror",
@@ -243,6 +244,13 @@ dependencies = [
 [[package]]
 name = "housemartin-macros"
 version = "0.0.0"
+dependencies = [
+ "housemartin-core",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+ "thiserror",
+]
 
 [[package]]
 name = "http"

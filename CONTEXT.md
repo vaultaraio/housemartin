@@ -8,7 +8,7 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 **Version** — the number that puts a migration in order. _Avoid_: id, revision.
 **Name** — the part of a migration's file name between the version's underscore and `.sql`, for example `add_trades_table`. _Avoid_: title, slug.
 **Text** (of a migration) — the migration file read as UTF-8, with a byte-order mark at the start dropped and every CRLF and lone CR made LF. The checksum covers the text.
-**Source** — the full set of migrations and the settings given to the tool, from a folder or built into a binary. _Avoid_: migrations directory.
+**Source** — the full set of migrations and the settings given to the tool, from a folder or built into a binary (a built-in source). _Avoid_: migrations directory.
 **Source folder** — the folder that a source is read from. _Avoid_: directory.
 **Entry** (of a folder) — one thing that a folder holds directly: a file, a folder or something else, such as a symbolic link.
 **Settings** — what a source declares about itself in its settings file, `housemartin.toml`: the format version, the numbering, the one-statement rule and the name of the ledger's database. _Avoid_: config.

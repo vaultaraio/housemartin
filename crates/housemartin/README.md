@@ -2,7 +2,7 @@
 
 The housemartin library: the crate that Rust programs depend on. The command-line tool is a separate package, `housemartin-cli`, which installs a command named `housemartin`.
 
-It reads the migrations from a folder, carries out an `up` or a `down` on one ClickHouse server, records a person's resolve of a statement, clears a stale lock and reads the status of a target, through the official client.
+It builds the migrations of a folder into a program, or reads them from the folder when the program runs, carries out an `up` or a `down` on one ClickHouse server, records a person's resolve of a statement, clears a stale lock and reads the status of a target, through the official client.
 
 A whole program, with Tokio as its async runtime (the features `macros` and `rt-multi-thread` of `tokio`, checked with version 1.55.0 on 23 December 2026):
 
@@ -37,6 +37,24 @@ async fn migrate() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 Its `main` prints the error's message and ends with a failure status, because a program that returns an error from `main` prints its debug form, and the message is the part that says what to do. (Checked with Rust 1.99.1 on 23 December 2026, in the source of its standard library.) `read_folder` returns a `FolderError` and `up` a `RunError`: call `kind()` on either, before `?` puts it in the `Box`, for the error's stable name, such as `locked`.
+
+`source!` puts the migrations into the program itself: it reads the folder when the program is compiled, so the folder does not have to travel with the program, and an error of the source stops the compile. Two things change. The line that reads the folder becomes this one, with no `?`, because the expression is a `Source` and not a `Result`:
+
+```rust
+let source = housemartin::source!("migrations");
+```
+
+A new migration is a file that is added, and Cargo does not by itself compile a program again for an added file. So the package also gets the file `build.rs`, beside its manifest:
+
+```rust
+fn main() {
+    println!("cargo::rerun-if-changed=migrations");
+}
+```
+
+Without it, Cargo compiles the program again after the text of a file changes and after a file is removed, and not after a file is added, in the folder or in a new subfolder of it. With it, Cargo compiles the program again after each of the four. (Checked by compiling a program with Cargo 1.99.1 on 23 December 2026.)
+
+`source!` takes a relative path from the folder of the package's manifest, and `read_folder` takes one from the folder that the program runs in. Stay with `read_folder` when the folder is chosen when the program runs.
 
 To look at a target before you act, call `status`. It shows what is applied, who holds the lock, and either the pending migrations or the reason an `up` would be refused. It only reads, and a lock that is held does not refuse it. Here `runner` is what `housemartin::runner!(client, source)` makes:
 
