@@ -1,13 +1,13 @@
-//! The housemartin command-line tool. This release is a placeholder and has no functionality yet.
+//! The command `housemartin`: the command line of the library, with the source read from the folder
+//! that `--source` names.
 
-#![allow(
-    clippy::print_stderr,
-    reason = "a command-line tool talks to its user on standard error"
-)]
+#![forbid(unsafe_code)]
 
 use std::process::ExitCode;
 
+use housemartin::__private::CommandLine;
+
 fn main() -> ExitCode {
-    eprintln!("housemartin is not released yet. This version is a placeholder.");
-    ExitCode::FAILURE
+    let build = concat!(env!("CARGO_BIN_NAME"), " ", env!("CARGO_PKG_VERSION"));
+    CommandLine::with_source_folder(build).run_as_process()
 }

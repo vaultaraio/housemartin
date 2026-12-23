@@ -131,7 +131,15 @@ The name follows the rule of the setting `ledger_database`: the letters `A` to `
 
 The example leaves the two databases of each test on the server. So on the next run the `up` has nothing to do, and the tables still hold the rows of the run before. A test that must start empty drops its two databases first, or takes new names.
 
-The command line and clusters are not built yet.
+With the feature `cli`, which is off by default, a program with a built-in source gets a command line from one line, its whole `main`:
+
+```rust
+fn main() -> std::process::ExitCode {
+    housemartin::command_line!(housemartin::source!("migrations"))
+}
+```
+
+Such a program has the command `check`, which says whether the source is sound and needs no server. The standalone tool `housemartin` is the same code with the source read from a folder, and it also has `new`, which writes the next migration file. The commands that need a server, and clusters, are not built yet.
 
 **Not released yet: the 0.0.0 release is a placeholder** that holds the name and has no functionality.
 

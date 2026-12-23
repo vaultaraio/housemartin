@@ -80,6 +80,8 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 
 ## The parts of the tool
 
+**Command line** — the commands that a person types, with their options, what each prints and its exit status. One implementation gives it to the standalone tool and to a program with a built-in source.
+**Standalone tool** — the binary `housemartin` of the package `housemartin-cli`: the command line with the source read from a source folder.
 **Plan** — the migrations that a command touches, in order, each with the statements to send and its closing row, worked out in full before anything runs.
 **Listing** — every migration that the source holds, or that the state of a ledger shows as applied or as stopped partway, in ascending order of version, each with its name, its file, its state, each reason and whether it puts the target ahead. Making it never fails.
 **Reason** (in a listing) — one problem that refuses an `up` of every pending migration because of one migration, with the error kind and the details that the error of the plan has.
@@ -103,7 +105,7 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 
 ## Beyond Rust
 
-**Format** — the written rules for migration files, for the ledger, for the plan and for a run, with a version number. Every implementation follows it.
+**Format** — the written rules for migration files, for the ledger, for the plan, for a run and for the command line, with a version number. Every implementation follows it.
 **Format version** — the number of the format a source is written for, set by `format` in the settings, and the number that a row of the ledger was written under. Not a migration's version.
 **Conformance suite** — tests written as data, not as Rust, that every implementation must pass.
 **Case** — one folder of the conformance suite: what an implementation is given, such as a source, a ledger or a command, and its expected result. _Avoid_: case alone for upper and lower case letters; write letter case.

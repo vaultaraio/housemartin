@@ -6,12 +6,15 @@ license.workspace = true
 repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
-description = "Command-line tool for housemartin, a migration tool for ClickHouse. Placeholder release: no functionality yet."
+description = "The command-line tool of housemartin, a migration tool for ClickHouse: the command `housemartin`. Not released yet: the 0.0.0 release is a placeholder."
 readme = "README.md"
 
 [[bin]]
 name = "housemartin"
 path = "src/main.rs"
+
+[dependencies]
+housemartin = { workspace = true, features = ["cli"] }
 
 [lints]
 workspace = true

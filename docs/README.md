@@ -3,15 +3,13 @@
 | File | Holds |
 | --- | --- |
 | [adr/](adr/) | One short record for each design decision |
-| [format.md](format.md) | The format of a source (file names, versions, numbering, settings, a source read from a folder, a source built into a binary, and the text, the checksum, the sections and the statements of a migration), of the ledger (its columns, its kinds of row and how its rows are read), of the plan of an up and of a down, of the listing of every migration, of a run on a server (its steps, the lock, the parse check, the outcome of a statement and the error kinds), of a resolve (which statement can be resolved, its steps and its row), of an unlock (naming the lock, the takeover, its steps and its row), of a status (its steps, what it returns and what it needs) and of a dry run (its steps, what it returns, what it needs and the kinds it can end with) |
+| [format.md](format.md) | The format of a source (file names, versions, numbering, settings, a source read from a folder, a source built into a binary, and the text, the checksum, the sections and the statements of a migration), of the ledger (its columns, its kinds of row and how its rows are read), of the plan of an up and of a down, of the listing of every migration, of a run on a server (its steps, the lock, the parse check, the outcome of a statement and the error kinds), of a resolve (which statement can be resolved, its steps and its row), of an unlock (naming the lock, the takeover, its steps and its row), of a status (its steps, what it returns and what it needs), of a dry run (its steps, what it returns, what it needs and the kinds it can end with), and of the command line (its commands, options, output, exit statuses and error kinds) |
 | [captures.md](captures.md) | The evidence for the rules on statements: what a real ClickHouse server did, and the probes that show it |
 | [../conformance/](../conformance/) | The conformance suite: cases written as data that every implementation runs, and the captures of a real server |
 | [../CONTEXT.md](../CONTEXT.md) | The words this project uses, with one meaning each |
 | [../AGENTS.md](../AGENTS.md) | The rules for coding agents that work on this repository |
 | [../CONTRIBUTING.md](../CONTRIBUTING.md) | How to set up, and how to propose a change |
 | [../justfile](../justfile) | The everyday commands |
-
-The user guide is added with the code it describes.
 
 ## Docs change with the thing they describe
 
@@ -23,7 +21,7 @@ A change is not finished until these files agree with it. The doc edit goes in t
 | A domain word, or you add one | `CONTEXT.md` |
 | The file format or the ledger | [format.md](format.md), and its cases in [../conformance/](../conformance/) |
 | A probe, or what a real server answered | [captures.md](captures.md) |
-| A command, a flag or an exit code | The user guide |
+| A command, a flag or an exit code | [format.md](format.md), the part on the command line, and `README.md` |
 | A rule that coding agents must follow | `AGENTS.md` |
 | How to set up, build or check the project | `README.md`, `CONTRIBUTING.md` and the `justfile` |
 | A check that a pull request must pass | The `justfile`, so that CI and every machine run the same thing |
