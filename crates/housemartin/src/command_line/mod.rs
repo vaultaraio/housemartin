@@ -12,6 +12,7 @@ mod resolve;
 mod server;
 mod status;
 mod terminal;
+mod unlock;
 mod up;
 
 use std::ffi::OsString;
@@ -161,6 +162,7 @@ impl CommandLine {
             SharedCommand::Up(arguments) => up::up(self, arguments, source, out),
             SharedCommand::Down(arguments) => down::down(self, arguments, source, out),
             SharedCommand::Resolve(arguments) => resolve::resolve(self, arguments, source, out),
+            SharedCommand::Unlock(arguments) => unlock::unlock(self, arguments, source, out),
         }
     }
 }
