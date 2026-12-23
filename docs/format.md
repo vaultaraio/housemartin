@@ -2,9 +2,9 @@
 
 Format version 1, a draft that may change until the first release.
 
-This document says what a source is and how an implementation reads it, what the ledger holds and how it is read, what an `up` or a `down` sends, how a run carries that out on a server, how a person resolves a statement, how a person clears a stale lock, and how a status reads a target. A source is the set of migrations and the settings that the tool is given. The ledger is the table in the target where the tool records what it did. Every implementation, in Rust or in another language, follows these rules, and the cases in [the conformance suite](../conformance/README.md) check them. A change to a rule changes this document and its cases in the same pull request.
+This document says what a source is and how an implementation reads it, what the ledger holds and how it is read, what an `up` or a `down` sends, how a run carries that out on a server, how a person resolves a statement, how a person clears a stale lock, how a status reads a target, and what the command line takes and prints. A source is the set of migrations and the settings that the tool is given. The ledger is the table in the target where the tool records what it did. Every implementation, in Rust or in another language, follows these rules, and the cases in [the conformance suite](../conformance/README.md) check them. A change to a rule changes this document and its cases in the same pull request.
 
-This version covers reading a source and its settings, [building a source into a binary](#a-source-that-is-built-into-a-binary), the text, the checksum, the sections and the statements of each migration, the [session statements](#session-statements) that are refused, reading the rows of [the ledger](#the-ledger), [the plan](#the-plan) of an `up` and of a `down`, [a run](#a-run) on one server, [a resolve](#resolve), [an unlock](#unlock) and [a status](#status). Not built yet: the command line and a run on a cluster.
+This version covers reading a source and its settings, [building a source into a binary](#a-source-that-is-built-into-a-binary), the text, the checksum, the sections and the statements of each migration, the [session statements](#session-statements) that are refused, reading the rows of [the ledger](#the-ledger), [the plan](#the-plan) of an `up` and of a `down`, [a run](#a-run) on one server, [a resolve](#resolve), [an unlock](#unlock), [a status](#status) and [the command line](#the-command-line) with `check` and `new`. Not built yet: the commands of the command line that need a server, and a run on a cluster.
 
 ## What an implementation is given
 
@@ -960,6 +960,88 @@ These checks do not cover everything. A resolve accepts a statement whose state 
 ### The kinds that a status can end with
 
 A status ends with `server-not-answering`, with `request-failed`, or with the kind of [a ledger](#the-checks-of-a-ledger) that the checks refuse. It never ends with a kind of a plan.
+
+## The command line
+
+The *command line* is the commands that a person types, with their options, what each prints and its exit status. Two programs have it, and they are one implementation ([record 0009](adr/0009-the-command-set-from-one-line.md), [record 0058](adr/0058-the-first-build-of-the-command-line.md), [record 0059](adr/0059-the-command-line-is-a-feature-and-one-macro.md)):
+
+- The *standalone tool*, the binary `housemartin`, which reads its source from a folder.
+- A program with a built-in source, which gets the commands from one line of its own code.
+
+### The commands
+
+| Command | In the standalone tool | In a program with a built-in source | Needs a server |
+| --- | --- | --- | --- |
+| `new "<name>"` | yes | no | no |
+| `check` | yes | yes | no |
+
+A program with a built-in source has no `new`, because `new` writes a file into a source folder and its source is inside the program. There is no `help` command.
+
+### The options
+
+- `--source <folder>`, in the standalone tool only, names the source folder. It may stand before or after the command. A relative path is taken from the folder that the tool runs in. Without the option the folder is `migrations`.
+- `--help` or `-h` describes the program, or a command when it follows one.
+- `--version` or `-V` prints the [build](adr/0049-where-the-build-and-the-label-come-from.md) and a line end: for the standalone tool its name and version, such as `housemartin 0.0.0`, and for a program with a built-in source that program's package name and version. A command does not take it: `check --version` is wrong usage.
+
+### `check`
+
+`check` reads the source, by the rules of [a source that is read from a folder](#a-source-that-is-read-from-a-folder), or takes the built-in one, and sends no request. A sound source gives one line, with the number of its migrations:
+
+```text
+the source is sound: 1 migration
+```
+
+With any other number the last word is `migrations`, also with 0. A source with an error gives that error.
+
+### `new`
+
+`new "<name>"` writes the next migration file into the source folder. It takes these steps, in this order, and the first one that fails ends it.
+
+1. Make the name of the migration from what was typed: each ASCII letter becomes lowercase, each run of characters that are not ASCII letters or digits becomes one underscore, and underscores at the start and at the end are dropped. So `Add Users` gives `add_users` and `Straße größe` gives `stra_e_gr_e`. When nothing is left, the name is refused with `bad-migration-name`, and nothing is created.
+2. Create the source folder if it is missing, with the folders above it.
+3. Read the source. A source with an error is refused with that error, and nothing is written.
+4. Take the version. With [counter numbering](#numbering) it is one more than the highest version of the source, or 1. With timestamp numbering it is the time in UTC as the number `YYYYMMDDHHMMSS`.
+5. When a migration of the source has that version, refuse with `version-taken`.
+6. Write the version in the file name. With counter numbering it has at least four digits, and at least as many as the longest version of the source has in its file name, with leading zeros. So after `00001_a.sql` comes `00002_`, and after `1_a.sql` comes `0002_`. With timestamp numbering it is the number as it is.
+7. Create the file `<version>_<name>.sql` in the source folder. Nothing that is already there is overwritten. The file holds these lines, each ended with a line feed:
+
+   ```sql
+   -- Write the up here: the statements that make the change. End each one with a semicolon.
+
+   -- housemartin:down
+   -- Write the down here, below this comment: the statements that undo the up. If the
+   -- change cannot be undone, change `down` to `irreversible` in the line above this comment.
+   ```
+
+8. Print the path of the file and a line end: the source folder as it was given, then the file name, such as `migrations/0003_add_users.sql`.
+
+The new file is not a sound migration until its up is written, so that a migration with nothing in it is never applied: right after `new`, `check` is refused with `empty-up` for that file. So `new` also needs a sound source, and the migration that the last `new` made must be written before the next `new`.
+
+When the file is written and its path cannot be printed, `new` ends with `output-not-written` and the file stays. So a script must not read status 1 with that kind as "nothing was written".
+
+### Output and exit status
+
+| Status | When |
+| --- | --- |
+| 0 | The command did what was asked |
+| 1 | It was refused, or it failed |
+| 2 | It was typed wrong |
+
+A result goes to standard output. An error goes to standard error as `error (<kind>): <message>` and a line end, where the kind is the error's stable name. A message can end with the lines of another tool, as `settings-not-toml` does with those of the TOML reader. Wrong usage has the parser's own message on standard error, whose text is not part of the format. The texts for people are not part of the format. The kinds and the statuses are.
+
+### The error kinds of the command line
+
+A command ends with a kind of a source, of a folder that is read, or with one of these.
+
+| Kind | When | The error holds |
+| --- | --- | --- |
+| `bad-migration-name` | The name that was given to `new` holds no ASCII letter or digit | the name as given |
+| `version-taken` | A migration of the source has the version that `new` took | the version, and that migration's file name |
+| `folder-not-created` | The source folder cannot be created | its path, and what the operating system answered |
+| `file-not-written` | The new file cannot be created or written | its path, and what the operating system answered |
+| `output-not-written` | A result cannot be written to standard output | what the operating system answered |
+
+These kinds have no case in the conformance suite. Each implementation tests them on real folders.
 
 ## Order of checks of a source
 

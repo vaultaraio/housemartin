@@ -2,7 +2,7 @@
 
 Schema migrations for ClickHouse, written in Rust: a library, a command-line tool, and a written format that other languages can implement.
 
-> **Status: early development.** What works now, with the code of this repository: building the migrations of a folder into a Rust program or reading them from the folder, an `up`, a `down`, a `resolve` of a statement, an `unlock` of a stale lock and a `status` of a target on one server, called from Rust. What does not work yet: the command line and clusters. Nothing is released: each 0.0.0 release on crates.io is a placeholder that holds a name.
+> **Status: early development.** What works now, with the code of this repository: building the migrations of a folder into a Rust program or reading them from the folder, an `up`, a `down`, a `resolve` of a statement, an `unlock` of a stale lock and a `status` of a target on one server, called from Rust, and a command line with `check` and `new`. What does not work yet: the commands of the command line that need a server, and clusters. Nothing is released: each 0.0.0 release on crates.io is a placeholder that holds a name.
 
 ## What it is being built to do
 
@@ -185,8 +185,46 @@ The project's crates are on crates.io as `housemartin`, `housemartin-core`, `hou
 
 Two names are worth knowing now, because they differ:
 
-- The command you type is `housemartin`, for example `housemartin up` or `housemartin status`.
+- The command you type is `housemartin`, for example `housemartin check`.
 - The package that installs that command is `housemartin-cli`. You name it once, in `cargo install housemartin-cli`. The package `housemartin` is the library that Rust programs depend on.
+
+### The command line
+
+The command line has two commands so far, and neither needs a server: `new` writes the next migration file, and `check` says whether the source is sound. Build the tool from this repository with `cargo build -p housemartin-cli`, which makes `target/debug/housemartin`, or run it with cargo:
+
+```sh
+cargo run -p housemartin-cli -- --source crates/housemartin/migrations check
+```
+
+In a project of your own:
+
+```text
+$ housemartin new "Create trades"
+migrations/0001_create_trades.sql
+$ housemartin check
+error (empty-up): migration file `0001_create_trades.sql` has no statement before the marker on line 3; write the statements of the up before it
+```
+
+The new file says where to write the up and the down. After that:
+
+```text
+$ housemartin check
+the source is sound: 1 migration
+```
+
+`--source <folder>` names the source folder, and without it the folder is `migrations` in the folder that the tool runs in. `new` needs a sound source: write the migration that `new` made before you call `new` again, or the second call is refused with the error of the first file.
+
+The status is 0 when the command did what was asked, 1 when it was refused or failed and 2 when it was typed wrong. An error goes to standard error as `error (<kind>): <message>`, where the kind is a stable name that a script can read. What was typed wrong gets the parser's own message there.
+
+A program with a built-in source gets the commands from one line. It turns on the feature `cli` of `housemartin` in its manifest, and its `main` is this:
+
+```rust
+fn main() -> std::process::ExitCode {
+    housemartin::command_line!(housemartin::source!("migrations"))
+}
+```
+
+Such a program has `check`, and no `--source` and no `new`, because its source is inside it. `up`, `down`, `status`, `resolve` and `unlock` are called from Rust for now.
 
 ## Working on it
 
@@ -207,16 +245,16 @@ CI runs `just ci` on every pull request. That adds a secret scan of the history,
 | `crates/housemartin-macros` | Compile-time support for building migrations into a binary |
 | `crates/housemartin-cli` | The standalone `housemartin` binary |
 | `docs/adr/` | One short record for each design decision |
-| `docs/format.md` | The format of a source, of the ledger, of a plan and of a run, which every implementation follows |
+| `docs/format.md` | The format of a source, of the ledger, of a plan, of a run and of the command line, which every implementation follows |
 | `conformance/` | Test cases written as data, for every implementation |
 | `CONTEXT.md` | The words the project uses, with one meaning each |
 | `justfile` | The everyday commands |
 
-`housemartin-core` reads a source and its settings, and gives each migration its checksum, the statements of its up and either the statements of its down or the mark that it is irreversible. It also reads the rows of a ledger, given to it as data, and works out the state of each statement and migration. From a source, that state and a command, it makes the plan of an up or of a down: the statements to send, in order, and the row that closes each migration, or one error. It also says whether a person may resolve a statement of a ledger. `housemartin` reads the files of a source from a folder, or has the macro of `housemartin-macros` put them into a binary, and carries such a plan out on one server: it creates the ledger, holds a lock, has the server parse every statement first, and records each statement as it sends it. It also records a person's resolve of a statement, clears a stale lock and reads the status of a target. `housemartin-cli` is a placeholder today.
+`housemartin-core` reads a source and its settings, and gives each migration its checksum, the statements of its up and either the statements of its down or the mark that it is irreversible. It also reads the rows of a ledger, given to it as data, and works out the state of each statement and migration. From a source, that state and a command, it makes the plan of an up or of a down: the statements to send, in order, and the row that closes each migration, or one error. It also says whether a person may resolve a statement of a ledger. `housemartin` reads the files of a source from a folder, or has the macro of `housemartin-macros` put them into a binary, and carries such a plan out on one server: it creates the ledger, holds a lock, has the server parse every statement first, and records each statement as it sends it. It also records a person's resolve of a statement, clears a stale lock and reads the status of a target. `housemartin-cli` is the standalone tool: the command line with `check` and `new`.
 
 ## Design
 
-The reasons behind the design are in [docs/adr/](docs/adr/). The format of a source, of the ledger, of a plan and of a run is in [docs/format.md](docs/format.md), a draft that may change until the first release. The words the project uses are defined in [CONTEXT.md](CONTEXT.md).
+The reasons behind the design are in [docs/adr/](docs/adr/). The format of a source, of the ledger, of a plan, of a run and of the command line is in [docs/format.md](docs/format.md), a draft that may change until the first release. The words the project uses are defined in [CONTEXT.md](CONTEXT.md).
 
 ## Contributing
 
