@@ -177,6 +177,9 @@ macro_rules! source {
 /// - `check` says that the source is sound and how many migrations it holds. It needs no server.
 /// - `status` shows what is applied, what is pending and who holds the lock, as text or, with
 ///   `--json`, as one JSON object. It changes nothing.
+/// - `resolve` records whether a failed statement ran, after a person checked the target:
+///   `resolve --migration <version> --section <up|down> --statement <position>` with `--ran` or
+///   `--not-run`, and `--label <text>` for a label on the row. It sends no statement of a migration.
 /// - `--help` describes the program, or a command when it follows one.
 /// - `--version` prints the build: the package name and the package version of the crate that calls
 ///   the macro, taken when that crate is compiled, as with [`runner!`].

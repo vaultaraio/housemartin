@@ -3,6 +3,7 @@
 mod check;
 mod frame;
 mod new;
+mod resolve;
 mod server;
 mod status;
 
