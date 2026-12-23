@@ -2,6 +2,7 @@
 
 use std::process::ExitCode;
 
+use super::hint::{as_written, new_hint};
 use super::{SOUND, TestFolder, program, run, tool_in};
 
 #[test]
@@ -50,6 +51,13 @@ fn a_source_with_an_error_is_refused_with_its_kind_and_its_message() {
 
         assert_eq!(ran.status, ExitCode::FAILURE);
         assert_eq!(ran.out, "");
-        assert_eq!(ran.err, format!("error ({kind}): {error}\n"));
+        // Only the folder that cannot be listed has a hint.
+        let hint = if kind == "folder-not-read" {
+            let written = as_written(&source.to_string_lossy());
+            new_hint(&format!(" --source {written}"))
+        } else {
+            String::new()
+        };
+        assert_eq!(ran.err, format!("error ({kind}): {error}\n{hint}"));
     }
 }

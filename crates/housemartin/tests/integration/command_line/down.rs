@@ -6,6 +6,7 @@ use std::process::ExitCode;
 
 use housemartin::{PlanError, RunError};
 
+use super::hint::{source_and_url, unlock_hint};
 use super::up::{ran_as, table_with_a_down, two_tables, typed, typed_with_folder};
 use super::{BUILD, folder_with, program_of, run, run_apart, server_url, tool};
 use crate::target::{LOCK_BY_HAND, Target, holder_by_hand};
@@ -175,7 +176,9 @@ async fn a_down_that_the_lock_refuses_after_its_plan_ends_with_the_error_of_the_
         database: target.ledger.clone(),
         holder: Box::new(holder_by_hand()),
     };
-    let err = format!("error (locked): {error}\n");
+    let options = source_and_url(&folder);
+    let hint = unlock_hint("housemartin", &holder_by_hand().since, &options);
+    let err = format!("error (locked): {error}\n{hint}");
     ran_as(
         &ran,
         ExitCode::FAILURE,

@@ -189,8 +189,8 @@ macro_rules! source {
 ///   `--not-run`, and `--label <text>` for a label on the row. It sends no statement of a migration.
 /// - `unlock` clears the lock that a dead run left, after a person made sure that no run is alive.
 ///   It shows the lock and asks, and only the answer `yes` goes on. `--since "<time>"` names the
-///   lock by its time and asks nothing: it is for a script to which that person gives the time, and
-///   a program must not read the time and pass it on by itself. `--label <text>` gives a label for
+///   lock by its time and asks nothing. A script needs it, and that person gives it the time: a
+///   program must not read the time and pass it on by itself. `--label <text>` gives a label for
 ///   the row.
 /// - `--help` describes the program, or a command when it follows one.
 /// - `--version` prints the build: the package name and the package version of the crate that calls
@@ -211,7 +211,9 @@ macro_rules! source {
 ///   `--ask-password` the answer to a question on the terminal, which does not show what is typed.
 ///
 /// A result goes to standard output. An error goes to standard error as
-/// `error (<kind>): <message>`, where the kind is the error's stable name. The status is 0 when the
+/// `error (<kind>): <message>`, where the kind is the error's stable name. After some errors a hint
+/// follows on standard error, with the command to type next. `status` shows the same hints in its
+/// text. A hint is for people: a program reads the kind and never the hint. The status is 0 when the
 /// command did what was asked, 1 when it was refused or failed and 2 when it was typed wrong.
 #[cfg(feature = "cli")]
 #[macro_export]

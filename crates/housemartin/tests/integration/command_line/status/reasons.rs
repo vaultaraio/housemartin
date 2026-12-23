@@ -8,6 +8,7 @@ use housemartin::{DownCommand, PlanError, Runner, Section, UpCommand};
 
 use super::shown::{Shown, ShownMigration, ShownReason, ShownUp, assert_shows, migration, server};
 use super::{irreversible, timestamp_source, up};
+use crate::command_line::hint::{indented, resolve_hint, source_and_url};
 use crate::command_line::{folder_with, program_of, server_url, status_of_folder, tool};
 use crate::target::Target;
 
@@ -45,6 +46,10 @@ async fn a_statement_that_waits_for_a_person_is_shown_under_its_migration() {
         version: 2,
         position: 1,
     };
+    let options = source_and_url(&folder);
+    let hint = resolve_hint("housemartin", (2, "up", 2), &options);
+    // The hint stands under the reason of the wait, and the other reason has none.
+    let hint = indented(&hint, "     ");
 
     let text = format!(
         "server: {url}\n\
@@ -54,6 +59,7 @@ async fn a_statement_that_waits_for_a_person_is_shown_under_its_migration() {
          \x20 1  first   applied\n\
          \x20 2  second  partly-applied\n\
          \x20    {waiting}\n\
+         {hint}\
          \x20    {changed}\n\
          \x20 3  third   pending\n\
          an up would be refused (statement-waiting-for-a-person): {waiting}\n"
@@ -215,6 +221,9 @@ async fn a_migration_that_a_down_left_partway_is_listed_as_partly_reverted() {
         position: 2,
     };
     let reverted = PlanError::MigrationPartlyReverted { version: 1 };
+    let options = source_and_url(&folder);
+    let hint = resolve_hint("housemartin", (1, "down", 2), &options);
+    let hint = indented(&hint, "     ");
 
     let text = format!(
         "server: {url}\n\
@@ -223,6 +232,7 @@ async fn a_migration_that_a_down_left_partway_is_listed_as_partly_reverted() {
          migrations:\n\
          \x20 1  first  partly-reverted\n\
          \x20    {waiting}\n\
+         {hint}\
          \x20    {reverted}\n\
          an up would be refused (statement-waiting-for-a-person): {waiting}\n"
     );
