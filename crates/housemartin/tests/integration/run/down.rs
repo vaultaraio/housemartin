@@ -4,7 +4,7 @@ use std::num::NonZeroU64;
 
 use housemartin::{DownCommand, Runner, UpCommand};
 
-use super::target::Target;
+use crate::target::Target;
 
 #[tokio::test]
 #[ignore = "needs a ClickHouse server"]

@@ -5,7 +5,7 @@ use std::num::NonZeroU64;
 
 use housemartin::{DownCommand, Resolution, RunError, Section, StatementToResolve, UpCommand};
 
-use super::target::{Target, row};
+use crate::target::{Target, row};
 
 /// Runs an up that must stop at the parse check, and checks that it left nothing behind.
 async fn refused_up(target: &Target, files: &[(&str, String)]) -> RunError {

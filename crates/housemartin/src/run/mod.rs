@@ -11,7 +11,8 @@ mod unlock;
 
 use clickhouse::Client;
 use housemartin_core::{
-    DownCommand, LedgerState, Plan, PlanError, Section, Source, StatementToResolve, UpCommand,
+    DownCommand, LedgerState, Plan, PlanError, Section, Settings, Source, StatementToResolve,
+    UpCommand,
 };
 
 use ledger::LedgerWriter;
@@ -27,6 +28,7 @@ pub struct Runner {
     source: Source,
     build: String,
     label: String,
+    ledger_database: String,
 }
 
 /// The server of a run and the database that holds its ledger.
@@ -62,17 +64,20 @@ impl Command {
 
 impl Runner {
     /// Makes a runner that works through `client`, which keeps its address, credentials and
-    /// database. The source also names the database of the ledger.
+    /// database. The source also names the database of the ledger, unless
+    /// [`Runner::with_ledger_database`] gives another.
     ///
     /// `build` is the text that names the calling program on every row of the ledger. The macro
     /// [`runner!`](crate::runner) fills it in from the calling package.
     #[must_use]
     pub fn new(client: Client, source: Source, build: impl Into<String>) -> Self {
+        let ledger_database = source.settings().ledger_database().to_string();
         Self {
             client,
             source,
             build: build.into(),
             label: String::new(),
+            ledger_database,
         }
     }
 
@@ -82,6 +87,59 @@ impl Runner {
     pub fn with_label(mut self, label: impl Into<String>) -> Self {
         self.label = label.into();
         self
+    }
+
+    /// Keeps the ledger and the lock of this runner in the database `name`, in place of the one
+    /// that the source's settings name. Every command of the runner uses it.
+    ///
+    /// It is for runs that work on different data: tests that run side by side on one server, and
+    /// one source on targets that each keep their ledger under a name of their own.
+    ///
+    /// The name follows the rule of the setting `ledger_database`: the letters `A` to `Z` and `a`
+    /// to `z`, digits and underscores, not empty, and no digit first.
+    ///
+    /// **A ledger of its own is a lock of its own.** Two runs with different ledger databases do
+    /// not see each other's lock or each other's rows. So two such runs that change the same
+    /// tables are not kept apart, and neither knows what the other applied. Give every runner that
+    /// works on the same data the same name, because a runner with another name finds an empty
+    /// ledger, and its `up` would send every migration again.
+    ///
+    /// In the example each test also has a database of its own for its tables. A migration that
+    /// names its tables without a database makes them in the database of the client (checked with
+    /// ClickHouse 27.1.1.785 and version 0.15.3 of `clickhouse` on 23 December 2026).
+    ///
+    /// ```no_run
+    /// use housemartin::UpCommand;
+    /// use housemartin::clickhouse::Client;
+    ///
+    /// /// Gives one test a database and a ledger of its own, and applies the migrations there.
+    /// async fn migrated(test: &str) -> Result<Client, Box<dyn std::error::Error>> {
+    ///     let server = Client::default().with_url("http://localhost:8123");
+    ///     server
+    ///         .query(&format!("CREATE DATABASE IF NOT EXISTS {test}"))
+    ///         .execute()
+    ///         .await?;
+    ///     // A migration that names its tables without a database makes them in this one.
+    ///     let client = server.with_database(test);
+    ///     let source = housemartin::read_folder("migrations")?;
+    ///     housemartin::runner!(client.clone(), source)
+    ///         .with_ledger_database(format!("{test}_ledger"))?
+    ///         .up(UpCommand::All)
+    ///         .await?;
+    ///     Ok(client)
+    /// }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`RunError::BadLedgerDatabase`] when the name breaks the rule. No request is sent.
+    pub fn with_ledger_database(mut self, name: impl Into<String>) -> Result<Self, RunError> {
+        let name = name.into();
+        if !Settings::is_ledger_database_name(&name) {
+            return Err(RunError::BadLedgerDatabase { value: name });
+        }
+        self.ledger_database = name;
+        Ok(self)
     }
 
     /// Applies the pending migrations of the source and returns the plan that it carried out.
@@ -240,7 +298,7 @@ impl Runner {
     fn target(&self) -> Target<'_> {
         Target {
             client: &self.client,
-            database: self.source.settings().ledger_database(),
+            database: &self.ledger_database,
         }
     }
 
@@ -282,10 +340,9 @@ impl Runner {
 
     /// The steps of an up or a down that only the run that holds the lock may take.
     async fn run_locked(&self, command: Command) -> Result<Plan, RunError> {
-        let target = self.target();
         let (mut writer, state) = LedgerWriter::open(self).await?;
         let plan = command.plan(&self.source, &state)?;
-        parse_check::check(target.client, &plan, command.section()).await?;
+        parse_check::check(&self.client, &plan, command.section()).await?;
         statement::carry_out(&mut writer, &plan, command.section()).await?;
         Ok(plan)
     }

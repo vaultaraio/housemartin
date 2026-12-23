@@ -4,7 +4,7 @@
 use housemartin::{LedgerError, LedgerState, LockHolder, RunError, Runner, UpCommand};
 
 use super::failure::{one_table, refuse_rows_of_kind};
-use super::target::{LOCK_BY_HAND, StoredRow, Target, holder_by_hand, row};
+use crate::target::{LOCK_BY_HAND, StoredRow, Target, holder_by_hand, row};
 
 /// A runner with a build and a label of its own, so that its row can be told from the rows of the
 /// runs around it.

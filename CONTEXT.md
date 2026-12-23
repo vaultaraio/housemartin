@@ -86,7 +86,7 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 **Runner** — the part that carries out a plan against a target, records a resolve and clears a stale lock. _Avoid_: executor, driver.
 **Run** — one use of `up`, `down`, `resolve` or `unlock` on a target, from the check that the server answers to the release of the lock.
 **Parse check** — the step of a run in which the server parses every statement of the plan and runs none of them.
-**Lock** — what stops two runners from applying migrations to one target at the same time: the table `lock` in the ledger's database, whose existence is the lock.
+**Lock** — what stops two runners that share a ledger from applying migrations to one target at the same time: the table `lock` in the ledger's database, whose existence is the lock.
 **Holder** (of the lock) — the run that holds the lock, as the comment of the lock's table names it: its database user, since when, its build and its label.
 **Stale** (of a lock) — said of a lock whose run is no longer alive. Nothing on the target shows it: a person finds it out.
 **Unlock** — clearing a stale lock by a person's word. Also the command that does it: it takes the lock over, writes one row `unlocked` and releases the lock.

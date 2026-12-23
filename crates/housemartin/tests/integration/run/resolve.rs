@@ -8,7 +8,7 @@ use housemartin::{
 };
 
 use super::failure::{failed_up, into_a_missing_table, one_table, refuse_rows_of_kind};
-use super::target::{LOCK_BY_HAND, StoredRow, Target, holder_by_hand, macro_build, row};
+use crate::target::{LOCK_BY_HAND, StoredRow, Target, holder_by_hand, macro_build, row};
 
 /// The table that a failed statement names, as a person would create it.
 async fn create_the_missing_table(target: &Target) {
