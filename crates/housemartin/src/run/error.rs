@@ -140,8 +140,9 @@ pub enum RunError {
     Resolve(#[from] ResolveError),
     /// A statement of the plan did not pass the parse check, so nothing was sent.
     #[error(
-        "statement {position} of the {} of migration {version} (`{name}`) did not pass the parse check; nothing was sent and no row was written, so correct the statement in its file and run the command again, or, if it is a statement of a stored down, which cannot be corrected, revert it by hand and record it with resolve as ran, which takes version {version}, section {} and position {position}; the server's answer: {answer}{}",
-        .section.name(), .section.name(), second_answer(.answer_without_data.as_ref())
+        "statement {position} of the {} of migration {version} (`{name}`) did not pass the parse check; nothing was sent and no row was written, so correct the statement in its file and run the command again{}; the server's answer: {answer}{}",
+        .section.name(), stored_down_advice(*.section, *.version, *.position),
+        second_answer(.answer_without_data.as_ref())
     )]
     StatementNotParsed {
         /// The version of the migration.
@@ -250,6 +251,18 @@ fn failure_text(failure: &RunError) -> String {
     match failure {
         RunError::RequestFailed { purpose, error } => format!("could not {purpose}: {error}"),
         other => other.to_string(),
+    }
+}
+
+/// Only a down can be a stored one, and the error does not know whether an `up` or a `down`
+/// checked it, so for every down the message gives the way out for a stored one too.
+fn stored_down_advice(section: Section, version: u64, position: u32) -> String {
+    match section {
+        Section::Up => String::new(),
+        Section::Down => format!(
+            ", or, if it is a statement of a stored down, which cannot be corrected, revert it by hand and record it with resolve as ran, which takes version {version}, section {} and position {position}",
+            section.name()
+        ),
     }
 }
 
