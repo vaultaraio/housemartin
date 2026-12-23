@@ -2,6 +2,7 @@
 //! fails or is refused.
 
 mod down;
+mod dry_run;
 mod failure;
 mod ledger_database;
 mod lock;

@@ -1,7 +1,8 @@
 //! What a runner does on a target. A run of an `up`, of a `down`, of a `resolve` or of an
 //! `unlock` takes its steps from the check that the server answers to the release of the lock. A
-//! `status` only reads.
+//! `status` only reads, and so does a dry run of an `up` or of a `down`.
 
+mod dry_run;
 mod error;
 mod ledger;
 mod lock;
@@ -24,7 +25,8 @@ pub use resolve::Resolution;
 pub use status::Status;
 
 /// Carries out an `up` or a `down` on one target, records a person's `resolve`, clears a stale
-/// lock with `unlock` and looks at the target with `status`.
+/// lock with `unlock` and looks at the target with `status`. A dry run shows what an `up` or a
+/// `down` would do.
 #[derive(Debug, Clone)]
 pub struct Runner {
     client: Client,
@@ -41,7 +43,7 @@ struct Target<'a> {
     database: &'a str,
 }
 
-/// What a run of an up or of a down was asked to do.
+/// What an up or a down, or a dry run of one, was asked to do.
 #[derive(Clone, Copy)]
 enum Command {
     Up(UpCommand),
@@ -330,7 +332,7 @@ impl Runner {
         outcome.and_then(|value| released.map(|()| value))
     }
 
-    /// The first step of every run, and of a status.
+    /// The first step of every run, of a status and of a dry run.
     async fn server_answers(&self) -> Result<(), RunError> {
         self.client
             .query("SELECT 1")

@@ -86,9 +86,10 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 **Core** — the part that holds the rules: reading the source, ordering, checksums, reading a ledger, planning, listing every migration and which statement a resolve may name. It does no input or output.
 **Splitter** — the part of the core that cuts the text of a migration into its up and its down, and each into statements. It refuses a text it cannot cut with certainty, and a text that holds a session statement.
 **Lexer** — the part of the splitter that reads the text one token at a time. A server has a lexer of its own, which the captures compare with it.
-**Runner** — the part that carries out a plan against a target, records a resolve, clears a stale lock and takes a status. _Avoid_: executor, driver.
+**Runner** — the part that carries out a plan against a target, records a resolve, clears a stale lock, takes a status and makes a dry run. _Avoid_: executor, driver.
 **Run** — one use of `up`, `down`, `resolve` or `unlock` on a target, from the check that the server answers to the release of the lock.
-**Parse check** — the step of a run in which the server parses every statement of the plan and runs none of them.
+**Parse check** — the step of a run, and of a dry run, in which the server parses every statement of the plan and runs none of them.
+**Dry run** — a look at what an `up` or a `down` would do on a target, which changes nothing: the plan that the command would carry out, after the parse check of every statement of it, or the error that would end the command before its first statement. Not a run: it takes no lock and does not look at the lock, so the command itself can still be refused with `locked`.
 **Lock** — what stops two runners that share a ledger from applying migrations to one target at the same time: the table `lock` in the ledger's database, whose existence is the lock.
 **Holder** (of the lock) — the run that holds the lock, as the comment of the lock's table names it: its database user, since when, its build and its label.
 **Stale** (of a lock) — said of a lock whose run is no longer alive. Nothing on the target shows it: a person finds it out.
