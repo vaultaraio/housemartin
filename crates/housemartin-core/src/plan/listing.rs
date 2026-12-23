@@ -137,12 +137,12 @@ impl ListedMigration {
         let file = file_of(source, version);
         let in_ledger = ledger.migrations().get(&version);
         let state = state_of(in_ledger);
-        if file.is_err() && state == ListedState::Pending {
-            return None;
-        }
-        let name = in_ledger
-            .map(MigrationState::name)
-            .or_else(|| file.ok().map(Migration::name))?;
+        let name = match (in_ledger, file) {
+            (Some(migration), Ok(_)) => migration.name(),
+            (Some(migration), Err(_)) if state != ListedState::Pending => migration.name(),
+            (None, Ok(file)) => file.name(),
+            (_, Err(_)) => return None,
+        };
 
         let mut reasons = in_ledger.map_or_else(Vec::new, |migration| {
             stopped_partway_reasons(version, migration)
