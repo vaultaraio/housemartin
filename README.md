@@ -2,7 +2,7 @@
 
 Schema migrations for ClickHouse, written in Rust: a library, a command-line tool, and a written format that other languages can implement.
 
-> **Status: early development.** What works now, with the code of this repository: building the migrations of a folder into a Rust program or reading them from the folder, an `up`, a `down`, a `resolve` of a statement, an `unlock` of a stale lock, a `status` of a target and a dry run of an `up` or of a `down` on one server, called from Rust, and a command line with `check`, `new` and `status`. What does not work yet: `up`, `down`, `resolve` and `unlock` on the command line, and clusters. Nothing is released: each 0.0.0 release on crates.io is a placeholder that holds a name.
+> **Status: early development.** What works now, with the code of this repository: building the migrations of a folder into a Rust program or reading them from the folder, an `up`, a `down`, a `resolve` of a statement, an `unlock` of a stale lock, a `status` of a target and a dry run of an `up` or of a `down` on one server, called from Rust, and a command line with `check`, `new`, `status` and `resolve`. What does not work yet: `up`, `down` and `unlock` on the command line, and clusters. Nothing is released: each 0.0.0 release on crates.io is a placeholder that holds a name.
 
 ## What it is being built to do
 
@@ -190,7 +190,7 @@ Two names are worth knowing now, because they differ:
 
 ### The command line
 
-The command line has three commands so far: `new` writes the next migration file and `check` says whether the source is sound, and neither needs a server; `status` reads a server and shows what is applied, what is pending and who holds the lock. Build the tool from this repository with `cargo build -p housemartin-cli`, which makes `target/debug/housemartin`, or run it with cargo:
+The command line has four commands so far: `new` writes the next migration file and `check` says whether the source is sound, and neither needs a server; `status` reads a server and shows what is applied, what is pending and who holds the lock, and `resolve` records on a server whether a failed statement ran. Build the tool from this repository with `cargo build -p housemartin-cli`, which makes `target/debug/housemartin`, or run it with cargo:
 
 ```sh
 cargo run -p housemartin-cli -- --source crates/housemartin/migrations check
@@ -224,7 +224,7 @@ fn main() -> std::process::ExitCode {
 }
 ```
 
-Such a program has `check` and `status`, and no `--source` and no `new`, because its source is inside it. `up`, `down`, `resolve` and `unlock` are called from Rust for now.
+Such a program has `check`, `status` and `resolve`, and no `--source` and no `new`, because its source is inside it. `up`, `down` and `unlock` are called from Rust for now.
 
 `status` shows what a target holds. It only reads. With the one migration that was written above, on a server with no ledger yet:
 
@@ -246,6 +246,17 @@ $ housemartin status --url http://localhost:8131 --json
 ```
 
 The exit status is 0 whenever the status was read, also when an `up` would be refused.
+
+A statement that fails stops every later `up` and `down` on its target until a person says whether it ran. The error names the statement: the version of its migration, its section and its position. Check the target, then give `resolve` these three values and what you found, `--ran` or `--not-run`. There is no default. Here statement 2 of the up of migration 1 failed, and it did not run:
+
+```text
+$ housemartin resolve --migration 1 --section up --statement 2 --not-run --url http://localhost:8136
+server: http://localhost:8136
+recorded statement 2 of the up of migration 1 as not run
+the next up sends the statement again
+```
+
+`resolve` only records: it sends no statement of a migration. `--label <text>` puts a text of your own on the row of the ledger. The text that `resolve` prints is for people and may change.
 
 A command that needs a server is told it in the same way in the tool and in a program with a built-in source. A flag wins over its variable:
 
@@ -289,7 +300,7 @@ CI runs `just ci` on every pull request. That adds a secret scan of the history,
 | `CONTEXT.md` | The words the project uses, with one meaning each |
 | `justfile` | The everyday commands |
 
-`housemartin-core` reads a source and its settings, and gives each migration its checksum, the statements of its up and either the statements of its down or the mark that it is irreversible. It also reads the rows of a ledger, given to it as data, and works out the state of each statement and migration. From a source, that state and a command, it makes the plan of an up or of a down: the statements to send, in order, and the row that closes each migration, or one error. It also lists every migration with its state. It also says whether a person may resolve a statement of a ledger. `housemartin` reads the files of a source from a folder, or has the macro of `housemartin-macros` put them into a binary, and carries such a plan out on one server: it creates the ledger, holds a lock, has the server parse every statement first, and records each statement as it sends it. It also records a person's resolve of a statement, clears a stale lock, reads the status of a target and makes a dry run of an `up` or of a `down`. `housemartin-cli` is the standalone tool: the command line with `check`, `new` and `status`.
+`housemartin-core` reads a source and its settings, and gives each migration its checksum, the statements of its up and either the statements of its down or the mark that it is irreversible. It also reads the rows of a ledger, given to it as data, and works out the state of each statement and migration. From a source, that state and a command, it makes the plan of an up or of a down: the statements to send, in order, and the row that closes each migration, or one error. It also lists every migration with its state. It also says whether a person may resolve a statement of a ledger. `housemartin` reads the files of a source from a folder, or has the macro of `housemartin-macros` put them into a binary, and carries such a plan out on one server: it creates the ledger, holds a lock, has the server parse every statement first, and records each statement as it sends it. It also records a person's resolve of a statement, clears a stale lock, reads the status of a target and makes a dry run of an `up` or of a `down`. `housemartin-cli` is the standalone tool: the command line with `check`, `new`, `status` and `resolve`.
 
 ## Design
 

@@ -2,9 +2,18 @@
 
 The housemartin command-line tool. This package installs a command named `housemartin`.
 
-It has three commands so far: `new "<name>"` writes the next migration file into the source folder, `check` says whether the source is sound, and `status` shows what is applied, what is pending and who holds the lock, as text or with `--json` as one JSON object. `new` and `check` need no server. The source folder is `migrations` in the folder that the tool runs in, or the one that `--source <folder>` names.
+It has four commands so far: `new "<name>"` writes the next migration file into the source folder, `check` says whether the source is sound, `status` shows what is applied, what is pending and who holds the lock, as text or with `--json` as one JSON object, and `resolve` records whether a failed statement ran. `new` and `check` need no server. The source folder is `migrations` in the folder that the tool runs in, or the one that `--source <folder>` names.
 
-`status` is told its server with `--url` (or the variable `HOUSEMARTIN_URL`, else `http://localhost:8123`), `--user` (`HOUSEMARTIN_USER`) and `--database` (`HOUSEMARTIN_DATABASE`). A flag wins over its variable. The password is never a flag: it is `HOUSEMARTIN_PASSWORD`, or with `--ask-password` a hidden question on the terminal. An `https://` address uses the root certificates of the system.
+`status` and `resolve` are told their server with `--url` (or the variable `HOUSEMARTIN_URL`, else `http://localhost:8123`), `--user` (`HOUSEMARTIN_USER`) and `--database` (`HOUSEMARTIN_DATABASE`). A flag wins over its variable. The password is never a flag: it is `HOUSEMARTIN_PASSWORD`, or with `--ask-password` a hidden question on the terminal. An `https://` address uses the root certificates of the system.
+
+After a statement failed, check the target, then name the statement with `--migration <version>`, `--section <up|down>` and `--statement <position>`, and say what you found with `--ran` or `--not-run`. `--label <text>` puts a text of your own on the row of the ledger. `resolve` sends no statement of a migration:
+
+```text
+$ housemartin resolve --migration 1 --section up --statement 2 --not-run --url http://localhost:8136
+server: http://localhost:8136
+recorded statement 2 of the up of migration 1 as not run
+the next up sends the statement again
+```
 
 Build it from the repository with `cargo build -p housemartin-cli`, which makes `target/debug/housemartin`. The build uses the C compiler that the Rust toolchain needs to link, because the TLS library of the command line compiles C code.
 

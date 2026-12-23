@@ -6,6 +6,7 @@ mod check;
 mod environment;
 mod error;
 mod new;
+mod resolve;
 mod server;
 mod status;
 mod terminal;
@@ -154,6 +155,7 @@ impl CommandLine {
         match command {
             SharedCommand::Check => check::check(source, out),
             SharedCommand::Status(arguments) => status::status(self, arguments, source, out),
+            SharedCommand::Resolve(arguments) => resolve::resolve(self, arguments, source, out),
         }
     }
 }
