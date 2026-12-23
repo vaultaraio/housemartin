@@ -2,7 +2,7 @@
 
 Schema migrations for ClickHouse, written in Rust: a library, a command-line tool, and a written format that other languages can implement.
 
-> **Status: early development.** What works now, with the code of this repository: building the migrations of a folder into a Rust program or reading them from the folder, an `up`, a `down`, a `resolve` of a statement, an `unlock` of a stale lock and a `status` of a target on one server, called from Rust. What does not work yet: the command line and clusters. Nothing is released: each 0.0.0 release on crates.io is a placeholder that holds a name.
+> **Status: early development.** What works now, with the code of this repository: building the migrations of a folder into a Rust program or reading them from the folder, an `up`, a `down`, a `resolve` of a statement, an `unlock` of a stale lock, a `status` of a target and a dry run of an `up` or of a `down` on one server, called from Rust. What does not work yet: the command line and clusters. Nothing is released: each 0.0.0 release on crates.io is a placeholder that holds a name.
 
 ## What it is being built to do
 
@@ -110,6 +110,8 @@ match status.up_plan() {
 }
 ```
 
+To see what an `up` or a `down` would send before anything changes, call `dry_run_up` or `dry_run_down` with the same command. Each returns the plan, after the server has parsed every statement of it, and changes nothing; neither looks at the lock, so the command itself can still be refused with `locked`.
+
 A statement that fails stops every later `up` and `down` on its target until a person says whether it ran. The error names the statement: the version of its migration, its section and its position. Check the target, then tell the runner what you found:
 
 ```rust
@@ -212,7 +214,7 @@ CI runs `just ci` on every pull request. That adds a secret scan of the history,
 | `CONTEXT.md` | The words the project uses, with one meaning each |
 | `justfile` | The everyday commands |
 
-`housemartin-core` reads a source and its settings, and gives each migration its checksum, the statements of its up and either the statements of its down or the mark that it is irreversible. It also reads the rows of a ledger, given to it as data, and works out the state of each statement and migration. From a source, that state and a command, it makes the plan of an up or of a down: the statements to send, in order, and the row that closes each migration, or one error. It also says whether a person may resolve a statement of a ledger. `housemartin` reads the files of a source from a folder, or has the macro of `housemartin-macros` put them into a binary, and carries such a plan out on one server: it creates the ledger, holds a lock, has the server parse every statement first, and records each statement as it sends it. It also records a person's resolve of a statement, clears a stale lock and reads the status of a target. `housemartin-cli` is a placeholder today.
+`housemartin-core` reads a source and its settings, and gives each migration its checksum, the statements of its up and either the statements of its down or the mark that it is irreversible. It also reads the rows of a ledger, given to it as data, and works out the state of each statement and migration. From a source, that state and a command, it makes the plan of an up or of a down: the statements to send, in order, and the row that closes each migration, or one error. It also says whether a person may resolve a statement of a ledger. `housemartin` reads the files of a source from a folder, or has the macro of `housemartin-macros` put them into a binary, and carries such a plan out on one server: it creates the ledger, holds a lock, has the server parse every statement first, and records each statement as it sends it. It also records a person's resolve of a statement, clears a stale lock, reads the status of a target and makes a dry run of an `up` or of a `down`. `housemartin-cli` is a placeholder today.
 
 ## Design
 

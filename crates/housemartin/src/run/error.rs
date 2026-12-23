@@ -1,6 +1,6 @@
-//! Why a run or a status ended before its end, or why a runner refused a name. Each message
-//! says what happened and then what to do next, and ends with the server's text where there is one,
-//! because that text can be many lines long.
+//! Why a run, a status or a dry run ended before its end, or why a runner refused a name. Each
+//! message says what happened and then what to do next, and ends with the server's text where there
+//! is one, because that text can be many lines long.
 
 use housemartin_core::{LedgerError, PlanError, ResolveError, Section};
 
@@ -40,8 +40,8 @@ const UNKNOWN_TABLE: u32 = 60;
 
 /// The server's error code for a database that does not exist. Checked on ClickHouse 27.1.1.785 on
 /// 23 December 2026. The server also gives this code, even to `SELECT 1`, when the database that
-/// the client itself names does not exist. A status then ends at its first step, before a read
-/// could take that answer for a missing ledger's database.
+/// the client itself names does not exist. A status or a dry run then ends at its first step,
+/// before a read could take that answer for a missing ledger's database.
 const UNKNOWN_DATABASE: u32 = 81;
 
 impl RequestError {
@@ -65,7 +65,8 @@ pub struct LockHolder {
     pub label: String,
 }
 
-/// Why a run or a status ended before its end, or why a runner refused a name before any run.
+/// Why a run, a status or a dry run ended before its end, or why a runner refused a name before any
+/// run.
 ///
 /// The text of a message is for people and may change. [`RunError::kind`] is the error's stable
 /// name in the format.
@@ -85,7 +86,8 @@ pub enum RunError {
         /// The name as it was given.
         value: String,
     },
-    /// The first request of a run or of a status, which checks that the server answers, failed.
+    /// The first request of a run, of a status or of a dry run, which checks that the server
+    /// answers, failed.
     #[error(
         "the check that the server answers failed, so nothing was changed; check the address, the credentials and the database of the client, and that the server runs: {error}"
     )]
@@ -93,7 +95,7 @@ pub enum RunError {
         /// What the request gave.
         error: RequestError,
     },
-    /// A request that a run or a status sends for itself failed.
+    /// A request that a run, a status or a dry run sends for itself failed.
     #[error(
         "could not {purpose}; the command ended there and sent no statement after it, so correct the cause and run the command again: {error}"
     )]
@@ -265,7 +267,8 @@ impl RunError {
     }
 }
 
-/// Turns the client's error for a request of a run or of a status into [`RunError::RequestFailed`].
+/// Turns the client's error for a request of a run, of a status or of a dry run into
+/// [`RunError::RequestFailed`].
 pub(super) fn request_failed(
     purpose: &'static str,
 ) -> impl FnOnce(clickhouse::error::Error) -> RunError {

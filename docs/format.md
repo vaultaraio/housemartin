@@ -2,9 +2,9 @@
 
 Format version 1, a draft that may change until the first release.
 
-This document says what a source is and how an implementation reads it, what the ledger holds and how it is read, what an `up` or a `down` sends, how a run carries that out on a server, how a person resolves a statement, how a person clears a stale lock, and how a status reads a target. A source is the set of migrations and the settings that the tool is given. The ledger is the table in the target where the tool records what it did. Every implementation, in Rust or in another language, follows these rules, and the cases in [the conformance suite](../conformance/README.md) check them. A change to a rule changes this document and its cases in the same pull request.
+This document says what a source is and how an implementation reads it, what the ledger holds and how it is read, what an `up` or a `down` sends, how a run carries that out on a server, how a person resolves a statement, how a person clears a stale lock, how a status reads a target, and what a dry run returns. A source is the set of migrations and the settings that the tool is given. The ledger is the table in the target where the tool records what it did. Every implementation, in Rust or in another language, follows these rules, and the cases in [the conformance suite](../conformance/README.md) check them. A change to a rule changes this document and its cases in the same pull request.
 
-This version covers reading a source and its settings, [building a source into a binary](#a-source-that-is-built-into-a-binary), the text, the checksum, the sections and the statements of each migration, the [session statements](#session-statements) that are refused, reading the rows of [the ledger](#the-ledger), [the plan](#the-plan) of an `up` and of a `down`, [a run](#a-run) on one server, [a resolve](#resolve), [an unlock](#unlock) and [a status](#status). Not built yet: the command line and a run on a cluster.
+This version covers reading a source and its settings, [building a source into a binary](#a-source-that-is-built-into-a-binary), the text, the checksum, the sections and the statements of each migration, the [session statements](#session-statements) that are refused, reading the rows of [the ledger](#the-ledger), [the plan](#the-plan) of an `up` and of a `down`, [a run](#a-run) on one server, [a resolve](#resolve), [an unlock](#unlock), [a status](#status) and [a dry run](#a-dry-run). Not built yet: the command line and a run on a cluster.
 
 ## What an implementation is given
 
@@ -755,7 +755,7 @@ When the `started` row cannot be written, the statement is not sent. When the ou
 | `statement-failed` | A statement was sent and failed | version, name, section, position, query id, and the request's error |
 | `outcome-not-written` | The row of an outcome could not be written | version, name, section, position, query id, the statement's error if it failed, and the error of the write |
 
-The error of a request is an error code, read as above, and a text. The [kinds of a ledger, of a plan and of a resolve](#error-kinds) reach the caller unchanged, except that an unlock gives an error of the ledger inside `unlock-not-recorded`. A run of `resolve` can end with `server-not-answering`, `request-failed`, `locked` or `lock-not-released`. A run of `unlock` can end with `server-not-answering`, `request-failed`, `not-locked`, `lock-differs`, `unlock-not-recorded` or `lock-not-released`. A [status](#status) is not a run, and [its kinds](#the-kinds-that-a-status-can-end-with) are listed with it. The kind `bad-ledger-database` ends no run, because the caller gets it when it gives the name.
+The error of a request is an error code, read as above, and a text. The [kinds of a ledger, of a plan and of a resolve](#error-kinds) reach the caller unchanged, except that an unlock gives an error of the ledger inside `unlock-not-recorded`. A run of `resolve` can end with `server-not-answering`, `request-failed`, `locked` or `lock-not-released`. A run of `unlock` can end with `server-not-answering`, `request-failed`, `not-locked`, `lock-differs`, `unlock-not-recorded` or `lock-not-released`. A [status](#status) is not a run, and [its kinds](#the-kinds-that-a-status-can-end-with) are listed with it. A [dry run](#a-dry-run) is not a run either, and [its kinds](#the-kinds-that-a-dry-run-can-end-with) are listed with it. The kind `bad-ledger-database` ends no run, because the caller gets it when it gives the name.
 
 Apart from `bad-ledger-database`, the kinds of a run have no case in the conformance suite, because a case holds no server, and each implementation tests those against a real server. The rule behind `bad-ledger-database` has its cases with the settings, in `read/`, and the check of a name that a caller gives needs no server.
 
@@ -960,6 +960,39 @@ These checks do not cover everything. A resolve accepts a statement whose state 
 ### The kinds that a status can end with
 
 A status ends with `server-not-answering`, with `request-failed`, or with the kind of [a ledger](#the-checks-of-a-ledger) that the checks refuse. It never ends with a kind of a plan.
+
+## A dry run
+
+A *dry run* shows what an `up` or a `down` would do on a target, and changes nothing ([record 0057](adr/0057-a-dry-run-returns-the-plan-and-changes-nothing.md)). It takes the [command](#the-commands) that the real one takes, and it returns the plan, or the error that would end the command before its first statement. It is not a [run](#a-run): it takes no lock. The facts about a server in this part were checked against ClickHouse 27.1.1.785 on 23 December 2026.
+
+### The steps of a dry run
+
+A dry run takes these steps in this order, on [the ledger's database](#the-ledgers-database-and-table) in use, and ends at the first that fails.
+
+1. Check that the server answers, with `SELECT 1`.
+2. Read the whole ledger and check it, with the request and the rule of step 4 of [a status](#the-steps-of-a-status): code 81 (no such database) and code 60 (no such table) read as [a ledger with no row](#a-target-with-no-ledger), and every other error of the read ends the dry run with `request-failed`.
+3. Make [the plan](#the-plan) of the command: from the source and [the state of the ledger](#the-state-of-a-ledger) for an `up`, and from the state alone for a `down`.
+4. Make [the parse check](#the-parse-check) of the plan, as step 5 of [a run](#the-steps-of-a-run) makes it.
+
+A dry run creates no database and no table, takes no lock, writes no row and sends no statement of a migration. It adds no request: each one that it sends is one that a run or a status sends too.
+
+A dry run does not look at the lock. A lock that is held does not refuse it, and it does not say whether one is held. So the command itself can still end with `locked`, and a [status](#status) shows the holder.
+
+### What a dry run returns
+
+The plan that the command would carry out, as [what a plan holds](#what-a-plan-holds) says, and no text. A plan with no migration means that the command has nothing to do.
+
+A dry run is a look, and it can be out of date. The command takes the lock, reads the ledger again and makes the plan and the parse check again. While a run is alive, the ledger can hold a `started` row with no outcome, and a dry run then ends with `statement-waiting-for-a-person` while that statement is running. A dry run shows no holder of the lock. So before a [resolve](#resolve), a person looks with a status for a holder of the lock, makes sure that no run is alive, and checks the target. [What a status cannot see](#what-a-status-needs-and-what-it-cannot-see) says more.
+
+A plan from a dry run does not promise that the command succeeds. A statement that passes [the parse check](#the-parse-check) can still fail when it runs, for example one that names a table that does not exist. And a dry run does not check that the database user has the rights that the command needs, for [the ledger and the lock](#the-ledgers-database-and-table) or for the statements of the migrations. So the command can still end with `request-failed` or with `statement-failed`.
+
+### What a dry run needs
+
+The database user needs `SELECT` on the table `ledger` of the ledger's database, or on that database, and nothing when there is no ledger. A ledger that the user may not read is `request-failed` with the server's text, and never an empty ledger. The parse check needs no right: a user with no grant got an answer with no error to `EXPLAIN AST` of a `CREATE TABLE`, of a `DROP TABLE` and of an `INSERT`. The command itself needs more, the rights of a run, which a dry run does not check.
+
+### The kinds that a dry run can end with
+
+A dry run ends with `server-not-answering`, with `request-failed` when the read of the ledger fails, with the kind of [a ledger](#the-checks-of-a-ledger) that the checks refuse, with the kind of [a plan that is refused](#the-refusals-of-a-plan), or with `statement-not-parsed`. Each holds what it holds for [a run](#the-error-kinds-of-a-run). It never ends with `locked`, `lock-not-released`, `statement-failed` or `outcome-not-written`, because it takes no lock and sends no statement of a migration. Like the kinds of a run, a dry run has no case in the conformance suite, because a case holds no server. The plan that it returns has its cases in `plan/`.
 
 ## Order of checks of a source
 

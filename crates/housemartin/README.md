@@ -2,7 +2,7 @@
 
 The housemartin library: the crate that Rust programs depend on. The command-line tool is a separate package, `housemartin-cli`, which installs a command named `housemartin`.
 
-It builds the migrations of a folder into a program, or reads them from the folder when the program runs, carries out an `up` or a `down` on one ClickHouse server, records a person's resolve of a statement, clears a stale lock and reads the status of a target, through the official client.
+It builds the migrations of a folder into a program, or reads them from the folder when the program runs, carries out an `up` or a `down` on one ClickHouse server, records a person's resolve of a statement, clears a stale lock, reads the status of a target and makes a dry run of an `up` or of a `down`, through the official client.
 
 A whole program, with Tokio as its async runtime (the features `macros` and `rt-multi-thread` of `tokio`, checked with version 1.55.0 on 23 December 2026):
 
@@ -82,6 +82,8 @@ match status.up_plan() {
     Err(refusal) => println!("an up would be refused: {refusal}"),
 }
 ```
+
+To see what an `up` or a `down` would send before anything changes, call `dry_run_up` or `dry_run_down` with the same command. Each returns the plan, after the server has parsed every statement of it, and changes nothing; neither looks at the lock, so the command itself can still be refused with `locked`.
 
 A statement that fails stops every later `up` and `down` on its target. A person checks the target and then says with `Runner::resolve` whether the statement ran.
 
