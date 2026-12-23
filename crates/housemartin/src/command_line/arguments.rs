@@ -4,7 +4,7 @@ use std::ffi::OsString;
 use std::num::NonZeroU64;
 use std::path::PathBuf;
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use crate::{DownCommand, UpCommand};
 
@@ -64,6 +64,10 @@ pub(super) enum SharedCommand {
     Up(UpArguments),
     #[command(about = "Revert applied migrations, after it shows its plan and asks")]
     Down(DownArguments),
+    #[command(
+        about = "Record that a statement ran or did not run, after a person checked the target"
+    )]
+    Resolve(ResolveArguments),
 }
 
 #[derive(Debug, Args)]
@@ -89,7 +93,7 @@ pub(super) struct UpArguments {
     #[arg(
         long,
         value_name = "TEXT",
-        help = "A text that every row of this run holds in the ledger"
+        help = "A text of your own for every row of this run in the ledger, stored as given"
     )]
     pub(super) label: Option<String>,
 }
@@ -124,7 +128,7 @@ pub(super) struct DownArguments {
     #[arg(
         long,
         value_name = "TEXT",
-        help = "A text that every row of this run holds in the ledger"
+        help = "A text of your own for every row of this run in the ledger, stored as given"
     )]
     pub(super) label: Option<String>,
 }
@@ -178,4 +182,65 @@ pub(super) fn parse_tool(arguments: Vec<OsString>) -> Result<ToolArguments, clap
 /// Reads the arguments of a program with a built-in source.
 pub(super) fn parse_program(arguments: Vec<OsString>) -> Result<ProgramArguments, clap::Error> {
     ProgramArguments::try_parse_from(arguments)
+}
+
+#[derive(Debug, Args)]
+pub(super) struct ResolveArguments {
+    // The end of the range is written out, because without it the parser's message for a wrong
+    // version reads as if the largest number were refused.
+    #[arg(
+        long,
+        value_name = "VERSION",
+        value_parser = clap::value_parser!(u64).range(1..=u64::MAX),
+        help = "The version of the migration that holds the statement"
+    )]
+    pub(super) migration: u64,
+    #[arg(
+        long,
+        value_enum,
+        value_name = "SECTION",
+        help = "The section of the statement"
+    )]
+    pub(super) section: TypedSection,
+    #[arg(
+        long,
+        value_name = "POSITION",
+        value_parser = clap::value_parser!(u32).range(1..),
+        help = "The position of the statement in its section, counted from 1"
+    )]
+    pub(super) statement: u32,
+    #[command(flatten)]
+    pub(super) resolution: ResolutionFlags,
+    #[arg(
+        long,
+        value_name = "TEXT",
+        help = "A text of your own for every row of this run in the ledger, stored as given"
+    )]
+    pub(super) label: Option<String>,
+    #[command(flatten)]
+    pub(super) server: ServerOptions,
+}
+
+/// A section as a person types it. The core has a `Section` too, but the parser cannot read it,
+/// because the core does not depend on the parser.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub(super) enum TypedSection {
+    Up,
+    Down,
+}
+
+/// The two flags of a resolution. The parser takes exactly one of them, so there is no default.
+#[derive(Debug, Args)]
+#[group(required = true, multiple = false)]
+pub(super) struct ResolutionFlags {
+    #[arg(
+        long,
+        help = "Record that the statement ran: the next up or down leaves it out"
+    )]
+    pub(super) ran: bool,
+    #[arg(
+        long,
+        help = "Record that the statement did not run: the next up or down sends it again"
+    )]
+    pub(super) not_run: bool,
 }

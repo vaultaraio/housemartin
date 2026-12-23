@@ -184,6 +184,9 @@ macro_rules! source {
 ///   that would ask is refused.
 /// - `up` and `down` take `--dry-run`, which prints each statement that would be sent and changes
 ///   nothing, and `--label <text>`, which every row of the run holds in the ledger.
+/// - `resolve` records whether a failed statement ran, after a person checked the target:
+///   `resolve --migration <version> --section <up|down> --statement <position>` with `--ran` or
+///   `--not-run`, and `--label <text>` for a label on the row. It sends no statement of a migration.
 /// - `--help` describes the program, or a command when it follows one.
 /// - `--version` prints the build: the package name and the package version of the crate that calls
 ///   the macro, taken when that crate is compiled, as with [`runner!`].

@@ -20,7 +20,7 @@ pub(super) fn down(
     let runner = runner.with_label(arguments.label.clone().unwrap_or_default());
     let command = arguments.command();
     let plan = wait_for(runner.dry_run_down(command))??;
-    let shown = plan_text(&plan, Section::Down);
+    let shown = plan_text(&plan, Section::Down, arguments.dry_run);
     write_result(out, format_args!("{}{shown}", server_text(&server)))?;
     if arguments.dry_run || plan.migrations().is_empty() {
         return Ok(());

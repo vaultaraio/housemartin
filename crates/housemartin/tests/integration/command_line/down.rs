@@ -10,8 +10,8 @@ use super::up::{ran_as, table_with_a_down, two_tables, typed, typed_with_folder}
 use super::{BUILD, folder_with, program_of, run, run_apart, server_url, tool};
 use crate::target::{LOCK_BY_HAND, Target, holder_by_hand};
 
-/// What `down` and its dry run show for these migrations, each a table with a down, in the order
-/// in which they would be reverted.
+/// What a `down` that goes on to its run shows for these migrations, each a table with a down, in
+/// the order in which they would be reverted.
 pub(super) fn shown_plan(target: &Target, migrations: &[(u64, &str)]) -> String {
     let mut text = format!("server: {}\n", server_url());
     for (version, name) in migrations {
@@ -25,10 +25,14 @@ pub(super) fn shown_plan(target: &Target, migrations: &[(u64, &str)]) -> String 
     } else {
         "migrations"
     };
-    text + &format!(
-        "would revert {} {noun}; nothing was changed\n",
-        migrations.len()
-    )
+    text + &format!("would revert {} {noun}\n", migrations.len())
+}
+
+/// What a dry run of a `down` shows: [`shown_plan`], whose last line also says that nothing was
+/// changed, because no run follows it.
+fn dry_run_plan(target: &Target, migrations: &[(u64, &str)]) -> String {
+    let shown = shown_plan(target, migrations);
+    format!("{}; nothing was changed\n", shown.trim_end())
 }
 
 #[tokio::test]
@@ -91,7 +95,7 @@ async fn a_dry_run_of_a_down_prints_the_plan_asks_nothing_and_reverts_nothing() 
     ran_as(
         &ran,
         ExitCode::SUCCESS,
-        &shown_plan(&target, &[(2, "second")]),
+        &dry_run_plan(&target, &[(2, "second")]),
         "",
     );
     assert_eq!(target.rows().await, rows);

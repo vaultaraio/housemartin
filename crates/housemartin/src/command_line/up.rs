@@ -20,7 +20,7 @@ pub(super) fn up(
     let command = arguments.command();
     let text = if arguments.dry_run {
         let plan = wait_for(runner.dry_run_up(command))??;
-        plan_text(&plan, Section::Up)
+        plan_text(&plan, Section::Up, arguments.dry_run)
     } else {
         let applied = wait_for(runner.up(command))??;
         outcome_text(&applied, Section::Up)
@@ -38,10 +38,11 @@ pub(super) fn server_text(server: &Server) -> String {
     format!("server: {}\n{database}", server.url)
 }
 
-/// The text of a plan that nothing has carried out.
+/// The text of a plan that nothing has carried out yet. It ends with the words that nothing was
+/// changed only when nothing will follow it: in a dry run and when the plan is empty.
 // SMELL: `down` takes this function, `server_text`, `outcome_text` and `counted` from the file of
 // `up`. The text that both commands print needs a file of its own.
-pub(super) fn plan_text(plan: &Plan, section: Section) -> String {
+pub(super) fn plan_text(plan: &Plan, section: Section, is_dry_run: bool) -> String {
     let (verb, _) = verbs(section);
     let would = format!("would {verb}");
     let mut lines = Vec::new();
@@ -57,7 +58,12 @@ pub(super) fn plan_text(plan: &Plan, section: Section) -> String {
         0 => format!("nothing to {verb}"),
         count => format!("{would} {}", counted(count)),
     };
-    lines.push(format!("{summary}; nothing was changed"));
+    let nothing_follows = is_dry_run || plan.migrations().is_empty();
+    lines.push(if nothing_follows {
+        format!("{summary}; nothing was changed")
+    } else {
+        summary
+    });
     lines.push(String::new());
     lines.join("\n")
 }

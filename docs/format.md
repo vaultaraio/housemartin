@@ -4,7 +4,7 @@ Format version 1, a draft that may change until the first release.
 
 This document says what a source is and how an implementation reads it, what the ledger holds and how it is read, what an `up` or a `down` sends, how every migration is listed with its state, how a run carries that out on a server, how a person resolves a statement, how a person clears a stale lock, how a status reads a target, what a dry run returns, and what the command line takes and prints. A source is the set of migrations and the settings that the tool is given. The ledger is the table in the target where the tool records what it did. Every implementation, in Rust or in another language, follows these rules, and the cases in [the conformance suite](../conformance/README.md) check them. A change to a rule changes this document and its cases in the same pull request.
 
-This version covers reading a source and its settings, [building a source into a binary](#a-source-that-is-built-into-a-binary), the text, the checksum, the sections and the statements of each migration, the [session statements](#session-statements) that are refused, reading the rows of [the ledger](#the-ledger), [the plan](#the-plan) of an `up` and of a `down`, [the listing](#the-listing) of every migration, [a run](#a-run) on one server, [a resolve](#resolve), [an unlock](#unlock), [a status](#status), [a dry run](#a-dry-run) and [the command line](#the-command-line) with `check`, `new`, `status`, `up` and `down`. Not built yet: `resolve` and `unlock` on the command line, and a run on a cluster.
+This version covers reading a source and its settings, [building a source into a binary](#a-source-that-is-built-into-a-binary), the text, the checksum, the sections and the statements of each migration, the [session statements](#session-statements) that are refused, reading the rows of [the ledger](#the-ledger), [the plan](#the-plan) of an `up` and of a `down`, [the listing](#the-listing) of every migration, [a run](#a-run) on one server, [a resolve](#resolve), [an unlock](#unlock), [a status](#status), [a dry run](#a-dry-run) and [the command line](#the-command-line) with `check`, `new`, `status`, `up`, `down` and `resolve`. Not built yet: `unlock` on the command line, and a run on a cluster.
 
 ## What an implementation is given
 
@@ -1080,6 +1080,7 @@ The *command line* is the commands that a person types, with their options, what
 | `status` | yes | yes | yes |
 | `up` | yes | yes | yes |
 | `down` | yes | yes | yes |
+| `resolve` | yes | yes | yes |
 
 A program with a built-in source has no `new`, because `new` writes a file into a source folder and its source is inside the program. There is no `help` command.
 
@@ -1186,11 +1187,30 @@ When the file is written and its path cannot be printed, `new` ends with `output
 
 `down` takes exactly one of the count and `--to`. With neither or with both it is wrong usage. Both take [the options that name the server](#the-options-that-name-the-server).
 
-The text is for people and is not part of the format; the options, the exit statuses and the kinds are. It starts with the address, and the database when one is named. A run lists each migration that it applied or reverted, then, for an `up` of a target that is ahead of the source, the versions that have no file, then how many there were or that there was nothing to do. A dry run lists each migration with the text of every statement that would be sent, then says how many there are, or that there is nothing to do, and that nothing was changed. When an `up` or its dry run fails, standard output stays empty and only the error is printed. A `down` that fails after it printed its plan leaves the plan there. Neither lists the migrations that a run applied or reverted before it failed: a `status` shows what the target holds.
+The text is for people and is not part of the format; the options, the exit statuses and the kinds are. It starts with the address, and the database when one is named. A run lists each migration that it applied or reverted, then, for an `up` of a target that is ahead of the source, the versions that have no file, then how many there were or that there was nothing to do. A dry run lists each migration with the text of every statement that would be sent, then says how many there are, or that there is nothing to do, and that nothing was changed. The plan that `down` prints before it asks or goes on is the same without the words that nothing was changed, because the run follows it. When an `up` or its dry run fails, standard output stays empty and only the error is printed. A `down` that fails after it printed its plan leaves the plan there. Neither lists the migrations that a run applied or reverted before it failed: a `status` shows what the target holds.
 
 `down` asks before it reverts. It takes a dry run and prints the plan. With `--dry-run`, or when there is nothing to revert, it ends there and asks nothing. Else it asks a question that names the address and what will be done. The question goes to standard error, and the answer is one line of standard input. Only the answer `yes`, in lowercase and with nothing around it, lets it go on, and any other answer ends it with `not-confirmed`. `--yes` goes on with no question. Without `--yes`, when standard input is not a terminal, it is refused with `confirmation-needed` and no question is asked. So the plan can stand on standard output of a `down` that ends with status 1. Every target counts as protected until the mark of a disposable target exists ([record 0014](adr/0014-protected-unless-marked-disposable.md)); a target that is marked disposable will then skip the question. The plan that `down` shows is a look that can be out of date, because the run reads the ledger again under the lock (see [what a dry run returns](#what-a-dry-run-returns)).
 
 The exit status is 0 when the command did what was asked, also when there was nothing to do and for a dry run, 1 when it was refused or failed, also for an answer that is not `yes`, and 2 when it was typed wrong. Both commands print their result after the run, so with `output-not-written` the run may have been carried out: a script must not read status 1 with that kind as "nothing was changed", and reads a `status` to find out. When the plan of a `down` cannot be printed, this comes before the question and nothing is changed.
+
+### `resolve`
+
+`resolve` records [a resolve](#resolve) of one statement. It takes [the steps of a resolve](#the-steps-of-a-resolve) with the settings of the source, writes [one row](#the-row) `resolved` and sends no statement of a migration ([record 0063](adr/0063-how-resolve-is-typed.md)). It cannot check what a person says, so the person checks the target first.
+
+| Option | Holds |
+| --- | --- |
+| `--migration <version>` | The version of the statement's migration: a whole number from 1 to 18446744073709551615 |
+| `--section <up\|down>` | The section of the statement: `up` or `down`, in lowercase |
+| `--statement <position>` | The position of the statement in its section: a whole number from 1 to 4294967295 |
+| `--ran` | The resolution: the statement ran |
+| `--not-run` | The resolution: the statement did not run |
+| `--label <text>` | [The label](adr/0049-where-the-build-and-the-label-come-from.md) of the run, stored as given. Without the option the label is empty |
+
+The first three options hold the three values that the error which named the statement gives. All three are needed, and so is exactly one of `--ran` and `--not-run`: there is no default resolution. A missing option, both flags, neither flag and a value that the table does not allow are wrong usage, and no request is sent. The command also takes [the options that name the server](#the-options-that-name-the-server).
+
+The text that `resolve` prints is for people and is not part of the format. It holds, in this order: the address; the database, when one is named; the statement and the resolution that were recorded; and what the next `up` or `down` does with the statement. The exit status is 0 when the row was written, the lock was released and the text was printed.
+
+`resolve` ends with a kind of a source or of a folder that is read, with a kind that [a run of `resolve`](#the-error-kinds-of-a-run) can end with, with the kind of [a ledger](#the-checks-of-a-ledger) that the checks refuse, with `statement-not-resolvable`, or with one of [the kinds of the command line](#the-error-kinds-of-the-command-line). With `lock-not-released` and with `output-not-written` the row is written, so a script must not read status 1 with one of those two kinds as "nothing was recorded". With `request-failed` the row may be written too, when the answer to its write was lost.
 
 ### Output and exit status
 
@@ -1204,7 +1224,7 @@ A result goes to standard output. An error goes to standard error as `error (<ki
 
 ### The error kinds of the command line
 
-A command ends with a kind of a source, of a folder that is read, of [a status](#the-kinds-that-a-status-can-end-with), of [a run](#the-error-kinds-of-a-run) (`up` and `down`), of [a dry run](#the-kinds-that-a-dry-run-can-end-with) (`up` and `down`), or with one of these.
+A command ends with a kind of a source, of a folder that is read, of [a status](#the-kinds-that-a-status-can-end-with), of [a run](#the-error-kinds-of-a-run) (`up` and `down`), of [a dry run](#the-kinds-that-a-dry-run-can-end-with) (`up` and `down`), with one of the kinds that the part on `resolve` names, or with one of these.
 
 | Kind | When | The error holds |
 | --- | --- | --- |

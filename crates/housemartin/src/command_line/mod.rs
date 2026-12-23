@@ -8,6 +8,7 @@ mod down;
 mod environment;
 mod error;
 mod new;
+mod resolve;
 mod server;
 mod status;
 mod terminal;
@@ -159,6 +160,7 @@ impl CommandLine {
             SharedCommand::Status(arguments) => status::status(self, arguments, source, out),
             SharedCommand::Up(arguments) => up::up(self, arguments, source, out),
             SharedCommand::Down(arguments) => down::down(self, arguments, source, out),
+            SharedCommand::Resolve(arguments) => resolve::resolve(self, arguments, source, out),
         }
     }
 }
