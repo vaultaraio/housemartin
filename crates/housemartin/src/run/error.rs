@@ -51,6 +51,10 @@ pub struct LockHolder {
 ///
 /// The text of a message is for people and may change. [`RunError::kind`] is the error's stable
 /// name in the format.
+///
+/// A holder of the lock and the `answer` of [`RunError::OutcomeNotWritten`] are in a `Box`, and a
+/// pattern cannot go into a `Box` (checked with Rust 1.99.1 on 23 December 2026), so bind the
+/// field and then read what it holds.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum RunError {
@@ -81,7 +85,7 @@ pub enum RunError {
         /// The ledger's database, which holds the table of the lock.
         database: String,
         /// What the table of the lock says about its run.
-        holder: LockHolder,
+        holder: Box<LockHolder>,
     },
     /// An unlock found no lock on the target. A server also shows none to a database user with no
     /// right on the ledger's database.
@@ -101,7 +105,7 @@ pub enum RunError {
         /// The ledger's database, which holds the table of the lock.
         database: String,
         /// What the lock on the server says about its run.
-        holder: LockHolder,
+        holder: Box<LockHolder>,
     },
     /// An unlock cleared the lock that was named, and then a step of it failed.
     #[error(
@@ -112,7 +116,7 @@ pub enum RunError {
         /// The ledger's database.
         database: String,
         /// What the cleared lock said about its run.
-        holder: LockHolder,
+        holder: Box<LockHolder>,
         /// The failure of the step.
         error: Box<RunError>,
     },
@@ -125,7 +129,7 @@ pub enum RunError {
         /// The ledger's database, which holds the table of the lock.
         database: String,
         /// What this run wrote in the lock about itself.
-        holder: LockHolder,
+        holder: Box<LockHolder>,
         /// What the request gave.
         error: RequestError,
     },
@@ -180,7 +184,7 @@ pub enum RunError {
     /// A statement was sent, and the row of its outcome could not be written.
     #[error(
         "statement {position} of the {} of migration {version} (`{name}`) was sent with query id `{query_id}`, and the ledger shows it as started; no up or down runs until a person checks on the target whether it ran and records that with resolve, which takes version {version}, section {} and position {position}; {}",
-        .section.name(), .section.name(), unrecorded_outcome(.answer.as_ref(), .error)
+        .section.name(), .section.name(), unrecorded_outcome(.answer.as_deref(), .error)
     )]
     OutcomeNotWritten {
         /// The version of the migration.
@@ -195,11 +199,19 @@ pub enum RunError {
         query_id: String,
         /// What the statement gave when it failed. `None` when the server answered it with no
         /// error.
-        answer: Option<RequestError>,
+        answer: Option<Box<RequestError>>,
         /// Why the row could not be written.
         error: RequestError,
     },
 }
+
+// Clippy's lint `result_large_err` warns in a caller's own crate, for each function there that
+// returns this error, once the error is 128 bytes or more. From that size on, the line below fails
+// the build of the tests. The same lint in this crate is not enough to notice it: here it counts
+// only the fields of the largest variant, and in a caller's crate the size of the whole type. (Both
+// measured with clippy 0.1.99 on 23 December 2026.)
+#[cfg(test)]
+const _: () = assert!(size_of::<RunError>() < 128);
 
 impl RunError {
     /// The error's stable kind name, such as `locked`. An error of the ledger, of the plan or of a

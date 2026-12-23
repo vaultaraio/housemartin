@@ -150,7 +150,7 @@ async fn an_unlock_that_names_another_lock_is_refused_and_changes_nothing() {
             error,
             RunError::LockDiffers {
                 database: ledger.clone(),
-                holder: held.clone(),
+                holder: Box::new(held.clone()),
             }
         );
         let message = error.to_string();
@@ -231,7 +231,10 @@ async fn an_unlock_whose_row_cannot_be_written_clears_the_lock_and_says_so() {
     else {
         panic!("expected an unlock with no row, got {error:?}");
     };
-    assert_eq!((database, holder), (&target.ledger, &holder_by_hand()));
+    assert_eq!(
+        (database, holder),
+        (&target.ledger, &Box::new(holder_by_hand()))
+    );
     let RunError::RequestFailed { error: request, .. } = failure.as_ref() else {
         panic!("expected a failed request, got {failure:?}");
     };
@@ -281,7 +284,7 @@ async fn an_unlock_on_a_ledger_that_the_core_refuses_clears_the_lock_and_writes_
         error,
         RunError::UnlockNotRecorded {
             database: target.ledger.clone(),
-            holder: holder_by_hand(),
+            holder: Box::new(holder_by_hand()),
             error: Box::new(RunError::Ledger(gap)),
         }
     );

@@ -1,11 +1,6 @@
 //! One run of an `up`, of a `down`, of a `resolve` or of an `unlock`: its steps in order, from the
 //! check that the server answers to the release of the lock.
 
-#![expect(
-    clippy::result_large_err,
-    reason = "a run's error holds what a person needs to act on it, such as the values of a lock, and each function that returns one waits for a server, so moving a large result costs nothing that matters"
-)]
-
 mod error;
 mod ledger;
 mod lock;
@@ -231,7 +226,7 @@ impl Runner {
                 .await
                 .map_err(|error| RunError::UnlockNotRecorded {
                     database: self.target().database.to_string(),
-                    holder: holder.clone(),
+                    holder: Box::new(holder.clone()),
                     error: Box::new(error),
                 })
         };

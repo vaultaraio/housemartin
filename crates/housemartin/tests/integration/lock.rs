@@ -22,7 +22,7 @@ async fn a_run_refuses_a_target_whose_lock_was_taken_by_hand() {
         error,
         RunError::Locked {
             database: ledger.clone(),
-            holder: holder_by_hand(),
+            holder: Box::new(holder_by_hand()),
         }
     );
     let message = error.to_string();

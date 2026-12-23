@@ -67,7 +67,7 @@ async fn carry_out_statement(
             section,
             position: statement.position(),
             query_id,
-            answer: answer.err(),
+            answer: answer.err().map(Box::new),
             error: error.into(),
         });
     }
