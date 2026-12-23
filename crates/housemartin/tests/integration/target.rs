@@ -307,7 +307,7 @@ impl Drop for Target {
     }
 }
 
-/// A database user of one test, with no password and no right until the test grants one.
+/// A database user of one test, with no right until the test grants one.
 pub(super) struct DatabaseUser {
     pub(super) name: String,
     /// Kept for `drop`, which must not call anything that can panic.
@@ -317,6 +317,15 @@ pub(super) struct DatabaseUser {
 impl DatabaseUser {
     /// Creates the user through the client of `target`.
     pub(super) async fn new(target: &Target) -> Self {
+        Self::identified(target, "NOT IDENTIFIED").await
+    }
+
+    /// Creates a user that must give this password.
+    pub(super) async fn with_password(target: &Target, password: &str) -> Self {
+        Self::identified(target, &format!("IDENTIFIED BY '{password}'")).await
+    }
+
+    async fn identified(target: &Target, identification: &str) -> Self {
         // The guard is made first, so the user is also dropped when the server created it and the
         // request still failed.
         let user = Self {
@@ -324,7 +333,7 @@ impl DatabaseUser {
             address: address(),
         };
         target
-            .execute(&format!("CREATE USER {} NOT IDENTIFIED", user.name))
+            .execute(&format!("CREATE USER {} {identification}", user.name))
             .await;
         user
     }

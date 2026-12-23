@@ -72,7 +72,7 @@
 //!
 //! With the feature `cli`, which is off by default, `command_line!` gives a program with a built-in
 //! source the commands of the standalone tool that work on such a source. It is the program's whole
-//! `main`.
+//! `main`. The feature also brings TLS, so that the commands can use an `https://` address.
 
 #![forbid(unsafe_code)]
 
@@ -175,12 +175,25 @@ macro_rules! source {
 /// Such a program has these commands and options:
 ///
 /// - `check` says that the source is sound and how many migrations it holds. It needs no server.
+/// - `status` shows what is applied, what is pending and who holds the lock, as text or, with
+///   `--json`, as one JSON object. It changes nothing.
 /// - `--help` describes the program, or a command when it follows one.
 /// - `--version` prints the build: the package name and the package version of the crate that calls
 ///   the macro, taken when that crate is compiled, as with [`runner!`].
 ///
 /// It has no `--source` and no `new`: its source is inside the program, and `new` writes a file
 /// into a source folder.
+///
+/// A command that needs a server takes these options, in this program and in the standalone tool.
+/// A flag wins over its variable.
+///
+/// - `--url <address>`, the variable `HOUSEMARTIN_URL`, else `http://localhost:8123`. The address
+///   starts with `http://` or `https://`. An `https://` address is spoken to over TLS with the root
+///   certificates of the system. An address that holds a user name or a password is refused.
+/// - `--user <name>`, the variable `HOUSEMARTIN_USER`.
+/// - `--database <name>`, the variable `HOUSEMARTIN_DATABASE`.
+/// - The password is never a flag. It is the variable `HOUSEMARTIN_PASSWORD`, or with
+///   `--ask-password` the answer to a question on the terminal, which does not show what is typed.
 ///
 /// A result goes to standard output. An error goes to standard error as
 /// `error (<kind>): <message>`, where the kind is the error's stable name. The status is 0 when the
@@ -203,6 +216,6 @@ macro_rules! command_line {
 pub mod __private {
     pub use super::built_in::built_in_source;
     #[cfg(feature = "cli")]
-    pub use super::command_line::CommandLine;
+    pub use super::command_line::{CommandLine, Environment, Terminal};
     pub use housemartin_macros::source;
 }

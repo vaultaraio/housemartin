@@ -13,14 +13,23 @@ housemartin-core = { version = "0.0.0", path = "crates/housemartin-core" }
 # The requirement is exact, so the library always gets the macro crate of its own release. The code that `source!`
 # writes calls a hidden function of the library, and both must check the files with the same core.
 housemartin-macros = { version = "=0.0.0", path = "crates/housemartin-macros" }
+# Only the command line of the library uses it, behind the feature `cli`, to make the plain client of an `http://`
+# address.
+hyper-util = { version = "0.1.22", default-features = false, features = ["client-legacy", "http1", "tokio"] }
 proc-macro2 = { version = "1.0.107", default-features = false, features = ["proc-macro"] }
 quote = { version = "1.0.47", default-features = false }
+# Only the command line of the library uses it, behind the feature `cli`, to ask for a password without showing it.
+rpassword = { version = "7.5.5", default-features = false }
+# Only the command line of the library uses it, behind the feature `cli`, to check that a root certificate can be used.
+rustls = { version = "0.23.49", default-features = false }
+# Only the command line of the library uses it, behind the feature `cli`, to read the root certificates of the system.
+rustls-native-certs = { version = "0.8.5", default-features = false }
 serde = { version = "1.0.230", default-features = false, features = ["alloc", "derive"] }
 serde_json = { version = "1.0.157", default-features = false, features = ["std"] }
 syn = { version = "3.0.10", default-features = false, features = ["parsing"] }
 thiserror = { version = "2.0.21", default-features = false }
-# rt-multi-thread is for #[tokio::main] in the first example of the library's documentation. No test needs it.
-tokio = { version = "1.55.0", default-features = false, features = ["macros", "rt", "rt-multi-thread", "time"] }
+# The command line of the library uses it, behind the feature `cli`, to make the runtime that a command waits on.
+tokio = { version = "1.55.0", default-features = false, features = ["rt"] }
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde"] }
 
 [workspace.package]

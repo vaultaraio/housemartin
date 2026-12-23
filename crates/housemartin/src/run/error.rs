@@ -12,7 +12,8 @@ pub struct RequestError {
     /// The server's error code, read from the start of its text. It is 0 when the text does not
     /// start with `Code: N.`, which is also the case when no answer came.
     pub error_code: u32,
-    /// The server's error text, or the client's error when no answer came.
+    /// The server's error text. When no answer came it is the client's error, followed by each of
+    /// its causes, joined with `": "`.
     pub message: String,
 }
 
@@ -20,7 +21,7 @@ impl From<clickhouse::error::Error> for RequestError {
     fn from(error: clickhouse::error::Error) -> Self {
         let message = match error {
             clickhouse::error::Error::BadResponse(text) => text,
-            other => other.to_string(),
+            other => with_causes(&other),
         };
         let error_code = message
             .strip_prefix("Code: ")
@@ -32,6 +33,20 @@ impl From<clickhouse::error::Error> for RequestError {
             message,
         }
     }
+}
+
+/// The text of an error and then of each of its causes. The client's text often ends with its first
+/// cause already, which is then not repeated.
+fn with_causes(error: &dyn std::error::Error) -> String {
+    let mut message = error.to_string();
+    for cause in std::iter::successors(error.source(), |cause| cause.source()) {
+        let cause = cause.to_string();
+        if !message.ends_with(&cause) {
+            message.push_str(": ");
+            message.push_str(&cause);
+        }
+    }
+    message
 }
 
 /// The server's error code for a table that does not exist. Checked on ClickHouse 27.1.1.785 on
