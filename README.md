@@ -229,8 +229,8 @@ Such a program has `check`, `status`, `up`, `down`, `resolve` and `unlock`, and 
 `status` shows what a target holds. It only reads. With the one migration that was written above, on a server with no ledger yet:
 
 ```text
-$ housemartin status --url http://localhost:8131
-server: http://localhost:8131
+$ housemartin status --url http://localhost:8123
+server: http://localhost:8123
 ledger database: housemartin
 lock: none
 migrations:
@@ -241,8 +241,8 @@ an up would apply 1 migration
 The text is for people and may change. With `--json` it prints one JSON object with every fact of the text, for programs:
 
 ```text
-$ housemartin status --url http://localhost:8131 --json
-{"server":{"url":"http://localhost:8131","database":null},"ledger_database":"housemartin","lock":null,"migrations":[{"version":1,"name":"create_trades","file":"0001_create_trades.sql","state":"pending","reasons":[],"ahead":false}],"up":{"outcome":"apply","count":1}}
+$ housemartin status --url http://localhost:8123 --json
+{"server":{"url":"http://localhost:8123","database":null},"ledger_database":"housemartin","lock":null,"migrations":[{"version":1,"name":"create_trades","file":"0001_create_trades.sql","state":"pending","reasons":[],"ahead":false}],"up":{"outcome":"apply","count":1}}
 ```
 
 The exit status is 0 whenever the status was read, also when an `up` would be refused.
@@ -250,16 +250,16 @@ The exit status is 0 whenever the status was read, also when an `up` would be re
 `up` applies every pending migration, and `up --to <version>` stops at that version. With `--dry-run` it prints each statement that it would send and changes nothing, after the server has parsed all of them:
 
 ```text
-$ housemartin up --dry-run --url http://localhost:8135
-server: http://localhost:8135
+$ housemartin up --dry-run --url http://localhost:8123
+server: http://localhost:8123
 would apply 1 create_trades
   statement 1:
     CREATE DATABASE market
   statement 2:
     CREATE TABLE market.trades (id UInt64) ENGINE = MergeTree ORDER BY id
 would apply 1 migration; nothing was changed
-$ housemartin up --url http://localhost:8135
-server: http://localhost:8135
+$ housemartin up --url http://localhost:8123
+server: http://localhost:8123
 applied 1 create_trades
 applied 1 migration
 ```
@@ -267,13 +267,13 @@ applied 1 migration
 `down <count>` reverts that many migrations, and `down --to <version>` reverts every one above that version, `down --to 0` all of them. It first prints what it would send, the statements of each down as the ledger holds it, and then asks. Only the answer `yes` goes on:
 
 ```text
-$ housemartin down 1 --url http://localhost:8135
-server: http://localhost:8135
+$ housemartin down 1 --url http://localhost:8123
+server: http://localhost:8123
 would revert 1 create_trades
   statement 1:
     DROP DATABASE market
 would revert 1 migration
-This will revert 1 migration on the server at http://localhost:8135. Type yes to go on, or anything else to stop: yes
+This will revert 1 migration on the server at http://localhost:8123. Type yes to go on, or anything else to stop: yes
 reverted 1 create_trades
 reverted 1 migration
 ```
@@ -289,18 +289,18 @@ error (confirmation-needed): the command asks before it changes the target, and 
 A statement that fails stops every later `up` and `down` on its target until a person says whether it ran. After the error, the command line writes a hint with the two commands that record it, one with `--ran` and one with `--not-run`. There is no default. Here the second statement of a migration inserts into a table that does not exist (captured with ClickHouse 27.1.1.785 on 23 December 2026):
 
 ```text
-$ housemartin up --url http://localhost:8138
+$ housemartin up --url http://localhost:8123
 error (statement-failed): statement 2 of the up of migration 1 (`create_trades`) failed, with query id `housemartin-3`; the ledger records it as unknown, and no up or down runs until a person checks on the target whether the statement ran and records that with resolve, which takes version 1, section up and position 2; the server's answer: Code: 60. DB::Exception: Table market.quotes does not exist. Maybe you meant system.quotas?. (UNKNOWN_TABLE) (version 27.1.1.785 (official build))
 hint: check on the target whether the statement ran, then record it with one of these commands:
-  housemartin resolve --migration 1 --section up --statement 2 --url http://localhost:8138 --ran
-  housemartin resolve --migration 1 --section up --statement 2 --url http://localhost:8138 --not-run
+  housemartin resolve --migration 1 --section up --statement 2 --url http://localhost:8123 --ran
+  housemartin resolve --migration 1 --section up --statement 2 --url http://localhost:8123 --not-run
 ```
 
 The person checked the target, found that the statement did not run, and typed the second command:
 
 ```text
-$ housemartin resolve --migration 1 --section up --statement 2 --url http://localhost:8138 --not-run
-server: http://localhost:8138
+$ housemartin resolve --migration 1 --section up --statement 2 --url http://localhost:8123 --not-run
+server: http://localhost:8123
 recorded statement 2 of the up of migration 1 as not run
 the next up sends the statement again
 ```
@@ -310,11 +310,11 @@ the next up sends the statement again
 A run whose process was killed leaves its lock, and every later `up`, `down` and `resolve` is refused with `locked`. **Make sure first that no run is alive**: `unlock` cannot check it, and clearing the lock of a live run can leave a ledger that every later run refuses. `unlock` shows the lock that it found and asks, and only the answer `yes` goes on:
 
 ```text
-$ housemartin unlock --url http://localhost:8137
-server: http://localhost:8137
+$ housemartin unlock --url http://localhost:8123
+server: http://localhost:8123
 lock: held by user `default` since 2026-12-23 21:43:51.430 UTC, build `housemartin 0.0.0`, label ``
 make sure that no run is alive: unlock cannot check it, and clearing the lock of a live run can leave a ledger that every later run refuses
-This will clear the lock held since 2026-12-23 21:43:51.430 UTC on the server at http://localhost:8137. Type yes to go on, or anything else to stop: yes
+This will clear the lock held since 2026-12-23 21:43:51.430 UTC on the server at http://localhost:8123. Type yes to go on, or anything else to stop: yes
 cleared the lock; the ledger holds a row `unlocked` for it
 ```
 
