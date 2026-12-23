@@ -144,8 +144,8 @@ Such a program has the commands `check`, which says whether the source is sound 
 `up` and `down` print what the standalone tool prints. With one migration that creates a database and a table, on a server with no ledger yet, the tool printed:
 
 ```text
-$ housemartin up --url http://localhost:8135
-server: http://localhost:8135
+$ housemartin up --url http://localhost:8123
+server: http://localhost:8123
 applied 1 create_trades
 applied 1 migration
 ```
@@ -153,18 +153,18 @@ applied 1 migration
 When a statement fails, the error is followed by a hint with the commands that record what happened, in the standalone tool and in a program with a built-in source. Here the second statement of a migration inserts into a table that does not exist (captured with ClickHouse 27.1.1.785 on 23 December 2026):
 
 ```text
-$ housemartin up --url http://localhost:8138
+$ housemartin up --url http://localhost:8123
 error (statement-failed): statement 2 of the up of migration 1 (`create_trades`) failed, with query id `housemartin-3`; the ledger records it as unknown, and no up or down runs until a person checks on the target whether the statement ran and records that with resolve, which takes version 1, section up and position 2; the server's answer: Code: 60. DB::Exception: Table market.quotes does not exist. Maybe you meant system.quotas?. (UNKNOWN_TABLE) (version 27.1.1.785 (official build))
 hint: check on the target whether the statement ran, then record it with one of these commands:
-  housemartin resolve --migration 1 --section up --statement 2 --url http://localhost:8138 --ran
-  housemartin resolve --migration 1 --section up --statement 2 --url http://localhost:8138 --not-run
+  housemartin resolve --migration 1 --section up --statement 2 --url http://localhost:8123 --ran
+  housemartin resolve --migration 1 --section up --statement 2 --url http://localhost:8123 --not-run
 ```
 
 A person checked the target, found that the statement did not run, and typed the second command:
 
 ```text
-$ housemartin resolve --migration 1 --section up --statement 2 --url http://localhost:8138 --not-run
-server: http://localhost:8138
+$ housemartin resolve --migration 1 --section up --statement 2 --url http://localhost:8123 --not-run
+server: http://localhost:8123
 recorded statement 2 of the up of migration 1 as not run
 the next up sends the statement again
 ```
@@ -172,8 +172,8 @@ the next up sends the statement again
 A run that was killed left its lock. The error `locked` and `status` print the whole `unlock` command, with the time of the lock, as a hint. A person made sure that no run is alive and gave the time of the lock, so the tool cleared it with no question:
 
 ```text
-$ housemartin unlock --since "2026-12-23 21:44:04.497" --url http://localhost:8137
-server: http://localhost:8137
+$ housemartin unlock --since "2026-12-23 21:44:04.497" --url http://localhost:8123
+server: http://localhost:8123
 lock: held by user `default` since 2026-12-23 21:44:04.497 UTC, build `housemartin 0.0.0`, label ``
 make sure that no run is alive: unlock cannot check it, and clearing the lock of a live run can leave a ledger that every later run refuses
 cleared the lock; the ledger holds a row `unlocked` for it
