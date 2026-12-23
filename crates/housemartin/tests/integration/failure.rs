@@ -7,12 +7,12 @@ use super::target::{StoredRow, Target, macro_build};
 
 /// A statement that passes the parse check and fails when it runs, with code 60: it names a table
 /// that does not exist.
-fn into_a_missing_table(target: &Target) -> String {
+pub(super) fn into_a_missing_table(target: &Target) -> String {
     format!("INSERT INTO {}.missing SELECT 1", target.data)
 }
 
 /// A migration with one statement that succeeds, and the statement.
-fn one_table(target: &Target) -> (String, [(&'static str, String); 1]) {
+pub(super) fn one_table(target: &Target) -> (String, [(&'static str, String); 1]) {
     let create = format!(
         "CREATE TABLE {}.t (id UInt64) ENGINE = MergeTree ORDER BY id",
         target.data
@@ -23,7 +23,7 @@ fn one_table(target: &Target) -> (String, [(&'static str, String); 1]) {
 
 /// Makes the ledger with an `up` that has nothing to do, then makes the server refuse every row
 /// of one kind.
-async fn refuse_rows_of_kind(target: &Target, kind: &str) {
+pub(super) async fn refuse_rows_of_kind(target: &Target, kind: &str) {
     housemartin::runner!(target.client.clone(), target.source(&[]))
         .up(UpCommand::All)
         .await
@@ -36,7 +36,7 @@ async fn refuse_rows_of_kind(target: &Target, kind: &str) {
         .await;
 }
 
-async fn failed_up(target: &Target, files: &[(&str, String)]) -> RunError {
+pub(super) async fn failed_up(target: &Target, files: &[(&str, String)]) -> RunError {
     let error = housemartin::runner!(target.client.clone(), target.source(files))
         .up(UpCommand::All)
         .await

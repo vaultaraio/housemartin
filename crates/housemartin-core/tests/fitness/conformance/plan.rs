@@ -1,10 +1,12 @@
 //! What a case in `plan/` holds: a command and the plan it gives. Also how the core's plan is
-//! compared with it.
+//! compared with it, and how the core's error becomes the error that a case expects.
 
 use std::num::NonZeroU64;
 
-use housemartin_core::{ClosingRow, DownCommand, Plan, PlannedMigration, UpCommand};
+use housemartin_core::{ClosingRow, DownCommand, Plan, PlanError, PlannedMigration, UpCommand};
 use serde::{Deserialize, Deserializer};
+
+use super::error::ExpectedError;
 
 /// The file `command.json` of a case: one key, which names the command.
 #[derive(Debug, Deserialize)]
@@ -147,4 +149,57 @@ pub(super) fn down_problems(plan: &Plan, expected: &ExpectedDownPlan) -> Vec<Str
         ));
     }
     problems
+}
+
+impl From<&PlanError> for ExpectedError {
+    fn from(error: &PlanError) -> Self {
+        let kind = error.kind().to_string();
+        match error.clone() {
+            PlanError::StatementWaitingForAPerson {
+                version,
+                section,
+                position,
+            } => Self::Statement {
+                kind,
+                version,
+                section: section.name().to_string(),
+                position,
+            },
+            PlanError::MigrationPartlyReverted { version }
+            | PlanError::MigrationPartlyApplied { version }
+            | PlanError::VersionNotInSource { version }
+            | PlanError::VersionNotApplied { version }
+            | PlanError::IrreversibleMigration { version } => Self::Version { kind, version },
+            PlanError::DownCountTooLarge { count, applied } => Self::Count {
+                kind,
+                count,
+                applied,
+            },
+            PlanError::AppliedMigrationChanged { version, file } => Self::VersionFile {
+                kind,
+                version,
+                file,
+            },
+            PlanError::AppliedMigrationMissing { version, name } => Self::VersionName {
+                kind,
+                version,
+                name,
+            },
+            PlanError::PendingBelowApplied {
+                version,
+                file,
+                highest_applied,
+            } => Self::BelowApplied {
+                kind,
+                version,
+                file,
+                highest_applied,
+            },
+            PlanError::DoneStatementChanged { version, position } => Self::VersionPosition {
+                kind,
+                version,
+                position,
+            },
+        }
+    }
 }

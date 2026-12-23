@@ -6,8 +6,8 @@ use clickhouse::sql::Identifier;
 use housemartin_core::{LedgerRow, RowKind};
 use serde::{Deserialize, Serialize};
 
-use super::Target;
 use super::error::{RunError, request_failed};
+use super::{Runner, Target};
 
 const CREATE_TABLE: &str = "CREATE TABLE IF NOT EXISTS ?.ledger (
     seq UInt64,
@@ -136,14 +136,30 @@ pub(super) struct NewRow {
 /// Writes the rows of one run. Each gets the next sequence number and is written once.
 pub(super) struct LedgerWriter<'a> {
     pub(super) target: Target<'a>,
-    pub(super) format: u16,
-    pub(super) build: &'a str,
-    pub(super) label: &'a str,
+    format: u16,
+    build: &'a str,
+    label: &'a str,
     /// The sequence number of the last row of the ledger, or 0 when it has none.
-    pub(super) last: u64,
+    last: u64,
 }
 
-impl LedgerWriter<'_> {
+impl<'a> LedgerWriter<'a> {
+    /// The writer of the run that read `rows` under the lock. Its first row takes the number after
+    /// the highest one read, or 1 when the ledger has no row.
+    pub(super) fn after(rows: &[LedgerRow], runner: &'a Runner) -> Self {
+        Self {
+            target: runner.target(),
+            format: runner.source.settings().format() as u16,
+            build: &runner.build,
+            label: &runner.label,
+            last: rows
+                .iter()
+                .map(|row| row.sequence_number)
+                .max()
+                .unwrap_or(0),
+        }
+    }
+
     /// A row of this run about a migration. The other columns hold the default of their type.
     pub(super) fn row(&self, kind: RowKind, version: u64, name: &str) -> NewRow {
         NewRow {

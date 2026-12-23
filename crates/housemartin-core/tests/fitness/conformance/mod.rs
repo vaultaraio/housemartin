@@ -5,7 +5,9 @@
 //! means one thing to the Rust code and another to a port, and a migration is read, refused or
 //! hashed differently on two machines without any crash to show it. The same holds for a ledger:
 //! the two would then disagree on what is applied. It holds for a plan above all: a wrong plan
-//! sends the wrong SQL to a database.
+//! sends the wrong SQL to a database. And for a resolve: a wrong result of the rule lets a person
+//! record a word for a statement that the format does not let them resolve, or shuts the way out
+//! of a failure.
 
 mod captures;
 mod case;
@@ -16,6 +18,7 @@ mod ledger;
 mod parse_check;
 mod plan;
 mod read;
+mod resolve;
 mod statements;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -32,6 +35,7 @@ use ledger::{ExpectedLedger, LedgerFile, state_problems};
 use parse_check::{ExpectedCut, StatementFile, cut_problems};
 use plan::{CommandFile, ExpectedDownPlan, ExpectedUpPlan, down_problems, up_problems};
 use read::{ExpectedSource, accepted_problems};
+use resolve::{ExpectedResolve, ResolveFile, resolve_problems};
 use statements::{ExpectedStatements, statements_problems};
 
 #[derive(Default)]
@@ -58,11 +62,12 @@ impl Run {
                             | "ledger"
                             | "plan"
                             | "parse-check"
+                            | "resolve"
                             | "captures"
                     ) {
                         self.fail(&Failure::new(
                             &entry.path,
-                            "only README.md and the folders read, checksum, statements, ledger, plan, parse-check and captures belong in conformance",
+                            "only README.md and the folders read, checksum, statements, ledger, plan, parse-check, resolve and captures belong in conformance",
                         ));
                     }
                 }
@@ -75,6 +80,7 @@ impl Run {
         self.check_cases_in(root, "ledger", Self::check_ledger_case);
         self.check_cases_in(root, "plan", Self::check_plan_case);
         self.check_cases_in(root, "parse-check", Self::check_parse_check_case);
+        self.check_cases_in(root, "resolve", Self::check_resolve_case);
     }
 
     /// Runs `check_case` on every case in the folder `name` and records what it finds wrong.
@@ -152,13 +158,7 @@ impl Run {
             folder,
             &["source/", "ledger.json", "command.json", "expected.json"],
         )?;
-        let rows = case.json::<LedgerFile>("ledger.json")?.into_rows();
-        let ledger = LedgerState::read(rows).map_err(|error| {
-            Failure::new(
-                folder,
-                format!("the ledger is refused with {}: {error}", error.kind()),
-            )
-        })?;
+        let ledger = accepted_ledger(&case, folder)?;
         match case.json("command.json")? {
             CommandFile::Up(arguments) => {
                 let expected: Expected<ExpectedUpPlan> = case.json("expected.json")?;
@@ -180,6 +180,15 @@ impl Run {
                 Ok(self.compare(result, &expected, down_problems))
             }
         }
+    }
+
+    fn check_resolve_case(&mut self, folder: &Path) -> Result<Vec<String>, Failure> {
+        let case = Case::open(folder, &["ledger.json", "command.json", "expected.json"])?;
+        let ledger = accepted_ledger(&case, folder)?;
+        let statement = case.json::<ResolveFile>("command.json")?.statement();
+        let expected: Expected<ExpectedResolve> = case.json("expected.json")?;
+        let result = statement.migration_in(&ledger);
+        Ok(self.compare(result, &expected, resolve_problems))
     }
 
     fn check_parse_check_case(&mut self, folder: &Path) -> Result<Vec<String>, Failure> {
@@ -259,6 +268,17 @@ impl Run {
             ));
         }
     }
+}
+
+/// The state of the ledger of a case whose ledger is always one that the core accepts.
+fn accepted_ledger(case: &Case, folder: &Path) -> Result<LedgerState, Failure> {
+    let rows = case.json::<LedgerFile>("ledger.json")?.into_rows();
+    LedgerState::read(rows).map_err(|error| {
+        Failure::new(
+            folder,
+            format!("the ledger is refused with {}: {error}", error.kind()),
+        )
+    })
 }
 
 /// A migration gives back the bytes of its file, whatever its checksum is made of.

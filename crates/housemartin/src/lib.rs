@@ -1,6 +1,7 @@
-//! Schema migrations for ClickHouse. This crate reads a source from a folder and carries out an `up`
-//! or a `down` on one server: it reads the files and talks to the server, and the rules for a source,
-//! a ledger and a plan come from the core, which it re-exports.
+//! Schema migrations for ClickHouse. This crate reads a source from a folder, carries out an `up`
+//! or a `down` on one server and records a person's resolve: it reads the files and talks to the
+//! server, and the rules for a source, a ledger, a plan and a resolve come from the core, which it
+//! re-exports.
 //!
 //! ```no_run
 //! use housemartin::UpCommand;
@@ -31,7 +32,7 @@ mod run;
 pub use clickhouse;
 pub use folder::{FolderError, read_folder};
 pub use housemartin_core::*;
-pub use run::{LockHolder, RequestError, RunError, Runner};
+pub use run::{LockHolder, RequestError, Resolution, RunError, Runner};
 
 /// `housemartin::runner!(client, source)` makes a [`Runner`] whose build names the calling
 /// program: the package name, a space and the package version of the crate that calls the macro,
