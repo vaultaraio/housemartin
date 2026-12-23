@@ -67,17 +67,24 @@ pub(super) enum CommandLineError {
     )]
     RuntimeNotStarted { error: io::Error },
     #[error(
-        "the command asks before it changes the target, and standard input is not a terminal, so no one can answer and nothing was changed; run the command from a terminal, or give `--yes` to go on with no question"
+        "the command asks before it changes the target, and standard input is not a terminal, so no one can answer and nothing was changed; run the command from a terminal, or give `{option}` to go on with no question"
     )]
-    ConfirmationNeeded,
+    ConfirmationNeeded { option: String },
     #[error(
-        "{}, so nothing was changed; to go on, run the command again and answer `yes`, or give `--yes` to go on with no question",
+        "{}, so nothing was changed; to go on, run the command again and answer `yes`, or give `{option}` to go on with no question",
         match .answer {
             Ok(answer) => format!("the answer `{answer}` is not `yes`"),
             Err(error) => format!("the answer could not be read ({error})"),
         }
     )]
-    NotConfirmed { answer: io::Result<String> },
+    NotConfirmed {
+        answer: io::Result<String>,
+        option: String,
+    },
+    #[error(
+        "`--since` names the time `{named}`, and the lock on the target is held since `{held}`, so it is not the lock that was named, and nothing was changed; if the run of that lock is alive, wait for it, and if it is dead, make sure that no run is alive, then give `--since \"{held}\"`"
+    )]
+    SinceDiffers { named: String, held: String },
 }
 
 impl CommandLineError {
@@ -98,8 +105,9 @@ impl CommandLineError {
             Self::NotATerminal => "not-a-terminal",
             Self::PasswordNotRead { .. } => "password-not-read",
             Self::RuntimeNotStarted { .. } => "runtime-not-started",
-            Self::ConfirmationNeeded => "confirmation-needed",
+            Self::ConfirmationNeeded { .. } => "confirmation-needed",
             Self::NotConfirmed { .. } => "not-confirmed",
+            Self::SinceDiffers { .. } => "since-differs",
         }
     }
 }

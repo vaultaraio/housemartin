@@ -68,6 +68,8 @@ pub(super) enum SharedCommand {
         about = "Record that a statement ran or did not run, after a person checked the target"
     )]
     Resolve(ResolveArguments),
+    #[command(about = "Clear the lock that a dead run left, after it shows the lock and asks")]
+    Unlock(UnlockArguments),
 }
 
 #[derive(Debug, Args)]
@@ -243,4 +245,22 @@ pub(super) struct ResolutionFlags {
         help = "Record that the statement did not run: the next up or down sends it again"
     )]
     pub(super) not_run: bool,
+}
+
+#[derive(Debug, Args)]
+pub(super) struct UnlockArguments {
+    #[arg(
+        long,
+        value_name = "TIME",
+        help = "Name the lock to clear by its time, as it is shown, and do not ask"
+    )]
+    pub(super) since: Option<String>,
+    #[arg(
+        long,
+        value_name = "TEXT",
+        help = "A text of your own for every row of this run in the ledger, stored as given"
+    )]
+    pub(super) label: Option<String>,
+    #[command(flatten)]
+    pub(super) server: ServerOptions,
 }

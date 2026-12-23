@@ -26,7 +26,7 @@ pub(super) fn down(
         return Ok(());
     }
     let action = format!("revert {}", counted(plan.migrations().len()));
-    command_line.confirm(&server, &action, arguments.yes)?;
+    command_line.confirm(&server, &action, "--yes", arguments.yes)?;
     // The run makes its own plan under the lock, so what it reverted can differ from the plan that
     // was shown.
     let reverted = wait_for(runner.down(command))??;
