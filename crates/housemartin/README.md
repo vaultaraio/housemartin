@@ -42,6 +42,50 @@ A statement that fails stops every later `up` and `down` on its target. A person
 
 A run that died can leave its lock, and every later run is then refused. A person makes sure that no run is alive and then clears the lock with `Runner::unlock`, which takes the four values that the error `locked` gives and records in the ledger that it cleared the lock.
 
+Tests that run side by side on one server each need a ledger of their own, because one ledger has one lock. `with_ledger_database` gives a runner the name of its ledger's database, in place of the one that the source's settings name. In the example each test also has a database of its own for its tables, and the migrations name their tables without a database, so that a table is made in the database of the test's client (checked with ClickHouse 27.1.1.785 and version 0.15.3 of `clickhouse` on 23 December 2026).
+
+```rust
+use housemartin::UpCommand;
+use housemartin::clickhouse::Client;
+
+/// Gives one test a database and a ledger of its own, and applies the migrations there.
+async fn migrated(test: &str) -> Result<Client, Box<dyn std::error::Error>> {
+    let server = Client::default().with_url("http://localhost:8123");
+    server
+        .query(&format!("CREATE DATABASE IF NOT EXISTS {test}"))
+        .execute()
+        .await?;
+    // A migration that names its tables without a database makes them in this one.
+    let client = server.with_database(test);
+    let source = housemartin::read_folder("migrations")?;
+    housemartin::runner!(client.clone(), source)
+        .with_ledger_database(format!("{test}_ledger"))?
+        .up(UpCommand::All)
+        .await?;
+    Ok(client)
+}
+
+#[tokio::test]
+async fn a_trade_is_stored() {
+    let client = migrated("a_trade_is_stored")
+        .await
+        .unwrap_or_else(|error| panic!("{error}"));
+    // The test works on its own tables through `client`.
+}
+
+#[tokio::test]
+async fn a_quote_is_stored() {
+    let client = migrated("a_quote_is_stored")
+        .await
+        .unwrap_or_else(|error| panic!("{error}"));
+    // The test works on its own tables through `client`.
+}
+```
+
+The name follows the rule of the setting `ledger_database`: the letters `A` to `Z` and `a` to `z`, digits and underscores, not empty, and no digit first. A ledger of its own is a lock of its own: two runs with different ledger databases are not kept apart, so give one only to runs that work on different data.
+
+The example leaves the two databases of each test on the server. So on the next run the `up` has nothing to do, and the tables still hold the rows of the run before. A test that must start empty drops its two databases first, or takes new names.
+
 The command line, `status` and clusters are not built yet.
 
 **Not released yet: the 0.0.0 release is a placeholder** that holds the name and has no functionality.

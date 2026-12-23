@@ -5,7 +5,7 @@ use std::num::NonZeroU64;
 
 use housemartin::{DownCommand, LedgerError, PlanError, RunError, Runner, UpCommand};
 
-use super::target::Target;
+use crate::target::Target;
 
 /// Applies one irreversible migration and returns the runner that did it.
 async fn applied_once(target: &Target) -> Runner {

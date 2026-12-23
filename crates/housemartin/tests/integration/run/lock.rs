@@ -3,7 +3,7 @@
 
 use housemartin::{RunError, UpCommand};
 
-use super::target::{LOCK_BY_HAND, Target, holder_by_hand, macro_build};
+use crate::target::{LOCK_BY_HAND, Target, holder_by_hand, macro_build};
 
 #[tokio::test]
 #[ignore = "needs a ClickHouse server"]

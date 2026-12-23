@@ -600,7 +600,11 @@ No request is sent twice and no row is written twice. There is no retry anywhere
 
 ### The ledger's database and table
 
-The ledger's database is the one that the setting `ledger_database` names. The runner first asks whether it exists:
+The ledger's database is the one that the setting `ledger_database` names, unless the caller of the runner gives another name for it ([record 0053](adr/0053-the-caller-of-the-runner-can-name-the-ledgers-database.md)). A name that the caller gives follows [the rule of the setting](#the-settings-file). The runner checks it when it is given, before any request is sent, and refuses a name that breaks the rule with `bad-ledger-database`. A run then uses the given name for everything that it names by the ledger's database: the database that it asks for and creates, the tables `ledger` and `lock`, the query id of a statement, and the database that an error holds.
+
+A ledger of its own is a lock of its own. Two runs with different ledger databases do not see each other's lock or each other's rows, so two such runs that change the same tables are not kept apart, and neither knows what the other applied. A run with another name than an earlier run on the same data finds an empty ledger, and its `up` would apply every migration again. So a caller gives a name only to runs that work on different data, such as tests that run side by side on one server.
+
+The runner first asks whether the ledger's database exists:
 
 ```sql
 SELECT count() FROM system.databases WHERE name = 'housemartin'
@@ -731,6 +735,7 @@ When the `started` row cannot be written, the statement is not sent. When the ou
 
 | Kind | When | The error holds |
 | --- | --- | --- |
+| `bad-ledger-database` | The name that the caller gave to the runner for the ledger's database breaks the rule of the setting. It comes when the name is given, before any run and before any request | the name as given |
 | `server-not-answering` | The first request failed, with or without an answer | the request's error |
 | `request-failed` | A request that the runner sends for itself failed: one on the ledger's database, the ledger or the lock | what the request was for, and its error |
 | `locked` | The table of the lock exists | the ledger's database, and `user`, `since`, `build` and `label` of the lock |
@@ -742,9 +747,9 @@ When the `started` row cannot be written, the statement is not sent. When the ou
 | `statement-failed` | A statement was sent and failed | version, name, section, position, query id, and the request's error |
 | `outcome-not-written` | The row of an outcome could not be written | version, name, section, position, query id, the statement's error if it failed, and the error of the write |
 
-The error of a request is an error code, read as above, and a text. The [kinds of a ledger, of a plan and of a resolve](#error-kinds) reach the caller unchanged, except that an unlock gives an error of the ledger inside `unlock-not-recorded`. A run of `resolve` can end with `server-not-answering`, `request-failed`, `locked` or `lock-not-released`. A run of `unlock` can end with `server-not-answering`, `request-failed`, `not-locked`, `lock-differs`, `unlock-not-recorded` or `lock-not-released`.
+The error of a request is an error code, read as above, and a text. The [kinds of a ledger, of a plan and of a resolve](#error-kinds) reach the caller unchanged, except that an unlock gives an error of the ledger inside `unlock-not-recorded`. A run of `resolve` can end with `server-not-answering`, `request-failed`, `locked` or `lock-not-released`. A run of `unlock` can end with `server-not-answering`, `request-failed`, `not-locked`, `lock-differs`, `unlock-not-recorded` or `lock-not-released`. The kind `bad-ledger-database` ends no run, because the caller gets it when it gives the name.
 
-The kinds of a run have no case in the conformance suite, because a case holds no server. Each implementation tests them against a real server.
+Apart from `bad-ledger-database`, the kinds of a run have no case in the conformance suite, because a case holds no server, and each implementation tests those against a real server. The rule behind `bad-ledger-database` has its cases with the settings, in `read/`, and the check of a name that a caller gives needs no server.
 
 ## Resolve
 
@@ -906,7 +911,7 @@ Each error has a stable kind name. A program that must tell errors apart uses th
 | `setting-wrong-type` | A setting has the wrong TOML type | `key`, `expected` (`integer`, `string` or `boolean`) |
 | `unsupported-format` | `format` is an integer other than 1 | `value` |
 | `unknown-numbering` | `numbering` is not `counter` or `timestamp` | `value` |
-| `bad-ledger-database` | `ledger_database` is not a valid name | `value` |
+| `bad-ledger-database` | `ledger_database`, or the name that a caller gave to the runner in place of it, is not a valid name | `value` |
 | `path-separator` | A file name has `/` or `\` in it | `file` |
 | `bad-settings-file-name` | A file name is `housemartin.toml` in other ASCII letter case | `file` |
 | `bad-file-name` | A name that ends in `.sql` has the wrong shape | `file` |

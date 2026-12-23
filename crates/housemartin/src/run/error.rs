@@ -1,5 +1,6 @@
-//! Why a run ended before its end. Each message says what happened and then what to do next, and
-//! ends with the server's text where there is one, because that text can be many lines long.
+//! Why a run ended before its end, or why a runner refused a name before any run. Each message
+//! says what happened and then what to do next, and ends with the server's text where there is one,
+//! because that text can be many lines long.
 
 use housemartin_core::{LedgerError, PlanError, ResolveError, Section};
 
@@ -47,7 +48,7 @@ pub struct LockHolder {
     pub label: String,
 }
 
-/// Why a run ended before its end.
+/// Why a run ended before its end, or why a runner refused a name before any run.
 ///
 /// The text of a message is for people and may change. [`RunError::kind`] is the error's stable
 /// name in the format.
@@ -58,6 +59,15 @@ pub struct LockHolder {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum RunError {
+    /// The name that was given to the runner for the ledger's database breaks the rule for it. No
+    /// request was sent.
+    #[error(
+        "the name \"{value}\" that was given to the runner for the ledger's database breaks the rule for it, so no request was sent; use only the letters A to Z and a to z, digits and underscores, at least one of them, and do not start with a digit"
+    )]
+    BadLedgerDatabase {
+        /// The name as it was given.
+        value: String,
+    },
     /// The first request of a run, which checks that the server answers, failed.
     #[error(
         "the check that the server answers failed, so nothing was changed; check the address, the credentials and the database of the client, and that the server runs: {error}"
@@ -215,10 +225,12 @@ const _: () = assert!(size_of::<RunError>() < 128);
 
 impl RunError {
     /// The error's stable kind name, such as `locked`. An error of the ledger, of the plan or of a
-    /// resolve has the kind that the core gives it.
+    /// resolve has the kind that the core gives it. A bad name of the ledger's database has the kind
+    /// that the core gives the same fault in the settings file.
     #[must_use]
     pub fn kind(&self) -> &'static str {
         match self {
+            Self::BadLedgerDatabase { .. } => "bad-ledger-database",
             Self::ServerNotAnswering { .. } => "server-not-answering",
             Self::RequestFailed { .. } => "request-failed",
             Self::Locked { .. } => "locked",

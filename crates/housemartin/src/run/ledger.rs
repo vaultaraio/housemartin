@@ -188,8 +188,8 @@ impl<'a> LedgerWriter<'a> {
     /// Writes one row and returns its sequence number.
     pub(super) async fn write(&mut self, mut row: NewRow) -> Result<u64, clickhouse::error::Error> {
         row.seq = self.last + 1;
-        // The name needs no escaping, because the settings allow only ASCII letters, digits and
-        // underscores in it.
+        // The name needs no escaping. It comes from the settings or from the caller of the runner,
+        // and one rule checks both: only ASCII letters, digits and underscores.
         let table = format!("`{}`.ledger", self.target.database);
         let mut insert = self
             .target

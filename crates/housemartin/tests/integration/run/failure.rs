@@ -3,7 +3,7 @@
 
 use housemartin::{PlanError, RunError, Section, UpCommand};
 
-use super::target::{StoredRow, Target, macro_build};
+use crate::target::{StoredRow, Target, macro_build};
 
 /// A statement that passes the parse check and fails when it runs, with code 60: it names a table
 /// that does not exist.

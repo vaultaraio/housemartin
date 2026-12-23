@@ -42,10 +42,23 @@ impl Settings {
         self.one_statement_per_migration
     }
 
-    /// The name of the database that holds the ledger.
+    /// The name that the source gives for the database that holds the ledger.
     #[must_use]
     pub fn ledger_database(&self) -> &str {
         &self.ledger_database
+    }
+
+    /// Whether `name` obeys the rule for the name of the ledger's database: ASCII letters, digits
+    /// and underscores, at least one of them, and no digit first. The setting
+    /// `ledger_database` is checked with this rule when the settings file is read. A caller that
+    /// takes the name from somewhere else checks it with this function.
+    #[must_use]
+    pub fn is_ledger_database_name(name: &str) -> bool {
+        let mut characters = name.chars();
+        characters
+            .next()
+            .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+            && characters.all(|rest| rest.is_ascii_alphanumeric() || rest == '_')
     }
 
     pub(crate) fn read(file: Option<&[u8]>) -> Result<Self, SourceError> {
@@ -197,7 +210,7 @@ impl SettingsFile {
         .unwrap_or(defaults.one_statement_per_migration);
         let ledger_database = match value_of(self.ledger_database, "ledger_database", "string")? {
             None => defaults.ledger_database,
-            Some(value) if is_database_name(&value) => value,
+            Some(value) if Settings::is_ledger_database_name(&value) => value,
             Some(value) => return Err(SourceError::BadLedgerDatabase { value }),
         };
         Ok(Settings {
@@ -219,12 +232,4 @@ fn value_of<T>(
         Some(Field::Valid(value)) => Ok(Some(value)),
         Some(Field::WrongType(_)) => Err(SourceError::SettingWrongType { key, expected }),
     }
-}
-
-fn is_database_name(name: &str) -> bool {
-    let mut characters = name.chars();
-    characters
-        .next()
-        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
-        && characters.all(|rest| rest.is_ascii_alphanumeric() || rest == '_')
 }

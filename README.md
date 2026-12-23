@@ -10,7 +10,7 @@ Schema migrations for ClickHouse, written in Rust: a library, a command-line too
 - **A ledger that records every statement.** ClickHouse schema changes are not transactional, so a migration can stop partway. housemartin records each statement, so it can say exactly where a run stopped and continue from there.
 - **Checksums.** An applied migration whose file was edited is refused, and so is one whose file is gone while the source holds a later one.
 - **Strict order.** A gap in the versions is refused, unless the source uses timestamp numbering. A migration below one already applied is refused.
-- **A lock.** Two runs cannot migrate one target at the same time.
+- **A lock.** Two runs that share a ledger cannot migrate one target at the same time.
 - **Single servers and clusters.** Both the Replicated database engine and `ON CLUSTER`.
 - **Errors at compile time** when a Rust program builds its migrations in.
 - **One command set**, as a standalone tool and inside your own program: `new`, `up`, `down`, `status`, `history`, `check` and more.
@@ -91,6 +91,50 @@ let holder = LockHolder {
 };
 runner.unlock(&holder).await?;
 ```
+
+Tests that run side by side on one server each need a ledger of their own, because one ledger has one lock. `with_ledger_database` gives a runner the name of its ledger's database, in place of the one that the source's settings name. In the example each test also has a database of its own for its tables, and the migrations name their tables without a database, so that a table is made in the database of the test's client (checked with ClickHouse 27.1.1.785 and version 0.15.3 of `clickhouse` on 23 December 2026). The sample migration above is different: it names the database `market`, so with that file two tests would work on the same tables.
+
+```rust
+use housemartin::UpCommand;
+use housemartin::clickhouse::Client;
+
+/// Gives one test a database and a ledger of its own, and applies the migrations there.
+async fn migrated(test: &str) -> Result<Client, Box<dyn std::error::Error>> {
+    let server = Client::default().with_url("http://localhost:8123");
+    server
+        .query(&format!("CREATE DATABASE IF NOT EXISTS {test}"))
+        .execute()
+        .await?;
+    // A migration that names its tables without a database makes them in this one.
+    let client = server.with_database(test);
+    let source = housemartin::read_folder("migrations")?;
+    housemartin::runner!(client.clone(), source)
+        .with_ledger_database(format!("{test}_ledger"))?
+        .up(UpCommand::All)
+        .await?;
+    Ok(client)
+}
+
+#[tokio::test]
+async fn a_trade_is_stored() {
+    let client = migrated("a_trade_is_stored")
+        .await
+        .unwrap_or_else(|error| panic!("{error}"));
+    // The test works on its own tables through `client`.
+}
+
+#[tokio::test]
+async fn a_quote_is_stored() {
+    let client = migrated("a_quote_is_stored")
+        .await
+        .unwrap_or_else(|error| panic!("{error}"));
+    // The test works on its own tables through `client`.
+}
+```
+
+The name follows the rule of the setting `ledger_database`: the letters `A` to `Z` and `a` to `z`, digits and underscores, not empty, and no digit first. A ledger of its own is a lock of its own: two runs with different ledger databases are not kept apart, so give one only to runs that work on different data.
+
+The example leaves the two databases of each test on the server. So on the next run the `up` has nothing to do, and the tables still hold the rows of the run before. A test that must start empty drops its two databases first, or takes new names.
 
 The project's crates are on crates.io as `housemartin`, `housemartin-core`, `housemartin-macros` and `housemartin-cli`. Each is at version 0.0.0 there, a placeholder with no functionality. The install steps go here when the first version is released.
 
