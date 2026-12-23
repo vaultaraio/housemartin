@@ -34,6 +34,7 @@ impl From<clickhouse::error::Error> for RequestError {
 }
 
 /// Who holds the lock: what the comment of the lock's table says.
+/// [`Runner::unlock`](crate::Runner::unlock) takes it to name the lock that it clears.
 #[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct LockHolder {
     /// The database user of the run that took the lock.
@@ -73,8 +74,8 @@ pub enum RunError {
     },
     /// Another run holds the lock of the target.
     #[error(
-        "another run holds the lock: user `{}`, since {} UTC, build `{}`, label `{}`; nothing was changed; if that run is alive, wait for it, and if it is dead, make sure that no run is alive, then drop the table of the lock by hand: DROP TABLE `{database}`.`lock`",
-        .holder.user, .holder.since, .holder.build, .holder.label
+        "another run holds the lock in the ledger's database `{database}`: {}; nothing was changed; if that run is alive, wait for it, and if it is dead, make sure that no run is alive, then clear the lock with `unlock`, which takes these four values",
+        four_values(.holder)
     )]
     Locked {
         /// The ledger's database, which holds the table of the lock.
@@ -82,13 +83,49 @@ pub enum RunError {
         /// What the table of the lock says about its run.
         holder: LockHolder,
     },
+    /// An unlock found no lock on the target. A server also shows none to a database user with no
+    /// right on the ledger's database.
+    #[error(
+        "there is no lock to clear that this runner can see in the ledger's database `{database}`, so nothing was changed; no unlock is needed, unless a run was refused with `locked`: then check that this runner has the server, the ledger's database and the database user of that run"
+    )]
+    NotLocked {
+        /// The ledger's database, where the unlock looked for the lock.
+        database: String,
+    },
+    /// The lock of the target is not the one that an unlock named.
+    #[error(
+        "the lock in the ledger's database `{database}` is not the one that was named, so it was not cleared and nothing was changed; it says {}; if that run is alive, wait for it, and if it is dead, make sure that no run is alive, then call `unlock` with these four values",
+        four_values(.holder)
+    )]
+    LockDiffers {
+        /// The ledger's database, which holds the table of the lock.
+        database: String,
+        /// What the lock on the server says about its run.
+        holder: LockHolder,
+    },
+    /// An unlock cleared the lock that was named, and then a step of it failed.
+    #[error(
+        "the lock that was named is cleared ({}), but the unlock then failed, and the ledger may hold no row `unlocked` for it; do not unlock it again, because a second unlock would not find that lock, and that lock no longer stops an `up` or a `down`; the failure: {}",
+        four_values(.holder), failure_text(.error)
+    )]
+    UnlockNotRecorded {
+        /// The ledger's database.
+        database: String,
+        /// What the cleared lock said about its run.
+        holder: LockHolder,
+        /// The failure of the step.
+        error: Box<RunError>,
+    },
     /// The run did its work and then could not release the lock.
     #[error(
-        "the run did its work, but the lock could not be released; make sure that no run is alive, then drop the table of the lock by hand: DROP TABLE `{database}`.`lock`; the server's answer: {error}"
+        "the run did its work, but its lock in the ledger's database `{database}` ({}) could not be released; make sure that no run is alive, then clear it with `unlock`, which takes these four values; the server's answer: {error}",
+        four_values(.holder)
     )]
     LockNotReleased {
         /// The ledger's database, which holds the table of the lock.
         database: String,
+        /// What this run wrote in the lock about itself.
+        holder: LockHolder,
         /// What the request gave.
         error: RequestError,
     },
@@ -172,6 +209,9 @@ impl RunError {
             Self::ServerNotAnswering { .. } => "server-not-answering",
             Self::RequestFailed { .. } => "request-failed",
             Self::Locked { .. } => "locked",
+            Self::NotLocked { .. } => "not-locked",
+            Self::LockDiffers { .. } => "lock-differs",
+            Self::UnlockNotRecorded { .. } => "unlock-not-recorded",
             Self::LockNotReleased { .. } => "lock-not-released",
             Self::Ledger(error) => error.kind(),
             Self::Plan(error) => error.kind(),
@@ -190,6 +230,26 @@ pub(super) fn request_failed(
     move |error| RunError::RequestFailed {
         purpose,
         error: error.into(),
+    }
+}
+
+/// The four values of a holder, as every message writes them.
+fn four_values(holder: &LockHolder) -> String {
+    let LockHolder {
+        user,
+        since,
+        build,
+        label,
+    } = holder;
+    format!("user `{user}`, since {since} UTC, build `{build}`, label `{label}`")
+}
+
+/// A failure inside another message. A failed request is told without its own advice to run the
+/// command again, which would be wrong there.
+fn failure_text(failure: &RunError) -> String {
+    match failure {
+        RunError::RequestFailed { purpose, error } => format!("could not {purpose}: {error}"),
+        other => other.to_string(),
     }
 }
 

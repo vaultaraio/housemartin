@@ -5,8 +5,7 @@ use std::num::NonZeroU64;
 
 use housemartin::{DownCommand, Resolution, RunError, Section, StatementToResolve, UpCommand};
 
-use super::resolve::{row, rows_after, up};
-use super::target::Target;
+use super::target::{Target, row};
 
 /// Runs an up that must stop at the parse check, and checks that it left nothing behind.
 async fn refused_up(target: &Target, files: &[(&str, String)]) -> RunError {
@@ -92,7 +91,7 @@ async fn a_down_that_the_server_cannot_parse_is_never_stored() {
 #[ignore = "needs a ClickHouse server"]
 async fn a_stored_down_statement_that_the_server_cannot_parse_can_be_resolved_as_ran() {
     let target = Target::new().await;
-    up(&target, &[]).await;
+    target.up(&[]).await;
     // An up never stores a down that the server cannot parse, so the test writes the row itself.
     target
         .execute(&format!(
@@ -146,7 +145,7 @@ async fn a_stored_down_statement_that_the_server_cannot_parse_can_be_resolved_as
         .expect("the down succeeds");
 
     assert_eq!(
-        rows_after(&target, 1).await,
+        target.rows_after(1).await,
         [
             row(2, "resolved", 2, ""),
             row(3, "started", 1, "SELECT 1"),

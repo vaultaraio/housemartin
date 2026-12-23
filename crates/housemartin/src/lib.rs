@@ -1,7 +1,7 @@
 //! Schema migrations for ClickHouse. This crate reads a source from a folder, carries out an `up`
-//! or a `down` on one server and records a person's resolve: it reads the files and talks to the
-//! server, and the rules for a source, a ledger, a plan and a resolve come from the core, which it
-//! re-exports.
+//! or a `down` on one server, records a person's resolve and clears a stale lock: it reads the
+//! files and talks to the server, and the rules for a source, a ledger, a plan and a resolve come
+//! from the core, which it re-exports.
 //!
 //! ```no_run
 //! use housemartin::UpCommand;

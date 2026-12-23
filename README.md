@@ -2,7 +2,7 @@
 
 Schema migrations for ClickHouse, written in Rust: a library, a command-line tool, and a written format that other languages can implement.
 
-> **Status: early development.** What works now, with the code of this repository: reading the migrations from a folder, an `up` and a `down` on one server, and a `resolve` of a statement, called from Rust. What does not work yet: the command line, `unlock` and clusters. Nothing is released: each 0.0.0 release on crates.io is a placeholder that holds a name.
+> **Status: early development.** What works now, with the code of this repository: reading the migrations from a folder, an `up`, a `down`, a `resolve` of a statement and an `unlock` of a stale lock on one server, called from Rust. What does not work yet: the command line, `status` and clusters. Nothing is released: each 0.0.0 release on crates.io is a placeholder that holds a name.
 
 ## What it is being built to do
 
@@ -61,6 +61,21 @@ runner.resolve(statement, Resolution::NotRun).await?;
 
 After `Resolution::NotRun` the next `up` sends the statement again, and after `Resolution::Ran` it goes on after it.
 
+A run whose process was killed leaves its lock, and every later run is refused with `locked`. The error gives four values that name the lock. **Make sure first that no run is alive**: `unlock` cannot check it, and clearing the lock of a live run can leave a ledger that every later run refuses. A program must not call it by itself. Then give the four values to `unlock`, which clears the lock and records in the ledger that it did:
+
+```rust
+use housemartin::LockHolder;
+
+// The four values of the error `locked`. A person made sure that no run is alive.
+let holder = LockHolder {
+    user: "default".into(),
+    since: "2026-12-22 19:23:22.153".into(),
+    build: "myapp 1.4.2".into(),
+    label: String::new(),
+};
+runner.unlock(&holder).await?;
+```
+
 The project's crates are on crates.io as `housemartin`, `housemartin-core`, `housemartin-macros` and `housemartin-cli`. Each is at version 0.0.0 there, a placeholder with no functionality. The install steps go here when the first version is released.
 
 Two names are worth knowing now, because they differ:
@@ -92,7 +107,7 @@ CI runs `just ci` on every pull request. That adds a secret scan of the history,
 | `CONTEXT.md` | The words the project uses, with one meaning each |
 | `justfile` | The everyday commands |
 
-`housemartin-core` reads a source and its settings, and gives each migration its checksum, the statements of its up and either the statements of its down or the mark that it is irreversible. It also reads the rows of a ledger, given to it as data, and works out the state of each statement and migration. From a source, that state and a command, it makes the plan of an up or of a down: the statements to send, in order, and the row that closes each migration, or one error. It also says whether a person may resolve a statement of a ledger. `housemartin` reads the files of a source from a folder, and carries such a plan out on one server: it creates the ledger, holds a lock, has the server parse every statement first, and records each statement as it sends it. It also records a person's resolve of a statement. `housemartin-macros` and `housemartin-cli` are placeholders today.
+`housemartin-core` reads a source and its settings, and gives each migration its checksum, the statements of its up and either the statements of its down or the mark that it is irreversible. It also reads the rows of a ledger, given to it as data, and works out the state of each statement and migration. From a source, that state and a command, it makes the plan of an up or of a down: the statements to send, in order, and the row that closes each migration, or one error. It also says whether a person may resolve a statement of a ledger. `housemartin` reads the files of a source from a folder, and carries such a plan out on one server: it creates the ledger, holds a lock, has the server parse every statement first, and records each statement as it sends it. It also records a person's resolve of a statement and clears a stale lock. `housemartin-macros` and `housemartin-cli` are placeholders today.
 
 ## Design
 

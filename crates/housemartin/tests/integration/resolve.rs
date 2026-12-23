@@ -4,12 +4,11 @@
 use std::num::NonZeroU64;
 
 use housemartin::{
-    DownCommand, LockHolder, Resolution, ResolveError, RunError, Runner, Section,
-    StatementToResolve, UpCommand,
+    DownCommand, Resolution, ResolveError, RunError, Runner, Section, StatementToResolve,
 };
 
 use super::failure::{failed_up, into_a_missing_table, one_table, refuse_rows_of_kind};
-use super::target::{StoredRow, Target, macro_build};
+use super::target::{LOCK_BY_HAND, StoredRow, Target, holder_by_hand, macro_build, row};
 
 /// The table that a failed statement names, as a person would create it.
 async fn create_the_missing_table(target: &Target) {
@@ -19,28 +18,6 @@ async fn create_the_missing_table(target: &Target) {
             target.data
         ))
         .await;
-}
-
-pub(super) async fn up(target: &Target, files: &[(&str, String)]) {
-    housemartin::runner!(target.client.clone(), target.source(files))
-        .up(UpCommand::All)
-        .await
-        .unwrap_or_else(|error| panic!("the up fails: {error}"));
-}
-
-/// Sequence number, kind, position and text of the rows after the first `skipped` ones.
-pub(super) async fn rows_after(target: &Target, skipped: usize) -> Vec<(u64, String, u32, String)> {
-    target
-        .rows()
-        .await
-        .into_iter()
-        .skip(skipped)
-        .map(|row| (row.seq, row.kind, row.position, row.text))
-        .collect()
-}
-
-pub(super) fn row(seq: u64, kind: &str, position: u32, text: &str) -> (u64, String, u32, String) {
-    (seq, kind.into(), position, text.into())
 }
 
 #[tokio::test]
@@ -97,10 +74,10 @@ async fn a_failed_statement_resolved_as_not_run_is_sent_again_by_the_next_up() {
     assert!(!target.has_lock().await);
 
     create_the_missing_table(&target).await;
-    up(&target, &files).await;
+    target.up(&files).await;
 
     assert_eq!(
-        rows_after(&target, 5).await,
+        target.rows_after(5).await,
         [
             row(6, "started", 2, &fails),
             row(7, "finished", 2, ""),
@@ -153,10 +130,10 @@ async fn a_failed_statement_resolved_as_ran_is_left_out_by_the_next_up() {
         }]
     );
 
-    up(&target, &files).await;
+    target.up(&files).await;
 
     assert_eq!(
-        rows_after(&target, 5).await,
+        target.rows_after(5).await,
         [
             row(6, "started", 3, &after),
             row(7, "finished", 3, ""),
@@ -197,10 +174,10 @@ async fn a_finished_statement_resolved_as_not_run_is_sent_again_by_the_next_up()
             .expect("the statement can be resolved");
     }
     create_the_missing_table(&target).await;
-    up(&target, &files).await;
+    target.up(&files).await;
 
     assert_eq!(
-        rows_after(&target, 6).await,
+        target.rows_after(6).await,
         [
             row(7, "started", 1, &create),
             row(8, "finished", 1, ""),
@@ -227,7 +204,7 @@ async fn a_stored_down_statement_resolved_as_ran_is_left_out_by_the_next_down() 
             create("b")
         ),
     )];
-    up(&target, &files).await;
+    target.up(&files).await;
     target.execute(&format!("DROP TABLE {data}.a")).await;
     // The source no longer holds the migration, so the name comes from the ledger.
     let runner = housemartin::runner!(target.client.clone(), target.source(&[]));
@@ -263,7 +240,7 @@ async fn a_stored_down_statement_resolved_as_ran_is_left_out_by_the_next_down() 
         .expect("the down succeeds");
 
     assert_eq!(
-        rows_after(&target, 6).await,
+        target.rows_after(6).await,
         [
             row(7, "started", 2, &format!("DROP TABLE {data}.b")),
             row(8, "finished", 2, ""),
@@ -309,14 +286,8 @@ async fn a_resolve_that_the_core_refuses_writes_no_row_and_releases_the_lock() {
 async fn a_resolve_on_a_locked_target_is_refused_and_changes_nothing() {
     let target = Target::new().await;
     let ledger = &target.ledger;
-    // The lock of another run, taken by hand.
-    let comment = r#"{"user":"someone","since":"2026-01-02 03:04:05.006","build":"another 1.0","label":"by hand"}"#;
-    target.execute(&format!("CREATE DATABASE {ledger}")).await;
-    target
-        .execute(&format!(
-            "CREATE TABLE {ledger}.lock (held UInt8) ENGINE = Null COMMENT '{comment}'"
-        ))
-        .await;
+    // The lock of another run.
+    target.lock_by_hand(LOCK_BY_HAND).await;
 
     let error = housemartin::runner!(target.client.clone(), target.source(&[]))
         .resolve(
@@ -335,21 +306,11 @@ async fn a_resolve_on_a_locked_target_is_refused_and_changes_nothing() {
         error,
         RunError::Locked {
             database: ledger.clone(),
-            holder: LockHolder {
-                user: "someone".into(),
-                since: "2026-01-02 03:04:05.006".into(),
-                build: "another 1.0".into(),
-                label: "by hand".into(),
-            },
+            holder: holder_by_hand(),
         }
     );
     assert!(!target.has_table(ledger, "ledger").await);
-    let kept: String = target
-        .value(&format!(
-            "SELECT comment FROM system.tables WHERE database = '{ledger}' AND name = 'lock'"
-        ))
-        .await;
-    assert_eq!(kept, comment);
+    assert_eq!(target.lock_comment().await, LOCK_BY_HAND);
 }
 
 #[tokio::test]

@@ -2,9 +2,9 @@
 
 Format version 1, a draft that may change until the first release.
 
-This document says what a source is and how an implementation reads it, what the ledger holds and how it is read, what an `up` or a `down` sends, how a run carries that out on a server, and how a person resolves a statement. A source is the set of migrations and the settings that the tool is given. The ledger is the table in the target where the tool records what it did. Every implementation, in Rust or in another language, follows these rules, and the cases in [the conformance suite](../conformance/README.md) check them. A change to a rule changes this document and its cases in the same pull request.
+This document says what a source is and how an implementation reads it, what the ledger holds and how it is read, what an `up` or a `down` sends, how a run carries that out on a server, how a person resolves a statement, and how a person clears a stale lock. A source is the set of migrations and the settings that the tool is given. The ledger is the table in the target where the tool records what it did. Every implementation, in Rust or in another language, follows these rules, and the cases in [the conformance suite](../conformance/README.md) check them. A change to a rule changes this document and its cases in the same pull request.
 
-This version covers reading a source and its settings, the text, the checksum, the sections and the statements of each migration, the [session statements](#session-statements) that are refused, reading the rows of [the ledger](#the-ledger), [the plan](#the-plan) of an `up` and of a `down`, [a run](#a-run) on one server and [a resolve](#resolve). The command line is not built yet, and neither are `unlock` and a run on a cluster.
+This version covers reading a source and its settings, the text, the checksum, the sections and the statements of each migration, the [session statements](#session-statements) that are refused, reading the rows of [the ledger](#the-ledger), [the plan](#the-plan) of an `up` and of a `down`, [a run](#a-run) on one server, [a resolve](#resolve) and [an unlock](#unlock). Not built yet: the command line, `status` and a run on a cluster.
 
 ## What an implementation is given
 
@@ -578,7 +578,7 @@ The ledger holds the four rows of [the example of a ledger](#the-state-of-a-ledg
 
 ## A run
 
-A *run* is one use of `up`, of `down` or of `resolve`, on one server. This part covers a run of `up` or of `down`, and the part [Resolve](#resolve) says what a run of `resolve` does. The facts about a server in this part were checked against ClickHouse 27.1.1.785 on 22 December 2026.
+A *run* is one use of `up`, of `down`, of `resolve` or of `unlock`, on one server. This part covers a run of `up` or of `down`, the part [Resolve](#resolve) says what a run of `resolve` does, and the part [Unlock](#unlock) what a run of `unlock` does. The facts about a server in this part were checked against ClickHouse 27.1.1.785 on 22 December 2026.
 
 ### The steps of a run
 
@@ -637,7 +637,7 @@ ORDER BY seq
 
 The name of the database is always in backticks, or bound by the client, because a word such as `table` is a valid name for the setting.
 
-On a ledger's database that already existed, these rights were checked to be enough for every request that a run sends for itself: `CREATE TABLE`, `DROP TABLE`, `SELECT` and `INSERT` on that database, `TABLE ENGINE ON MergeTree` and `TABLE ENGINE ON Null`. They were not removed one by one, so they may not be the smallest set. The statements of the migrations need rights of their own.
+On a ledger's database that already existed, these rights were checked to be enough for every request that a run sends for itself: `CREATE TABLE`, `DROP TABLE`, `SELECT` and `INSERT` on that database, `TABLE ENGINE ON MergeTree` and `TABLE ENGINE ON Null`. They were not removed one by one, so they may not be the smallest set. A user with only these rights also replaced the table of the lock, as [an unlock](#the-takeover) does, and read its comment from `system.tables` (checked on ClickHouse 27.1.1.785 on 23 December 2026). The statements of the migrations need rights of their own.
 
 ### The lock
 
@@ -659,11 +659,7 @@ The comment says who holds the lock. It is one JSON object with exactly the keys
 
 When the `CREATE TABLE` fails, the runner reads the comment of the table `lock` from `system.tables`. If there is such a table, the run ends with `locked`, and its error holds the four values. Each is empty when the comment is not that JSON object, which no run of this tool writes. If there is no such table, or it cannot be read, the run ends with `request-failed` and the server's answer to the `CREATE TABLE`.
 
-A run releases the lock with `DROP TABLE`. Until `unlock` is built, a person who finds the lock of a dead run makes sure that no run is alive and then drops the table by hand:
-
-```sql
-DROP TABLE `housemartin`.`lock`
-```
+A run releases the lock with `DROP TABLE`. A lock never expires by time ([record 0016](adr/0016-the-lock-is-a-table.md)): a person clears the lock of a dead run with [`unlock`](#unlock).
 
 ### What is read and written
 
@@ -687,6 +683,7 @@ Every row that a run writes holds `seq`, `kind`, `format`, `build` and `label`. 
 | `applied` | `version`, `name`, `checksum`, `down` |
 | `reverted` | `version`, `name` |
 | `resolved` | `version`, `name`, `section`, `position`, `ran` |
+| `unlocked` | `message` |
 
 `name` is the name of the migration as the plan holds it. On a `resolved` row it is the name as the state of the ledger holds it.
 
@@ -737,12 +734,15 @@ When the `started` row cannot be written, the statement is not sent. When the ou
 | `server-not-answering` | The first request failed, with or without an answer | the request's error |
 | `request-failed` | A request that the runner sends for itself failed: one on the ledger's database, the ledger or the lock | what the request was for, and its error |
 | `locked` | The table of the lock exists | the ledger's database, and `user`, `since`, `build` and `label` of the lock |
-| `lock-not-released` | The run succeeded, and then the lock could not be released | the ledger's database, and the request's error |
+| `lock-not-released` | The run succeeded, and then the lock could not be released | the ledger's database, `user`, `since`, `build` and `label` of the run's own lock, and the request's error |
+| `not-locked` | An unlock found no table of a lock that its user can see | the ledger's database |
+| `lock-differs` | The lock is not the one that an unlock named | the ledger's database, and `user`, `since`, `build` and `label` of the lock |
+| `unlock-not-recorded` | A step of an unlock failed after the takeover | the ledger's database, `user`, `since`, `build` and `label` of the cleared lock, and the error of the step |
 | `statement-not-parsed` | A statement failed the parse check | version, name, section, position, and the answers |
 | `statement-failed` | A statement was sent and failed | version, name, section, position, query id, and the request's error |
 | `outcome-not-written` | The row of an outcome could not be written | version, name, section, position, query id, the statement's error if it failed, and the error of the write |
 
-The error of a request is an error code, read as above, and a text. The [kinds of a ledger, of a plan and of a resolve](#error-kinds) reach the caller unchanged. A run of `resolve` can end with `server-not-answering`, `request-failed`, `locked` or `lock-not-released`.
+The error of a request is an error code, read as above, and a text. The [kinds of a ledger, of a plan and of a resolve](#error-kinds) reach the caller unchanged, except that an unlock gives an error of the ledger inside `unlock-not-recorded`. A run of `resolve` can end with `server-not-answering`, `request-failed`, `locked` or `lock-not-released`. A run of `unlock` can end with `server-not-answering`, `request-failed`, `not-locked`, `lock-differs`, `unlock-not-recorded` or `lock-not-released`.
 
 The kinds of a run have no case in the conformance suite, because a case holds no server. Each implementation tests them against a real server.
 
@@ -807,6 +807,79 @@ Every other column holds the default of its type. The server fills in `at` and `
 ### After a resolve
 
 The next `up` or `down` reads the row as the latest one of its statement ([the state of a ledger](#the-state-of-a-ledger)). A statement resolved as ran is done, and [the plan](#the-plan) leaves it out. A statement resolved as not run is to send again. The [example of a ledger](#the-state-of-a-ledger) and [of a plan](#an-example-of-a-plan) show the second case, with a fifth row. When a statement of the stored down of an applied migration is resolved as ran, the migration is partly reverted, so an `up` is refused with `migration-partly-reverted` until a `down` finishes it.
+
+## Unlock
+
+A run that does not live to release the lock, because its process ends or the caller drops it, leaves the lock, and every later run is refused with `locked`. An *unlock* clears such a lock on a person's word and records that it did ([record 0016](adr/0016-the-lock-is-a-table.md), [record 0040](adr/0040-the-ledger-also-records-what-was-done-to-the-target.md)).
+
+**A person makes sure first that no run is alive.** An unlock cannot check it, so a program never runs one by itself after `locked`. When the run of the lock is alive after all, two runs can write to the ledger at once. Both may write the same sequence number, and the next reader refuses the ledger with `duplicate-sequence-number` ([record 0038](adr/0038-the-rows-of-the-ledger-are-numbered-in-sequence.md)).
+
+### Naming the lock
+
+An implementation is given the four values of the lock to clear: `user`, `since`, `build` and `label`, as the errors `locked`, `lock-differs` and `lock-not-released` give them. It clears the lock only when the comment of [the lock](#the-lock) holds these four strings, each the same as the one given. So a lock that a newer run took since the error is not cleared by mistake. A comment that is not the JSON object reads as four empty values.
+
+### The steps of an unlock
+
+1. Check that the server answers, with `SELECT 1`.
+2. Read what the lock says:
+
+   ```sql
+   SELECT comment FROM system.tables WHERE database = 'housemartin' AND name = 'lock'
+   ```
+
+3. With no such table, end with `not-locked`. Nothing is created, not even the ledger's database.
+4. When the four values differ from those that were given, end with `lock-differs`. Nothing is changed.
+5. [Take the lock over](#the-takeover), with a comment that holds the four values of this run. The run now holds the lock.
+6. Create the table `ledger` if it is missing.
+7. [Read the whole ledger](#what-is-read-and-written) and [check it](#the-checks-of-a-ledger).
+8. Write [one row](#the-row-of-an-unlock) `unlocked` with the next sequence number.
+9. Release the lock.
+
+No statement of a migration is sent, and there is no parse check. The source is used for its settings only.
+
+A server shows no table `lock` to a user with no right on the ledger's database, so an unlock by such a user ends with `not-locked` although the lock is there. With `SELECT` on that database the user reads the comment (both checked on ClickHouse 27.1.1.785 on 23 December 2026).
+
+### The takeover
+
+The takeover is one statement:
+
+```sql
+REPLACE TABLE `housemartin`.lock (held UInt8) ENGINE = Null COMMENT '...'
+```
+
+These facts were checked against ClickHouse 27.1.1.785 on 23 December 2026, on a server with its default configuration:
+
+- `CREATE DATABASE IF NOT EXISTS` made a database of the engine `Atomic`. In it, with a table `lock` there, the statement succeeded, and `system.tables` then showed the new comment and another `uuid`: it is a new table.
+- With no table `lock`, the statement answered with code 60 and created nothing. So an unlock never takes a lock where there is none, and this is why it sends `REPLACE TABLE` and not `CREATE OR REPLACE TABLE`, which creates the table when there is none.
+- No request found the target without a lock during a takeover. While one connection sent 300 of these statements one after another, four others sent `CREATE TABLE` for the lock in a loop, and all 911 requests were refused with code 57. A sixth connection read `system.tables` 304 times and found the table `lock` each time.
+- In a database of the engine `Memory`, the statement answered with code 80 and left the lock as it was.
+
+**Known limit.** Between step 2 and step 5 nothing holds the lock for the unlock. When the named lock is released in that time and a new run takes the lock, or two people clear the same stale lock at once, the takeover replaces the lock of a live run, with the result that the warning above describes. And when the server carries out the takeover and its answer is lost, the unlock ends with `request-failed`, although the named lock is gone: the lock of the unlock stays, no row is written, and the next run reports `locked` with the four values of the unlock.
+
+### The row of an unlock
+
+| Column | Holds |
+| --- | --- |
+| `seq` | the next sequence number |
+| `kind` | `unlocked` |
+| `format` | the format version of the source's settings |
+| `version` | 0, because the row is about the target ([record 0040](adr/0040-the-ledger-also-records-what-was-done-to-the-target.md)) |
+| `message` | what the cleared lock said: the comment of its table, as it was read |
+| `build`, `label` | [those of the run](#what-is-read-and-written) that clears the lock |
+
+Every other column holds the default of its type. The server fills in `at` and `user`.
+
+### When a step of an unlock fails
+
+A failure in steps 1 to 4 changes nothing. A failure of the takeover is `request-failed`, and the known limit above says what it can leave.
+
+A failure in steps 6 to 8 ends the unlock with `unlock-not-recorded`, which holds that failure. The run releases its own lock. The lock that was named is gone, and the row may be missing. A second unlock would not find that lock, and it no longer stops an `up` or a `down`. When the release fails too, the error is still the first one, the lock of the unlock stays, and the next run reports `locked` with its four values.
+
+When the row is written and only the release fails, the error is `lock-not-released`.
+
+### After an unlock
+
+The lock no longer stops an `up` or a `down`. The row [changes no migration](#the-state-of-a-ledger), so a statement that was waiting for a person when the run died still waits, and no `up` or `down` runs until a person [resolves](#resolve) it.
 
 ## Order of checks of a source
 

@@ -3,7 +3,7 @@
 
 use clickhouse::Row;
 use clickhouse::sql::Identifier;
-use housemartin_core::{LedgerRow, RowKind};
+use housemartin_core::{LedgerRow, LedgerState, RowKind};
 use serde::{Deserialize, Serialize};
 
 use super::error::{RunError, request_failed};
@@ -55,7 +55,7 @@ pub(super) async fn create_database(target: Target<'_>) -> Result<(), RunError> 
     Ok(())
 }
 
-pub(super) async fn create_table(target: Target<'_>) -> Result<(), RunError> {
+async fn create_table(target: Target<'_>) -> Result<(), RunError> {
     target
         .client
         .query(CREATE_TABLE)
@@ -83,7 +83,7 @@ struct StoredRow {
 }
 
 /// Reads the whole ledger, in no order: the core sorts the rows.
-pub(super) async fn read(target: Target<'_>) -> Result<Vec<LedgerRow>, RunError> {
+async fn read(target: Target<'_>) -> Result<Vec<LedgerRow>, RunError> {
     let rows: Vec<StoredRow> = target
         .client
         .query(
@@ -144,9 +144,20 @@ pub(super) struct LedgerWriter<'a> {
 }
 
 impl<'a> LedgerWriter<'a> {
+    /// Creates the table if it is missing, reads the whole ledger and has the core check it. Only
+    /// the run that holds the lock may call it.
+    pub(super) async fn open(runner: &'a Runner) -> Result<(Self, LedgerState), RunError> {
+        let target = runner.target();
+        create_table(target).await?;
+        let rows = read(target).await?;
+        let writer = Self::after(&rows, runner);
+        let state = LedgerState::read(rows)?;
+        Ok((writer, state))
+    }
+
     /// The writer of the run that read `rows` under the lock. Its first row takes the number after
     /// the highest one read, or 1 when the ledger has no row.
-    pub(super) fn after(rows: &[LedgerRow], runner: &'a Runner) -> Self {
+    fn after(rows: &[LedgerRow], runner: &'a Runner) -> Self {
         Self {
             target: runner.target(),
             format: runner.source.settings().format() as u16,
@@ -160,7 +171,8 @@ impl<'a> LedgerWriter<'a> {
         }
     }
 
-    /// A row of this run about a migration. The other columns hold the default of their type.
+    /// A row of this run about a migration, or about the target with version 0 and no name. The
+    /// other columns hold the default of their type.
     pub(super) fn row(&self, kind: RowKind, version: u64, name: &str) -> NewRow {
         NewRow {
             kind: kind.name(),

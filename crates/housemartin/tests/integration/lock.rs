@@ -1,22 +1,16 @@
 //! The lock against a real server: a run that finds it changes nothing, and a run that took it
 //! releases it or says that it could not.
 
-use housemartin::{LockHolder, RunError, UpCommand};
+use housemartin::{RunError, UpCommand};
 
-use super::target::Target;
+use super::target::{LOCK_BY_HAND, Target, holder_by_hand, macro_build};
 
 #[tokio::test]
 #[ignore = "needs a ClickHouse server"]
 async fn a_run_refuses_a_target_whose_lock_was_taken_by_hand() {
     let target = Target::new().await;
     let ledger = &target.ledger;
-    let comment = r#"{"user":"someone","since":"2026-01-02 03:04:05.006","build":"another 1.0","label":"by hand"}"#;
-    target.execute(&format!("CREATE DATABASE {ledger}")).await;
-    target
-        .execute(&format!(
-            "CREATE TABLE {ledger}.lock (held UInt8) ENGINE = Null COMMENT '{comment}'"
-        ))
-        .await;
+    target.lock_by_hand(LOCK_BY_HAND).await;
 
     let error = housemartin::runner!(target.client.clone(), target.source(&[]))
         .up(UpCommand::All)
@@ -28,12 +22,7 @@ async fn a_run_refuses_a_target_whose_lock_was_taken_by_hand() {
         error,
         RunError::Locked {
             database: ledger.clone(),
-            holder: LockHolder {
-                user: "someone".into(),
-                since: "2026-01-02 03:04:05.006".into(),
-                build: "another 1.0".into(),
-                label: "by hand".into(),
-            },
+            holder: holder_by_hand(),
         }
     );
     let message = error.to_string();
@@ -43,17 +32,14 @@ async fn a_run_refuses_a_target_whose_lock_was_taken_by_hand() {
         "another 1.0",
         "by hand",
         "make sure that no run is alive",
-        &format!("DROP TABLE `{ledger}`.`lock`"),
+        &format!("`{ledger}`"),
+        "`unlock`, which takes these four values",
     ] {
         assert!(message.contains(part), "{message:?} does not show {part:?}");
     }
+    assert!(!message.contains("DROP TABLE"), "{message}");
     assert!(!target.has_table(ledger, "ledger").await);
-    let kept: String = target
-        .value(&format!(
-            "SELECT comment FROM system.tables WHERE database = '{ledger}' AND name = 'lock'"
-        ))
-        .await;
-    assert_eq!(kept, comment);
+    assert_eq!(target.lock_comment().await, LOCK_BY_HAND);
 }
 
 #[tokio::test]
@@ -145,23 +131,47 @@ async fn a_lock_that_cannot_be_released_fails_the_run() {
             target.ledger
         ),
     )]);
+    let runner = housemartin::runner!(target.client.clone(), source);
 
-    let error = housemartin::runner!(target.client.clone(), source)
+    let error = runner
         .up(UpCommand::All)
         .await
         .expect_err("the lock is gone before the run releases it");
 
     assert_eq!(error.kind(), "lock-not-released");
-    let RunError::LockNotReleased { error: request, .. } = &error else {
+    let RunError::LockNotReleased {
+        holder,
+        error: request,
+        ..
+    } = &error
+    else {
         panic!("expected a lock that was not released, got {error:?}");
     };
     assert_eq!(request.error_code, 60);
-    let message = error.to_string();
-    assert!(
-        message.contains("make sure that no run is alive")
-            && message.contains(&format!("DROP TABLE `{}`.`lock`", target.ledger)),
-        "{message}"
+    let user: String = target.value("SELECT currentUser()").await;
+    assert_eq!(
+        (&holder.user, &holder.build, holder.label.as_str()),
+        (&user, &macro_build(), "")
     );
+    // As in `2026-12-22 20:16:57.448`.
+    assert_eq!(holder.since.len(), 23, "{}", holder.since);
+    let message = error.to_string();
+    for part in [
+        user.as_str(),
+        &holder.since,
+        &macro_build(),
+        "label ``",
+        "make sure that no run is alive",
+        "`unlock`, which takes these four values",
+    ] {
+        assert!(message.contains(part), "{message:?} does not show {part:?}");
+    }
+    assert!(!message.contains("DROP TABLE"), "{message}");
+    assert!(message.ends_with(&request.message), "{message}");
+
+    // The migration dropped the table of the lock itself, so there is nothing left to clear.
+    let unlocked = runner.unlock(holder).await.expect_err("no lock is left");
+    assert_eq!(unlocked.kind(), "not-locked");
     let kinds: Vec<String> = target
         .rows()
         .await

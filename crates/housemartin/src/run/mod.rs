@@ -1,5 +1,10 @@
-//! One run of an `up`, of a `down` or of a `resolve`: its steps in order, from the check that the
-//! server answers to the release of the lock.
+//! One run of an `up`, of a `down`, of a `resolve` or of an `unlock`: its steps in order, from the
+//! check that the server answers to the release of the lock.
+
+#![expect(
+    clippy::result_large_err,
+    reason = "a run's error holds what a person needs to act on it, such as the values of a lock, and each function that returns one waits for a server, so moving a large result costs nothing that matters"
+)]
 
 mod error;
 mod ledger;
@@ -7,6 +12,7 @@ mod lock;
 mod parse_check;
 mod resolve;
 mod statement;
+mod unlock;
 
 use clickhouse::Client;
 use housemartin_core::{
@@ -18,7 +24,8 @@ use ledger::LedgerWriter;
 pub use error::{LockHolder, RequestError, RunError};
 pub use resolve::Resolution;
 
-/// Carries out an `up` or a `down` on one target, and records a person's `resolve`.
+/// Carries out an `up` or a `down` on one target, records a person's `resolve` and clears a stale
+/// lock with `unlock`.
 #[derive(Debug, Clone)]
 pub struct Runner {
     client: Client,
@@ -168,6 +175,69 @@ impl Runner {
             .await
     }
 
+    /// Clears the lock that a dead run left, and writes one row `unlocked` to the ledger. The row
+    /// holds what the cleared lock said, with the build and the label of this runner and the
+    /// database user.
+    ///
+    /// `holder` names the lock: the four values of the error [`RunError::Locked`],
+    /// [`RunError::LockDiffers`] or [`RunError::LockNotReleased`]. The lock is cleared only when it
+    /// says exactly these values.
+    ///
+    /// **Make sure first that no run is alive.** `unlock` cannot check it, so a program must never
+    /// call it by itself after `locked`. When the run of the lock is alive after all, two runs can
+    /// write to the ledger at once, both may write the same sequence number, and the next reader
+    /// refuses the ledger with `duplicate-sequence-number`.
+    ///
+    /// Known limit: nothing holds the lock between the moment `unlock` reads it and the moment it
+    /// takes it over. When the named lock is released in that time and a new run takes the lock,
+    /// or two people clear the same lock at once, a live run loses its lock. And when the answer
+    /// to the takeover is lost, the call can fail with `request-failed` although the named lock is
+    /// gone: the next run then reports `locked` with the values of the unlock's own lock.
+    ///
+    /// The source is used for its settings only.
+    ///
+    /// Until the lock is taken over, a failure changes nothing. After that the named lock is gone.
+    /// A failure is then [`RunError::UnlockNotRecorded`] when the row may be missing, and
+    /// [`RunError::LockNotReleased`] when the row is written and only the release of the unlock's
+    /// own lock failed.
+    ///
+    /// Dropping the future, as a timeout or a `select` can, ends the run as a crash does: a lock
+    /// may stay, the named one or the one of this run, the row may or may not be written, and the
+    /// next run says how to clear the lock.
+    ///
+    /// ```no_run
+    /// use housemartin::{RunError, Runner, UpCommand};
+    ///
+    /// # async fn example(runner: Runner) -> Result<(), Box<dyn std::error::Error>> {
+    /// if let Err(RunError::Locked { holder, .. }) = runner.up(UpCommand::All).await {
+    ///     // A person makes sure that no run is alive. A program must not decide this.
+    ///     runner.unlock(&holder).await?;
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// The first thing that ended the run, and [`RunError::kind`] names it. It is
+    /// [`RunError::NotLocked`] when `unlock` finds no lock, [`RunError::LockDiffers`] when the lock
+    /// is not the one that was named, and [`RunError::UnlockNotRecorded`] when a step failed after
+    /// the lock was taken over.
+    pub async fn unlock(&self, holder: &LockHolder) -> Result<(), RunError> {
+        self.server_answers().await?;
+        let (own, cleared) = lock::take_over(self, holder).await?;
+        let recorded = async {
+            unlock::record(self, cleared)
+                .await
+                .map_err(|error| RunError::UnlockNotRecorded {
+                    database: self.target().database.to_string(),
+                    holder: holder.clone(),
+                    error: Box::new(error),
+                })
+        };
+        self.then_release(own, recorded).await
+    }
+
     async fn run(&self, command: Command) -> Result<Plan, RunError> {
         self.under_lock(self.run_locked(command)).await
     }
@@ -179,37 +249,46 @@ impl Runner {
         }
     }
 
-    /// The steps around the work of every command that writes to the ledger: the check that the
-    /// server answers, the ledger's database, the lock, and the release of the lock, also after a
-    /// failure. The first failure is the result.
+    /// The steps around the work of an up, a down or a resolve: the check that the server answers,
+    /// the ledger's database, the lock, and the release of the lock.
     async fn under_lock<T>(
         &self,
         work: impl Future<Output = Result<T, RunError>>,
     ) -> Result<T, RunError> {
-        let target = self.target();
-        target
-            .client
+        self.server_answers().await?;
+        ledger::create_database(self.target()).await?;
+        let holder = lock::take(self).await?;
+        self.then_release(holder, work).await
+    }
+
+    /// Does the work of a run that holds the lock and releases the lock, also after a failure.
+    /// The first failure is the result.
+    async fn then_release<T>(
+        &self,
+        holder: LockHolder,
+        work: impl Future<Output = Result<T, RunError>>,
+    ) -> Result<T, RunError> {
+        // A future does nothing until it is awaited, so the work starts only under the lock.
+        let outcome = work.await;
+        let released = lock::release(self.target(), holder).await;
+        outcome.and_then(|value| released.map(|()| value))
+    }
+
+    /// The first step of every run.
+    async fn server_answers(&self) -> Result<(), RunError> {
+        self.client
             .query("SELECT 1")
             .execute()
             .await
             .map_err(|error| RunError::ServerNotAnswering {
                 error: error.into(),
-            })?;
-        ledger::create_database(target).await?;
-        lock::take(target, &self.build, &self.label).await?;
-        // A future does nothing until it is awaited, so the work starts only under the lock.
-        let outcome = work.await;
-        let released = lock::release(target).await;
-        outcome.and_then(|value| released.map(|()| value))
+            })
     }
 
     /// The steps of an up or a down that only the run that holds the lock may take.
     async fn run_locked(&self, command: Command) -> Result<Plan, RunError> {
         let target = self.target();
-        ledger::create_table(target).await?;
-        let rows = ledger::read(target).await?;
-        let mut writer = LedgerWriter::after(&rows, self);
-        let state = LedgerState::read(rows)?;
+        let (mut writer, state) = LedgerWriter::open(self).await?;
         let plan = command.plan(&self.source, &state)?;
         parse_check::check(target.client, &plan, command.section()).await?;
         statement::carry_out(&mut writer, &plan, command.section()).await?;

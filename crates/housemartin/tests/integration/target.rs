@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use clickhouse::{Client, Row};
-use housemartin::{LedgerRow, LedgerState, Source};
+use housemartin::{LedgerRow, LedgerState, LockHolder, Source, UpCommand};
 use serde::Deserialize;
 use tokio::task::JoinHandle;
 
@@ -56,7 +56,8 @@ pub(super) struct Written {
 }
 
 impl Written {
-    /// A row about a migration. Every column that is not given holds the default of its type.
+    /// A row about a migration or about the target. Every column that is not given holds the default
+    /// of its type.
     pub(super) fn row(&self, seq: u64, kind: &str, version: u64, name: &str) -> StoredRow {
         StoredRow {
             seq,
@@ -77,6 +78,24 @@ impl Written {
             build: self.build.clone(),
             label: self.label.clone(),
         }
+    }
+}
+
+/// The sequence number, kind, position and text of a row.
+pub(super) fn row(seq: u64, kind: &str, position: u32, text: &str) -> (u64, String, u32, String) {
+    (seq, kind.into(), position, text.into())
+}
+
+/// The comment of a lock that a test takes by hand, as another run would have written it.
+pub(super) const LOCK_BY_HAND: &str = r#"{"user":"someone","since":"2026-01-02 03:04:05.006","build":"another 1.0","label":"by hand"}"#;
+
+/// Who [`LOCK_BY_HAND`] says holds the lock.
+pub(super) fn holder_by_hand() -> LockHolder {
+    LockHolder {
+        user: "someone".into(),
+        since: "2026-01-02 03:04:05.006".into(),
+        build: "another 1.0".into(),
+        label: "by hand".into(),
     }
 }
 
@@ -172,6 +191,24 @@ impl Target {
         rows
     }
 
+    /// Runs an up of these files that must succeed.
+    pub(super) async fn up(&self, files: &[(&str, String)]) {
+        housemartin::runner!(self.client.clone(), self.source(files))
+            .up(UpCommand::All)
+            .await
+            .unwrap_or_else(|error| panic!("the up fails: {error}"));
+    }
+
+    /// The rows after the first `skipped` ones, each as [`row`] gives it.
+    pub(super) async fn rows_after(&self, skipped: usize) -> Vec<(u64, String, u32, String)> {
+        self.rows()
+            .await
+            .into_iter()
+            .skip(skipped)
+            .map(|row| (row.seq, row.kind, row.position, row.text))
+            .collect()
+    }
+
     /// What the rows of a runner with this build and label hold alike, as the server sees it.
     pub(super) async fn written_by(&self, build: impl Into<String>, label: &str) -> Written {
         Written {
@@ -209,6 +246,25 @@ impl Target {
 
     pub(super) async fn has_lock(&self) -> bool {
         self.has_table(&self.ledger, "lock").await
+    }
+
+    /// Takes the lock as another run would, with this comment.
+    pub(super) async fn lock_by_hand(&self, comment: &str) {
+        let ledger = &self.ledger;
+        self.execute(&format!("CREATE DATABASE IF NOT EXISTS {ledger}"))
+            .await;
+        self.execute(&format!(
+            "CREATE TABLE {ledger}.lock (held UInt8) ENGINE = Null COMMENT '{comment}'"
+        ))
+        .await;
+    }
+
+    pub(super) async fn lock_comment(&self) -> String {
+        self.value(&format!(
+            "SELECT comment FROM system.tables WHERE database = '{}' AND name = 'lock'",
+            self.ledger
+        ))
+        .await
     }
 
     /// Waits until the query, which counts something, gives more than 0 while `run` is going on.

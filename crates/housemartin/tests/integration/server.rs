@@ -2,7 +2,7 @@
 //! machine can point the tests at its own.
 
 use clickhouse::Client;
-use housemartin::{RunError, Runner, UpCommand};
+use housemartin::{LockHolder, RunError, Runner, UpCommand};
 
 pub(super) fn client() -> Client {
     Client::default()
@@ -47,8 +47,9 @@ async fn a_server_that_does_not_answer_ends_the_run_at_its_first_step() {
         .port();
     let nobody = Client::default().with_url(format!("http://127.0.0.1:{port}"));
     let source = housemartin::Source::read(Default::default()).expect("an empty source is valid");
+    let runner = Runner::new(nobody, source, "a test");
 
-    let error = Runner::new(nobody, source, "a test")
+    let error = runner
         .up(UpCommand::All)
         .await
         .expect_err("no server answers");
@@ -64,4 +65,11 @@ async fn a_server_that_does_not_answer_ends_the_run_at_its_first_step() {
         message.contains("nothing was changed") && message.contains("check the address"),
         "{message}"
     );
+
+    let error = runner
+        .unlock(&LockHolder::default())
+        .await
+        .expect_err("no server answers");
+
+    assert_eq!(error.kind(), "server-not-answering");
 }
