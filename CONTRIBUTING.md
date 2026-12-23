@@ -16,7 +16,7 @@ housemartin is in early development. `housemartin-core` reads a source and its s
 
 `just capture` takes new captures of how a real ClickHouse server reads SQL, for the test that checks the splitter against them. It needs a throwaway server and is not part of `just check` or `just ci`.
 
-CI then runs `just ci` on the pull request. That is `just check` plus a secret scan of the whole history, a dependency audit, mutation tests and a check of line coverage. It first checks that a ClickHouse server answers, and the mutation tests and the coverage run include the tests that need one. CI installs the tools for these checks at pinned versions and starts a server at a pinned version. You can run any of them yourself with its own recipe if you have what it needs. `just` lists the recipes and says what each one needs.
+CI then runs `just ci` on the pull request. That is `just check` plus a secret scan of the whole history, a dependency audit, mutation tests and a check of line coverage. It first checks that a ClickHouse server answers, and the mutation tests and the coverage run include the tests that need one. CI installs the tools for these checks at pinned versions and starts a server at a pinned version. You can run any of them yourself with its own recipe if you have what it needs. `just` lists the recipes and says what each one needs. CI does not pin Rust: it uses the stable Rust of the `ubuntu-latest` image, which can be newer than yours. On 23 December 2026, `cargo clippy` of Rust 1.100.0 reported a lint that Rust 1.99.1 did not (`clippy::double_must_use`, because `std::process::ExitCode` counts as must-use there), and `cargo test` of Cargo 1.100.0 put a test program in another folder of `target/` than Cargo 1.99.1.
 
 ## How a change reaches main
 

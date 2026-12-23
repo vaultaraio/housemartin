@@ -122,24 +122,26 @@ fn output_that_cannot_be_written_is_an_error() {
 #[cfg(not(coverage))]
 #[test]
 fn a_program_with_a_built_in_source_gets_the_commands_from_one_line() {
-    // This test program is in `deps/`, and Cargo builds the examples into the folder beside it.
+    // How deep this test program lies differs: `debug/deps/` with Cargo 1.99.1 and
+    // `debug/build/<package>/<hash>/out/` with Cargo 1.100.0 (checked on 23 December 2026). Both
+    // build the examples into `debug/examples/`, so look upwards until one is found.
     let test_program = std::env::current_exe().expect("a test knows its own path");
+    let name = format!("command_line{}", std::env::consts::EXE_SUFFIX);
     let example = test_program
-        .parent()
-        .and_then(std::path::Path::parent)
-        .expect("the test program is two folders below the build folder")
-        .join("examples")
-        .join(format!("command_line{}", std::env::consts::EXE_SUFFIX));
+        .ancestors()
+        .map(|folder| folder.join("examples").join(&name))
+        .find(|path| path.is_file())
+        .unwrap_or_else(|| {
+            panic!(
+                "no folder above {} holds examples/{name}; run the tests of the whole package, for example `cargo test -p housemartin`, because only then does Cargo build the example",
+                test_program.display()
+            )
+        });
     let ran = |argument: &str| {
         let output = std::process::Command::new(&example)
             .args(argument.split(' '))
             .output()
-            .unwrap_or_else(|error| {
-                panic!(
-                    "cannot run {}: {error}; run the tests of the whole package, for example `cargo test -p housemartin`, because only then does Cargo build the example",
-                    example.display()
-                )
-            });
+            .unwrap_or_else(|error| panic!("cannot run {}: {error}", example.display()));
         (
             output.status.code(),
             String::from_utf8_lossy(&output.stdout).into_owned(),
