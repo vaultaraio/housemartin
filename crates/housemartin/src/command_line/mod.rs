@@ -53,7 +53,7 @@ impl CommandLine {
     /// Does what `arguments` ask for, the first of them being the program's name. A result goes to
     /// `out` and an error to `err`. The status is 0 when that was done, 1 when it was refused or
     /// failed and 2 when the arguments are wrong.
-    #[must_use]
+    #[must_use = "the status says how the program must end: return it from `main`"]
     pub fn run<I, T>(&self, arguments: I, out: &mut dyn Write, err: &mut dyn Write) -> ExitCode
     where
         I: IntoIterator<Item = T>,
@@ -65,7 +65,7 @@ impl CommandLine {
     }
 
     /// [`CommandLine::run`] with the arguments and the streams of this process.
-    #[must_use]
+    #[must_use = "the status is how this process must end: return it from `main`"]
     pub fn run_as_process(&self) -> ExitCode {
         // The streams are not locked for the whole run: another thread that writes to one of them,
         // for example the message of a panic, would wait until the run ends.
