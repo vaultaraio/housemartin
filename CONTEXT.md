@@ -14,6 +14,7 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 **Settings** — what a source declares about itself in its settings file, `housemartin.toml`: the format version, the numbering, the one-statement rule and the name of the ledger's database. _Avoid_: config.
 **Numbering** — how a source numbers its versions: counter (1 to n with no gap, the default) or timestamp (gaps allowed).
 **Target** — the ClickHouse server or cluster that the migrations are applied to. _Avoid_: instance, environment.
+**Address** (of a server) — the URL of the HTTP interface of a server, such as `http://localhost:8123`, as the command line takes it. It holds no user name and no password.
 **Checksum** — the SHA-256 of a migration's text, written as 64 lowercase hexadecimal characters. The ledger records it when the migration is applied. _Avoid_: fingerprint, digest.
 **Statement** — one SQL statement inside the up or the down of a migration: the text of a piece, with the white space around it removed and everything inside it kept as written, comments included. The runner sends one statement in each request and the ledger records each one. A piece that holds only white space and comments is not a statement. _Avoid_: query, command.
 **Piece** — one of the parts into which the top-level semicolons and the markers cut a text, before the white space around it is removed. A piece with no SQL in it is not a statement.
@@ -84,6 +85,7 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 **Standalone tool** — the binary `housemartin` of the package `housemartin-cli`: the command line with the source read from a source folder.
 **Plan** — the migrations that a command touches, in order, each with the statements to send and its closing row, worked out in full before anything runs.
 **Listing** — every migration that the source holds, or that the state of a ledger shows as applied or as stopped partway, in ascending order of version, each with its name, its file, its state, each reason and whether it puts the target ahead. Making it never fails.
+**Entry** (of a listing) — what a listing holds about one migration.
 **Reason** (in a listing) — one problem that refuses an `up` of every pending migration because of one migration, with the error kind and the details that the error of the plan has.
 **Core** — the part that holds the rules: reading the source, ordering, checksums, reading a ledger, planning, listing every migration and which statement a resolve may name. It does no input or output.
 **Splitter** — the part of the core that cuts the text of a migration into its up and its down, and each into statements. It refuses a text it cannot cut with certainty, and a text that holds a session statement.

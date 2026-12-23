@@ -3,8 +3,12 @@
 
 mod arguments;
 mod check;
+mod environment;
 mod error;
 mod new;
+mod server;
+mod status;
+mod terminal;
 
 use std::ffi::OsString;
 use std::io::{self, Write};
@@ -14,6 +18,9 @@ use self::arguments::{SharedCommand, ToolCommand};
 use self::error::{CommandLineError, report, write_result};
 use crate::{Source, read_folder};
 
+pub use self::environment::Environment;
+pub use self::terminal::Terminal;
+
 const WRONG_USAGE_STATUS: u8 = 2;
 
 /// The command line of one program. It is not part of the interface: `command_line!` and the
@@ -22,6 +29,8 @@ const WRONG_USAGE_STATUS: u8 = 2;
 pub struct CommandLine {
     build: String,
     source: ProgramSource,
+    environment: Environment,
+    terminal: Terminal,
 }
 
 #[derive(Debug)]
@@ -37,6 +46,8 @@ impl CommandLine {
         Self {
             build: build.into(),
             source: ProgramSource::BuiltIn(source),
+            environment: Environment::OfProcess,
+            terminal: Terminal::of_process(),
         }
     }
 
@@ -47,7 +58,23 @@ impl CommandLine {
         Self {
             build: build.into(),
             source: ProgramSource::Folder,
+            environment: Environment::OfProcess,
+            terminal: Terminal::of_process(),
         }
+    }
+
+    /// Reads the variables from `environment` in place of the environment of this process.
+    #[must_use]
+    pub fn with_environment(mut self, environment: Environment) -> Self {
+        self.environment = environment;
+        self
+    }
+
+    /// Uses `terminal` in place of the terminal of this process.
+    #[must_use]
+    pub fn with_terminal(mut self, terminal: Terminal) -> Self {
+        self.terminal = terminal;
+        self
     }
 
     /// Does what `arguments` ask for, the first of them being the program's name. A result goes to
@@ -80,14 +107,14 @@ impl CommandLine {
     ) -> Result<ExitCode, CommandLineError> {
         match &self.source {
             ProgramSource::BuiltIn(source) => match arguments::parse_program(arguments) {
-                Ok(typed) => run_shared(&typed.command, source, out)?,
+                Ok(typed) => self.run_shared(&typed.command, source, out)?,
                 Err(refusal) => return self.answer_parser(&refusal, out, err),
             },
             ProgramSource::Folder => match arguments::parse_tool(arguments) {
                 Ok(typed) => match typed.command {
                     ToolCommand::New { name } => new::new_migration(&typed.source, &name, out)?,
                     ToolCommand::Shared(command) => {
-                        run_shared(&command, &read_folder(&typed.source)?, out)?;
+                        self.run_shared(&command, &read_folder(&typed.source)?, out)?;
                     }
                 },
                 Err(refusal) => return self.answer_parser(&refusal, out, err),
@@ -116,15 +143,17 @@ impl CommandLine {
         }
         Ok(ExitCode::SUCCESS)
     }
-}
 
-/// Runs a command that both the standalone tool and a program with a built-in source have.
-fn run_shared(
-    command: &SharedCommand,
-    source: &Source,
-    out: &mut dyn Write,
-) -> Result<(), CommandLineError> {
-    match command {
-        SharedCommand::Check => check::check(source, out),
+    /// Runs a command that both the standalone tool and a program with a built-in source have.
+    fn run_shared(
+        &self,
+        command: &SharedCommand,
+        source: &Source,
+        out: &mut dyn Write,
+    ) -> Result<(), CommandLineError> {
+        match command {
+            SharedCommand::Check => check::check(source, out),
+            SharedCommand::Status(arguments) => status::status(self, arguments, source, out),
+        }
     }
 }

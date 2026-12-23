@@ -1,6 +1,6 @@
 # Contributing
 
-housemartin is in early development. `housemartin-core` reads a source and its settings, and gives each migration its checksum, the statements of its up and either the statements of its down or the mark that it is irreversible. It also reads the rows of a ledger, given to it as data, and works out their state, and from a source, that state and a command, it makes the plan of an up or of a down. It also lists every migration of a source and a ledger with its state. It also says whether a person may resolve a statement of a ledger. `housemartin` reads a source from a folder, or has one put into a binary by the macro of `housemartin-macros`, carries such a plan out on one server, records a person's resolve of a statement, clears a stale lock, reads the status of a target and makes a dry run of an `up` or of a `down`. `housemartin-cli` is the standalone tool, with the commands `check` and `new`, and the checks around all four crates are in place. This file grows with the project.
+housemartin is in early development. `housemartin-core` reads a source and its settings, and gives each migration its checksum, the statements of its up and either the statements of its down or the mark that it is irreversible. It also reads the rows of a ledger, given to it as data, and works out their state, and from a source, that state and a command, it makes the plan of an up or of a down. It also lists every migration of a source and a ledger with its state. It also says whether a person may resolve a statement of a ledger. `housemartin` reads a source from a folder, or has one put into a binary by the macro of `housemartin-macros`, carries such a plan out on one server, records a person's resolve of a statement, clears a stale lock, reads the status of a target and makes a dry run of an `up` or of a `down`. `housemartin-cli` is the standalone tool, with the commands `check`, `new` and `status`, and the checks around all four crates are in place. This file grows with the project.
 
 ## Before you propose a change
 
@@ -10,7 +10,7 @@ housemartin is in early development. `housemartin-core` reads a source and its s
 
 ## Set up
 
-1. Install a current stable Rust toolchain, `just` and `pre-commit`. `just check` and the git hooks need nothing else. pre-commit fetches what its hooks use.
+1. Install a current stable Rust toolchain, with the C compiler that it needs to link, `just` and `pre-commit`. The build uses the C compiler too, because the TLS library of the command line compiles C code (`aws-lc-sys` 0.48.0, measured on 23 December 2026 on macOS 27.2.1: its build used the C compiler alone, with no CMake and no NASM). On that system `just check` and the git hooks need nothing else. pre-commit fetches what its hooks use.
 2. Run `just setup` once. It installs the git hooks. When you commit, they check the files, scan what you staged for secrets, and run the format check and the lints. When you push, they run the tests that need no server.
 3. Run `just check` before you open a pull request. It runs the hooks on every file, each one once, apart from the secret scan, which reads only what you stage for a commit. It also checks the links in the docs and checks that the version is unchanged.
 
@@ -47,7 +47,9 @@ CI then runs `just ci` on the pull request. That is `just check` plus a secret s
 - `#[ignore]` is used for nothing else, because `just test-all` and `just ci` would run a test that is ignored for another reason.
 - Do not mark a doc example `ignore` either. Those runs report it as passed although it never ran (checked with Rust 1.99.1 on 22 December 2026). Use `text` or `no_run` for an example that must not run.
 - Such a test reads the address of the server from `CLICKHOUSE_HOST` and `CLICKHOUSE_HTTP_PORT` and connects as the user `default` with no password. It fails if a variable is missing.
-- Some tests also create a database user of their own, with no password, and connect as it.
+- Some tests also create a database user of their own and connect as it. Two of these tests give their user a password, which is a fixed word in the test.
+- The default address of the command line is `http://localhost:8123`. Unless `CLICKHOUSE_HOST` and `CLICKHOUSE_HTTP_PORT` name it, no test sends a request to it, but a mutant of the mutation tests can make any test of the command line that runs `status` fall back to it, and that test then sends that address the requests of a `status`, which only read.
+- With the feature `cli` on, which the tests turn on, the client of the tests needs a root certificate of the system that can be used, and panics without one (`clickhouse` 0.15.3, measured on 23 December 2026).
 - Any ClickHouse server on your machine that accepts the user `default` will do, when that user may create a database user, grant to it and drop it. A server started with no configuration file allows this (checked on ClickHouse 27.1.1.785 on 23 December 2026). It must be a throwaway server, because the tests create and drop databases and a database user on it.
 - Such a test leaves no database on the server, because it drops its databases when it ends, also when it fails, but a run that was killed cannot do that and leaves databases whose names start with `hm_ledger_` or `hm_data_`. The database user is dropped in the same way, and a killed run can leave one whose name starts with `hm_user_`.
 

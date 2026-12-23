@@ -2,7 +2,7 @@
 
 Schema migrations for ClickHouse, written in Rust: a library, a command-line tool, and a written format that other languages can implement.
 
-> **Status: early development.** What works now, with the code of this repository: building the migrations of a folder into a Rust program or reading them from the folder, an `up`, a `down`, a `resolve` of a statement, an `unlock` of a stale lock, a `status` of a target and a dry run of an `up` or of a `down` on one server, called from Rust, and a command line with `check` and `new`. What does not work yet: the commands of the command line that need a server, and clusters. Nothing is released: each 0.0.0 release on crates.io is a placeholder that holds a name.
+> **Status: early development.** What works now, with the code of this repository: building the migrations of a folder into a Rust program or reading them from the folder, an `up`, a `down`, a `resolve` of a statement, an `unlock` of a stale lock, a `status` of a target and a dry run of an `up` or of a `down` on one server, called from Rust, and a command line with `check`, `new` and `status`. What does not work yet: `up`, `down`, `resolve` and `unlock` on the command line, and clusters. Nothing is released: each 0.0.0 release on crates.io is a placeholder that holds a name.
 
 ## What it is being built to do
 
@@ -81,7 +81,7 @@ CREATE TABLE market.trades (id UInt64) ENGINE = MergeTree ORDER BY id;
 DROP DATABASE market;
 ```
 
-The first run creates the ledger, so there is no step before it. `down` takes a `DownCommand`, such as `DownCommand::To(0)` to revert every applied migration. The client has no TLS by default (read in the manifest of `clickhouse` 0.15.3 on 22 December 2026): a program that needs it adds `clickhouse` to its own manifest, in the version that the library uses (0.15 today), with a TLS feature, and Cargo then builds one copy of the client with that feature on (checked with Cargo 1.99.1 on 22 December 2026).
+The first run creates the ledger, so there is no step before it. `down` takes a `DownCommand`, such as `DownCommand::To(0)` to revert every applied migration. The client has no TLS by default (read in the manifest of `clickhouse` 0.15.3 on 22 December 2026): a program that needs it adds `clickhouse` to its own manifest, in the version that the library uses (0.15 today), with a TLS feature, and Cargo then builds one copy of the client with that feature on (checked with Cargo 1.99.1 on 22 December 2026). The feature `cli` of `housemartin`, which gives a program its command line, brings TLS with the root certificates of the system.
 
 To look at a target before you act, call `status`. It shows who holds the lock and lists every migration with its state (applied, pending or stopped partway) and with each reason that an `up` would be refused because of it. It only reads, and a lock that is held does not refuse it. Here `runner` is what `housemartin::runner!(client, source)` makes:
 
@@ -190,7 +190,7 @@ Two names are worth knowing now, because they differ:
 
 ### The command line
 
-The command line has two commands so far, and neither needs a server: `new` writes the next migration file, and `check` says whether the source is sound. Build the tool from this repository with `cargo build -p housemartin-cli`, which makes `target/debug/housemartin`, or run it with cargo:
+The command line has three commands so far: `new` writes the next migration file and `check` says whether the source is sound, and neither needs a server; `status` reads a server and shows what is applied, what is pending and who holds the lock. Build the tool from this repository with `cargo build -p housemartin-cli`, which makes `target/debug/housemartin`, or run it with cargo:
 
 ```sh
 cargo run -p housemartin-cli -- --source crates/housemartin/migrations check
@@ -224,11 +224,50 @@ fn main() -> std::process::ExitCode {
 }
 ```
 
-Such a program has `check`, and no `--source` and no `new`, because its source is inside it. `up`, `down`, `status`, `resolve` and `unlock` are called from Rust for now.
+Such a program has `check` and `status`, and no `--source` and no `new`, because its source is inside it. `up`, `down`, `resolve` and `unlock` are called from Rust for now.
+
+`status` shows what a target holds. It only reads. With the one migration that was written above, on a server with no ledger yet:
+
+```text
+$ housemartin status --url http://localhost:8131
+server: http://localhost:8131
+ledger database: housemartin
+lock: none
+migrations:
+  1  create_trades  pending
+an up would apply 1 migration
+```
+
+The text is for people and may change. With `--json` it prints one JSON object with every fact of the text, for programs:
+
+```text
+$ housemartin status --url http://localhost:8131 --json
+{"server":{"url":"http://localhost:8131","database":null},"ledger_database":"housemartin","lock":null,"migrations":[{"version":1,"name":"create_trades","file":"0001_create_trades.sql","state":"pending","reasons":[],"ahead":false}],"up":{"outcome":"apply","count":1}}
+```
+
+The exit status is 0 whenever the status was read, also when an `up` would be refused.
+
+A command that needs a server is told it in the same way in the tool and in a program with a built-in source. A flag wins over its variable:
+
+| Option | Variable | When neither is given |
+| --- | --- | --- |
+| `--url <address>` | `HOUSEMARTIN_URL` | `http://localhost:8123` |
+| `--user <name>` | `HOUSEMARTIN_USER` | no user is named, and the server takes the user `default` |
+| `--database <name>` | `HOUSEMARTIN_DATABASE` | no database is named, and the server takes the one that the address names with `?database=`, else the default database of the user |
+
+What the server takes when nothing is named was checked with ClickHouse 27.1.1.785 on 23 December 2026.
+
+The password is never a flag, so that it stays out of the history of a shell. It is the variable `HOUSEMARTIN_PASSWORD`, or with `--ask-password` the answer to a question on the terminal, which does not show what is typed. An address that holds a user name or a password is refused.
+
+An address starts with `http://` or `https://`. An `https://` address is spoken to over TLS with the root certificates of the system, and there is nothing more to set. The variables `SSL_CERT_FILE` and `SSL_CERT_DIR` name certificates to use in place of the system's (checked in the source of `rustls-native-certs` 0.8.5 on 23 December 2026). When the system gives no certificate that can be used, the command ends with `no-root-certificates`. An `http://` address needs no certificate.
+
+No test covers a run over HTTPS that succeeds, because the test server has no certificate. A test shows that an `https://` address is spoken to over TLS, by the error of a server that speaks plain HTTP. One `status` over HTTPS that succeeded was made by hand on 23 December 2026, on macOS 27.2.1 with ClickHouse 27.1.1.785, `clickhouse` 0.15.3 and `rustls` 0.23.49: the certificate of the server was signed by a throwaway authority, and `SSL_CERT_FILE` named the certificate of that authority. Without `SSL_CERT_FILE` the same command was refused with `invalid peer certificate: UnknownIssuer`.
+
+A program that turns `cli` on gets the client with TLS also for its own code. `Client::default()` of `clickhouse` 0.15.3 then panics on a machine with no root certificate that can be used, also for an `http://` address (checked on 23 December 2026). The command line itself never does.
 
 ## Working on it
 
-You need three things: a current stable Rust toolchain, [just](https://github.com/casey/just) and [pre-commit](https://pre-commit.com).
+You need four things: a current stable Rust toolchain, the C compiler that it needs to link, [just](https://github.com/casey/just) and [pre-commit](https://pre-commit.com). The build uses the C compiler too, because the TLS library of the command line compiles C code.
 
 ```sh
 just setup    # install the git hooks, once after you clone
@@ -250,7 +289,7 @@ CI runs `just ci` on every pull request. That adds a secret scan of the history,
 | `CONTEXT.md` | The words the project uses, with one meaning each |
 | `justfile` | The everyday commands |
 
-`housemartin-core` reads a source and its settings, and gives each migration its checksum, the statements of its up and either the statements of its down or the mark that it is irreversible. It also reads the rows of a ledger, given to it as data, and works out the state of each statement and migration. From a source, that state and a command, it makes the plan of an up or of a down: the statements to send, in order, and the row that closes each migration, or one error. It also lists every migration with its state. It also says whether a person may resolve a statement of a ledger. `housemartin` reads the files of a source from a folder, or has the macro of `housemartin-macros` put them into a binary, and carries such a plan out on one server: it creates the ledger, holds a lock, has the server parse every statement first, and records each statement as it sends it. It also records a person's resolve of a statement, clears a stale lock, reads the status of a target and makes a dry run of an `up` or of a `down`. `housemartin-cli` is the standalone tool: the command line with `check` and `new`.
+`housemartin-core` reads a source and its settings, and gives each migration its checksum, the statements of its up and either the statements of its down or the mark that it is irreversible. It also reads the rows of a ledger, given to it as data, and works out the state of each statement and migration. From a source, that state and a command, it makes the plan of an up or of a down: the statements to send, in order, and the row that closes each migration, or one error. It also lists every migration with its state. It also says whether a person may resolve a statement of a ledger. `housemartin` reads the files of a source from a folder, or has the macro of `housemartin-macros` put them into a binary, and carries such a plan out on one server: it creates the ledger, holds a lock, has the server parse every statement first, and records each statement as it sends it. It also records a person's resolve of a statement, clears a stale lock, reads the status of a target and makes a dry run of an `up` or of a `down`. `housemartin-cli` is the standalone tool: the command line with `check`, `new` and `status`.
 
 ## Design
 

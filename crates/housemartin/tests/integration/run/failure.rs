@@ -1,9 +1,12 @@
 //! A run that fails: against a real server, what the ledger records, what the caller is told and
 //! what the next run does, and with no server, that the run ends at its first step.
 
+use std::net::TcpStream;
+
+use housemartin::clickhouse::Client;
 use housemartin::{LockHolder, PlanError, RunError, Runner, Section, UpCommand};
 
-use crate::server::client_of_no_server;
+use crate::server::free_port;
 use crate::target::{StoredRow, Target, macro_build};
 
 /// A statement that passes the parse check and fails when it runs, with code 60: it names a table
@@ -242,7 +245,13 @@ async fn a_failed_statement_whose_row_cannot_be_written_gives_the_servers_answer
 #[tokio::test]
 async fn a_server_that_does_not_answer_ends_the_run_at_its_first_step() {
     let source = housemartin::Source::read(Default::default()).expect("an empty source is valid");
-    let runner = Runner::new(client_of_no_server(), source, "a test");
+    let port = free_port();
+    let client = Client::default().with_url(format!("http://127.0.0.1:{port}"));
+    let runner = Runner::new(client, source, "a test");
+    // What the operating system of this machine says to a connection that nothing answers.
+    let refusal = TcpStream::connect(("127.0.0.1", port))
+        .expect_err("nothing listens on the port")
+        .to_string();
 
     let error = runner
         .up(UpCommand::All)
@@ -254,7 +263,10 @@ async fn a_server_that_does_not_answer_ends_the_run_at_its_first_step() {
         panic!("expected a server that does not answer, got {error:?}");
     };
     assert_eq!(request.error_code, 0);
-    assert!(!request.message.starts_with("Code:"));
+    assert_eq!(
+        request.message,
+        format!("network error: client error (Connect): tcp connect error: {refusal}")
+    );
     let message = error.to_string();
     assert!(
         message.contains("nothing was changed") && message.contains("check the address"),

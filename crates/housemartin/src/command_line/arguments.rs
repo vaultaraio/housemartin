@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 
 // The help texts are attributes and not doc comments, so that an edit of a comment cannot change
 // what a person reads.
@@ -55,6 +55,44 @@ pub(super) struct ProgramArguments {
 pub(super) enum SharedCommand {
     #[command(about = "Say whether the source is sound, without a server")]
     Check,
+    #[command(about = "Show what is applied, what is pending and who holds the lock")]
+    Status(StatusArguments),
+}
+
+#[derive(Debug, Args)]
+pub(super) struct StatusArguments {
+    #[command(flatten)]
+    pub(super) server: ServerOptions,
+    #[arg(long, help = "Print one JSON object in place of the text")]
+    pub(super) json: bool,
+}
+
+/// The options of every command that needs a server.
+#[derive(Debug, Args)]
+pub(super) struct ServerOptions {
+    #[arg(
+        long,
+        value_name = "ADDRESS",
+        help = "The address of the server [variable: HOUSEMARTIN_URL] [default: http://localhost:8123]"
+    )]
+    pub(super) url: Option<String>,
+    #[arg(
+        long,
+        value_name = "NAME",
+        help = "The database user [variable: HOUSEMARTIN_USER]"
+    )]
+    pub(super) user: Option<String>,
+    #[arg(
+        long,
+        value_name = "NAME",
+        help = "The database that the connection uses [variable: HOUSEMARTIN_DATABASE]"
+    )]
+    pub(super) database: Option<String>,
+    #[arg(
+        long,
+        help = "Ask for the password on the terminal; without it the password is the variable HOUSEMARTIN_PASSWORD"
+    )]
+    pub(super) ask_password: bool,
 }
 
 /// Reads the arguments of the standalone tool.

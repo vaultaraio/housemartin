@@ -3,13 +3,17 @@
 mod check;
 mod frame;
 mod new;
+mod server;
+mod status;
 
-use std::ffi::OsStr;
+use std::collections::BTreeMap;
+use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use housemartin::__private::CommandLine;
+use housemartin::__private::{CommandLine, Environment, Terminal};
 use housemartin::Source;
 
 /// The build that the command lines of these tests record, unlike any real version.
@@ -50,6 +54,35 @@ impl Drop for TestFolder {
     }
 }
 
+/// A source folder whose settings name the ledger database `ledger`, with these migration files.
+fn folder_with(test: &str, ledger: &str, files: &[(&str, String)]) -> TestFolder {
+    let folder = TestFolder::new(test);
+    folder.write(
+        "housemartin.toml",
+        &format!("ledger_database = \"{ledger}\"\n"),
+    );
+    for (name, text) in files {
+        folder.write(name, text);
+    }
+    folder
+}
+
+/// What a person types to read the status of the server at `url` with the source of `folder`,
+/// with any options after it.
+fn status_of_folder(folder: &TestFolder, url: &str, options: &[&str]) -> Vec<OsString> {
+    let mut arguments = vec![
+        OsString::from("--source"),
+        folder.path.clone().into_os_string(),
+    ];
+    arguments.extend(
+        ["status", "--url", url]
+            .iter()
+            .chain(options)
+            .map(OsString::from),
+    );
+    arguments
+}
+
 /// What one use of the command line left behind.
 struct Ran {
     status: ExitCode,
@@ -75,14 +108,71 @@ fn run<A: AsRef<OsStr>>(command_line: &CommandLine, arguments: &[A]) -> Ran {
     }
 }
 
+/// The variables that a command line of a test reads, in place of those of the test process.
+fn environment(variables: &[(&str, &str)]) -> Environment {
+    Environment::Given(
+        variables
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), OsString::from(value)))
+            .collect(),
+    )
+}
+
+/// Stands in for a question whose answer is shown, which no test of these asks.
+fn no_shown_question(question: &str) -> io::Result<String> {
+    Err(io::Error::other(format!(
+        "no test asks a question that is shown: {question}"
+    )))
+}
+
+/// Standard input that is not a terminal, so that no question is asked.
+const NO_TERMINAL: Terminal = Terminal {
+    is_interactive: || false,
+    ask: no_shown_question,
+    ask_hidden: |question| Err(io::Error::other(format!("no one can answer {question}"))),
+};
+
+/// Gives a command line that reads no variable and no terminal of the test process.
+fn isolated(command_line: CommandLine) -> CommandLine {
+    command_line
+        .with_environment(Environment::Given(BTreeMap::new()))
+        .with_terminal(NO_TERMINAL)
+}
+
 /// The standalone tool.
 fn tool() -> CommandLine {
-    CommandLine::with_source_folder(BUILD)
+    isolated(CommandLine::with_source_folder(BUILD))
 }
 
 /// A program with the sample source of this package built in.
 fn program() -> CommandLine {
-    CommandLine::with_built_in_source(sample_source(), BUILD)
+    program_of(sample_source())
+}
+
+/// A program with a source that a test made.
+fn program_of(source: Source) -> CommandLine {
+    isolated(CommandLine::with_built_in_source(source, BUILD))
+}
+
+/// The address that a test gives for the server of the tests. It ends with a slash, so that it
+/// never equals the default address, also where the server of the tests is at that address.
+fn server_url() -> String {
+    format!("http://{}/", crate::server::address())
+}
+
+/// Runs a command line from inside a test that has an async runtime, which a command cannot be run
+/// from directly, because it makes a runtime of its own.
+async fn run_apart<A>(command_line: CommandLine, arguments: &[A]) -> Ran
+where
+    A: AsRef<OsStr>,
+{
+    let arguments: Vec<OsString> = arguments
+        .iter()
+        .map(|argument| argument.as_ref().to_owned())
+        .collect();
+    tokio::task::spawn_blocking(move || run(&command_line, &arguments))
+        .await
+        .unwrap_or_else(|error| panic!("the command line panicked: {error}"))
 }
 
 fn sample_source() -> Source {

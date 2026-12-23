@@ -9,14 +9,18 @@ pub(super) fn client() -> Client {
         .with_user("default")
 }
 
-/// A client of a port of this machine where nothing listens.
-pub(super) fn client_of_no_server() -> Client {
+/// A port of this machine where nothing listens.
+pub(super) fn free_port() -> u16 {
     // The port is free again as soon as the listener is dropped, so nothing listens on it.
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
+    std::net::TcpListener::bind("127.0.0.1:0")
         .and_then(|listener| listener.local_addr())
         .unwrap_or_else(|error| panic!("this machine has no free port: {error}"))
-        .port();
-    Client::default().with_url(format!("http://127.0.0.1:{port}"))
+        .port()
+}
+
+/// A client of a port of this machine where nothing listens.
+pub(super) fn client_of_no_server() -> Client {
+    Client::default().with_url(format!("http://127.0.0.1:{}", free_port()))
 }
 
 /// The host and the HTTP port of the server.

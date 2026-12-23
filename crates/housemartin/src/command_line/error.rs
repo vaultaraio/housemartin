@@ -6,7 +6,9 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use crate::FolderError;
+use serde::Serialize;
+
+use crate::{FolderError, RunError};
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum CommandLineError {
@@ -34,6 +36,36 @@ pub(super) enum CommandLineError {
         "could not write the result to standard output; make sure that what reads the output of the program is still open: {error}"
     )]
     OutputNotWritten { error: io::Error },
+    #[error(transparent)]
+    Run(#[from] RunError),
+    #[error(
+        "the variable `{name}` holds text that is not UTF-8; set it to text that is, or unset it"
+    )]
+    VariableNotUtf8 { name: &'static str },
+    #[error(
+        "the address of the server holds a user name or a password, before its host or in its query; give the address without them, the user name with `--user` or `HOUSEMARTIN_USER`, and the password with `HOUSEMARTIN_PASSWORD` or `--ask-password`, so that no password stays in the history of a shell"
+    )]
+    CredentialsInAddress,
+    #[error(
+        "the address `{url}` does not start with `http://` or `https://`; give an address such as `http://localhost:8123`"
+    )]
+    UnsupportedScheme { url: String },
+    #[error(
+        "an `https://` address needs the root certificates of the system, and none that can be used was found; install them (in a container image, the package of the certificates), or name a file of certificates in the variable `SSL_CERT_FILE`"
+    )]
+    NoRootCertificates,
+    #[error(
+        "`--ask-password` asks on the terminal, and standard input is not one; run the command from a terminal, or give the password in the variable `HOUSEMARTIN_PASSWORD`"
+    )]
+    NotATerminal,
+    #[error(
+        "could not read the password from the terminal; run the command again, or give the password in the variable `HOUSEMARTIN_PASSWORD`: {error}"
+    )]
+    PasswordNotRead { error: io::Error },
+    #[error(
+        "could not start the runtime that the command needs; make sure that the system can give the program more open files and threads: {error}"
+    )]
+    RuntimeNotStarted { error: io::Error },
 }
 
 impl CommandLineError {
@@ -46,6 +78,14 @@ impl CommandLineError {
             Self::FolderNotCreated { .. } => "folder-not-created",
             Self::FileNotWritten { .. } => "file-not-written",
             Self::OutputNotWritten { .. } => "output-not-written",
+            Self::Run(error) => error.kind(),
+            Self::VariableNotUtf8 { .. } => "variable-not-utf8",
+            Self::CredentialsInAddress => "credentials-in-address",
+            Self::UnsupportedScheme { .. } => "unsupported-scheme",
+            Self::NoRootCertificates => "no-root-certificates",
+            Self::NotATerminal => "not-a-terminal",
+            Self::PasswordNotRead { .. } => "password-not-read",
+            Self::RuntimeNotStarted { .. } => "runtime-not-started",
         }
     }
 }
@@ -58,6 +98,18 @@ pub(super) fn write_result(
     out.write_fmt(text)
         .and_then(|()| out.flush())
         .map_err(|error| CommandLineError::OutputNotWritten { error })
+}
+
+pub(super) fn write_json(
+    out: &mut dyn Write,
+    value: &impl Serialize,
+) -> Result<(), CommandLineError> {
+    serde_json::to_writer(&mut *out, value).map_err(|error| {
+        CommandLineError::OutputNotWritten {
+            error: error.into(),
+        }
+    })?;
+    write_result(out, format_args!("\n"))
 }
 
 pub(super) fn report(error: &CommandLineError, err: &mut dyn Write) -> ExitCode {

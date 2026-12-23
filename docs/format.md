@@ -4,7 +4,7 @@ Format version 1, a draft that may change until the first release.
 
 This document says what a source is and how an implementation reads it, what the ledger holds and how it is read, what an `up` or a `down` sends, how every migration is listed with its state, how a run carries that out on a server, how a person resolves a statement, how a person clears a stale lock, how a status reads a target, what a dry run returns, and what the command line takes and prints. A source is the set of migrations and the settings that the tool is given. The ledger is the table in the target where the tool records what it did. Every implementation, in Rust or in another language, follows these rules, and the cases in [the conformance suite](../conformance/README.md) check them. A change to a rule changes this document and its cases in the same pull request.
 
-This version covers reading a source and its settings, [building a source into a binary](#a-source-that-is-built-into-a-binary), the text, the checksum, the sections and the statements of each migration, the [session statements](#session-statements) that are refused, reading the rows of [the ledger](#the-ledger), [the plan](#the-plan) of an `up` and of a `down`, [the listing](#the-listing) of every migration, [a run](#a-run) on one server, [a resolve](#resolve), [an unlock](#unlock), [a status](#status), [a dry run](#a-dry-run) and [the command line](#the-command-line) with `check` and `new`. Not built yet: the commands of the command line that need a server, and a run on a cluster.
+This version covers reading a source and its settings, [building a source into a binary](#a-source-that-is-built-into-a-binary), the text, the checksum, the sections and the statements of each migration, the [session statements](#session-statements) that are refused, reading the rows of [the ledger](#the-ledger), [the plan](#the-plan) of an `up` and of a `down`, [the listing](#the-listing) of every migration, [a run](#a-run) on one server, [a resolve](#resolve), [an unlock](#unlock), [a status](#status), [a dry run](#a-dry-run) and [the command line](#the-command-line) with `check`, `new` and `status`. Not built yet: `up`, `down`, `resolve` and `unlock` on the command line, and a run on a cluster.
 
 ## What an implementation is given
 
@@ -797,7 +797,7 @@ The request also carries the query id `<ledger database>-<seq>`, where `<seq>` i
 | --- | --- | --- |
 | An answer with no error | `finished` | |
 | An error from the server | `unknown` | `error_code` and `message` |
-| No answer, as when the connection is lost | `unknown` | `error_code` 0, and the client's error as `message` |
+| No answer, as when the connection is lost | `unknown` | `error_code` 0, and the client's error with its causes as `message` |
 
 The `message` of an error from the server is its text, without the line feed at its end. The error code is read from the start of that text: `Code: `, a number that fits in 32 bits, then `.`. It is 0 when the text does not start that way.
 
@@ -823,7 +823,7 @@ When the `started` row cannot be written, the statement is not sent. When the ou
 | `statement-failed` | A statement was sent and failed | version, name, section, position, query id, and the request's error |
 | `outcome-not-written` | The row of an outcome could not be written | version, name, section, position, query id, the statement's error if it failed, and the error of the write |
 
-The error of a request is an error code, read as above, and a text. The [kinds of a ledger, of a plan and of a resolve](#error-kinds) reach the caller unchanged, except that an unlock gives an error of the ledger inside `unlock-not-recorded`. A run of `resolve` can end with `server-not-answering`, `request-failed`, `locked` or `lock-not-released`. A run of `unlock` can end with `server-not-answering`, `request-failed`, `not-locked`, `lock-differs`, `unlock-not-recorded` or `lock-not-released`. A [status](#status) is not a run, and [its kinds](#the-kinds-that-a-status-can-end-with) are listed with it. A [dry run](#a-dry-run) is not a run either, and [its kinds](#the-kinds-that-a-dry-run-can-end-with) are listed with it. The kind `bad-ledger-database` ends no run, because the caller gets it when it gives the name.
+The error of a request is an error code, read as above, and a text. When no answer came, the text is the client's message followed by each of its causes, joined with `": "`. The [kinds of a ledger, of a plan and of a resolve](#error-kinds) reach the caller unchanged, except that an unlock gives an error of the ledger inside `unlock-not-recorded`. A run of `resolve` can end with `server-not-answering`, `request-failed`, `locked` or `lock-not-released`. A run of `unlock` can end with `server-not-answering`, `request-failed`, `not-locked`, `lock-differs`, `unlock-not-recorded` or `lock-not-released`. A [status](#status) is not a run, and [its kinds](#the-kinds-that-a-status-can-end-with) are listed with it. A [dry run](#a-dry-run) is not a run either, and [its kinds](#the-kinds-that-a-dry-run-can-end-with) are listed with it. The kind `bad-ledger-database` ends no run, because the caller gets it when it gives the name.
 
 Apart from `bad-ledger-database`, the kinds of a run have no case in the conformance suite, because a case holds no server, and each implementation tests those against a real server. The rule behind `bad-ledger-database` has its cases with the settings, in `read/`, and the check of a name that a caller gives needs no server.
 
@@ -1066,7 +1066,7 @@ A dry run ends with `server-not-answering`, with `request-failed` when the read 
 
 ## The command line
 
-The *command line* is the commands that a person types, with their options, what each prints and its exit status. Two programs have it, and they are one implementation ([record 0009](adr/0009-the-command-set-from-one-line.md), [record 0058](adr/0058-the-first-build-of-the-command-line.md), [record 0059](adr/0059-the-command-line-is-a-feature-and-one-macro.md)):
+The *command line* is the commands that a person types, with their options, what each prints and its exit status. Two programs have it, and they are one implementation ([record 0009](adr/0009-the-command-set-from-one-line.md), [record 0058](adr/0058-the-first-build-of-the-command-line.md), [record 0059](adr/0059-the-command-line-is-a-feature-and-one-macro.md), [record 0060](adr/0060-how-the-command-line-is-told-its-server.md), [record 0061](adr/0061-what-status-prints.md)):
 
 - The *standalone tool*, the binary `housemartin`, which reads its source from a folder.
 - A program with a built-in source, which gets the commands from one line of its own code.
@@ -1077,6 +1077,7 @@ The *command line* is the commands that a person types, with their options, what
 | --- | --- | --- | --- |
 | `new "<name>"` | yes | no | no |
 | `check` | yes | yes | no |
+| `status` | yes | yes | yes |
 
 A program with a built-in source has no `new`, because `new` writes a file into a source folder and its source is inside the program. There is no `help` command.
 
@@ -1085,6 +1086,51 @@ A program with a built-in source has no `new`, because `new` writes a file into 
 - `--source <folder>`, in the standalone tool only, names the source folder. It may stand before or after the command. A relative path is taken from the folder that the tool runs in. Without the option the folder is `migrations`.
 - `--help` or `-h` describes the program, or a command when it follows one.
 - `--version` or `-V` prints the [build](adr/0049-where-the-build-and-the-label-come-from.md) and a line end: for the standalone tool its name and version, such as `housemartin 0.0.0`, and for a program with a built-in source that program's package name and version. A command does not take it: `check --version` is wrong usage.
+
+### The options that name the server
+
+A command that needs a server takes these options, in both programs. They stand after the command.
+
+| Option | Variable | When neither is given |
+| --- | --- | --- |
+| `--url <address>` | `HOUSEMARTIN_URL` | `http://localhost:8123` |
+| `--user <name>` | `HOUSEMARTIN_USER` | no user is named |
+| `--database <name>` | `HOUSEMARTIN_DATABASE` | no database is named |
+
+A flag wins over its variable. A variable that is set to the empty text is used as it is. A variable that the command reads and whose value is not UTF-8 is refused with `variable-not-utf8`.
+
+The **password** is never a flag. It is the variable `HOUSEMARTIN_PASSWORD`, or with `--ask-password` the answer to a question on the terminal, which does not show what is typed, and then the variable is not read. `--ask-password` when standard input is not a terminal is refused with `not-a-terminal`.
+
+The **address** starts with `http://` or `https://`, in lowercase. An address with another scheme is refused with `unsupported-scheme`. An address is refused with `credentials-in-address` when it holds an `@` anywhere (one that belongs in a path or in a query is written `%40`), or a part of its query, split at `&`, whose name, as typed, is `user` or `password`: the HTTP interface of the server reads both from the query (checked on ClickHouse 27.1.1.785 on 23 December 2026). An address may name a database with `?database=`, and `--database` or its variable wins over it.
+
+An `https://` address is spoken to over TLS with the root certificates of the system. The variables `SSL_CERT_FILE` and `SSL_CERT_DIR` name certificates to use in place of the system's (`rustls-native-certs` 0.8.5, read on 23 December 2026). When no certificate can be used, the command ends with `no-root-certificates`. An `http://` address needs none.
+
+No test of this repository covers a run over HTTPS that succeeds, because its test server has no certificate. A test covers the failure: an `https://` address of a server that speaks plain HTTP ends with `server-not-answering`, and the message holds the error of the TLS library. One `status` over HTTPS that succeeded was made by hand on 23 December 2026, on macOS 27.2.1 with ClickHouse 27.1.1.785, `clickhouse` 0.15.3, `rustls` 0.23.49 and `rustls-native-certs` 0.8.5, with `SSL_CERT_FILE` naming the certificate of the throwaway authority that had signed the server's.
+
+All of these refusals come before any request is sent.
+
+### `status`
+
+`status` takes [a status](#status) of the target with the source, prints it and changes nothing. The exit status is 0 whenever the status was read, also when an `up` would be refused.
+
+#### The text
+
+The text is for people and is not part of the format. It holds, in this order: the address; the database, when one is named; the name of the ledger's database; who holds the lock, or that no lock was seen; one line for each entry of [the listing](#the-listing) with its version, name and state, a mark when it has no file and a mark when it is ahead, and under it each of its reasons; and what an `up` would do now.
+
+#### The JSON
+
+With `--json`, `status` prints one JSON object and a line end, and nothing else on standard output. Its keys and fixed words are part of the format. A key is always there, and a value that is absent is `null`. A reader must ignore a key that it does not know, so that a later version can add one.
+
+| Key | Value |
+| --- | --- |
+| `server` | object with `url`, the address in use, written as it was given, and `database`, the database that the option, its variable or the address names, or `null` |
+| `ledger_database` | text |
+| `lock` | `null`, or an object with `user`, `since`, `build` and `label` |
+| `migrations` | array with one object for each entry of the listing, in its order: `version` (number), `name`, `file` (text or `null`), `state` (`applied`, `partly-reverted`, `partly-applied` or `pending`), `reasons` (array) and `ahead` (`true` or `false`) |
+| a reason | object with `kind`, the details of that kind with the names of [the error kinds](#error-kinds), and `message`; a `section` is `up` or `down` |
+| `up` | object with `outcome`: `apply` with `count`, `nothing-to-do`, or `refused` with `reason`, a reason |
+
+`up` compares the source with the ledger only. An `up` is still refused with `locked` while the lock is held, so a program must also read `lock`. A status that cannot be read prints no object: it gives its error as [every error](#output-and-exit-status) does.
 
 ### `check`
 
@@ -1134,7 +1180,7 @@ A result goes to standard output. An error goes to standard error as `error (<ki
 
 ### The error kinds of the command line
 
-A command ends with a kind of a source, of a folder that is read, or with one of these.
+A command ends with a kind of a source, of a folder that is read, of [a status](#the-kinds-that-a-status-can-end-with), or with one of these.
 
 | Kind | When | The error holds |
 | --- | --- | --- |
@@ -1143,8 +1189,15 @@ A command ends with a kind of a source, of a folder that is read, or with one of
 | `folder-not-created` | The source folder cannot be created | its path, and what the operating system answered |
 | `file-not-written` | The new file cannot be created or written | its path, and what the operating system answered |
 | `output-not-written` | A result cannot be written to standard output | what the operating system answered |
+| `variable-not-utf8` | A variable that the command reads holds text that is not UTF-8 | the name of the variable |
+| `credentials-in-address` | The address holds a user name or a password | nothing, so that no password is repeated |
+| `unsupported-scheme` | The address starts with neither `http://` nor `https://` | the address |
+| `no-root-certificates` | An `https://` address, and no root certificate of the system can be used | nothing |
+| `not-a-terminal` | `--ask-password` when standard input is not a terminal | nothing |
+| `password-not-read` | The password cannot be read from the terminal | what the operating system answered |
+| `runtime-not-started` | The runtime that the command needs cannot be started | what the operating system answered |
 
-These kinds have no case in the conformance suite. Each implementation tests them on real folders.
+These kinds have no case in the conformance suite. Each implementation tests them on real folders, and against a real server where a request is sent.
 
 ## Order of checks of a source
 

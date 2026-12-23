@@ -10,9 +10,19 @@ description = "Schema migrations for ClickHouse: applies and reverts the migrati
 readme = "README.md"
 
 [features]
-# The command line: the macro `command_line!` and its parser. Off by default, so a program that only calls the library
-# compiles no parser.
-cli = ["dep:clap"]
+# The command line: the macro `command_line!`, its parser, the runtime that a command waits on, the question for a
+# password, and TLS for an `https://` address with the root certificates of the system. Off by default, so a program
+# that only calls the library compiles none of them.
+cli = [
+    "dep:clap",
+    "dep:hyper-util",
+    "dep:rpassword",
+    "dep:rustls",
+    "dep:rustls-native-certs",
+    "dep:tokio",
+    "clickhouse/rustls-tls-aws-lc",
+    "clickhouse/rustls-tls-native-roots",
+]
 
 [[example]]
 name = "command_line"
@@ -23,16 +33,22 @@ clap = { workspace = true, optional = true }
 clickhouse = { workspace = true }
 housemartin-core = { workspace = true }
 housemartin-macros = { workspace = true }
+hyper-util = { workspace = true, optional = true }
+rpassword = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
+rustls-native-certs = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+tokio = { workspace = true, optional = true }
 
 [dev-dependencies]
 # The tests, the example and the doc examples of the command line need the feature `cli`. This line turns it on for
 # them and for nothing else: a build of the library alone compiles no parser (checked with Cargo 1.99.1 on
 # 23 December 2026).
 housemartin = { path = ".", features = ["cli"] }
-tokio = { workspace = true }
+# rt-multi-thread is for #[tokio::main] in the first example of the library's documentation. No test needs it.
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 
 [lints]
 workspace = true

@@ -1,6 +1,6 @@
 # The everyday commands of this repository. Run `just` to list them.
 #
-# `just check` needs only a Rust toolchain, just and pre-commit.
+# `just check` needs a Rust toolchain, with the C compiler that it needs to link, just and pre-commit.
 # `just ci` adds the checks that need more tools and a ClickHouse server. CI installs those tools, starts a
 # server and then runs `just ci`.
 
