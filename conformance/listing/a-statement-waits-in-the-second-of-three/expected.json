@@ -1,0 +1,7 @@
+{
+  "migrations": [
+    { "version": 1, "name": "create_trades", "file": "0001_create_trades.sql", "state": "applied", "reasons": [], "ahead": false },
+    { "version": 2, "name": "add_columns", "file": "0002_add_columns.sql", "state": "partly-applied", "reasons": [ { "kind": "statement-waiting-for-a-person", "version": 2, "section": "up", "position": 2 } ], "ahead": false },
+    { "version": 3, "name": "create_quotes", "file": "0003_create_quotes.sql", "state": "pending", "reasons": [], "ahead": false }
+  ]
+}

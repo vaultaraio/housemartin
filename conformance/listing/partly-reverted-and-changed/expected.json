@@ -1,0 +1,5 @@
+{
+  "migrations": [
+    { "version": 1, "name": "create_trades", "file": "0001_create_trades.sql", "state": "partly-reverted", "reasons": [ { "kind": "migration-partly-reverted", "version": 1 }, { "kind": "applied-migration-changed", "version": 1, "file": "0001_create_trades.sql" } ], "ahead": false }
+  ]
+}

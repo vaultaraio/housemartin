@@ -15,6 +15,7 @@ mod checksum;
 mod error;
 mod expected;
 mod ledger;
+mod listing;
 mod parse_check;
 mod plan;
 mod read;
@@ -25,13 +26,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
 
-use housemartin_core::{LedgerState, Plan, Source};
+use housemartin_core::{LedgerState, Listing, Plan, Source, UpCommand};
 
 use case::{Case, Failure, entries};
 use checksum::{ExpectedChecksums, checksum_problems};
 use error::{ExpectedError, KINDS};
 use expected::{Expected, refused_problems};
 use ledger::{ExpectedLedger, LedgerFile, state_problems};
+use listing::{ExpectedListing, listing_problems, plan_problems};
 use parse_check::{ExpectedCut, StatementFile, cut_problems};
 use plan::{CommandFile, ExpectedDownPlan, ExpectedUpPlan, down_problems, up_problems};
 use read::{ExpectedSource, accepted_problems};
@@ -61,13 +63,14 @@ impl Run {
                             | "statements"
                             | "ledger"
                             | "plan"
+                            | "listing"
                             | "parse-check"
                             | "resolve"
                             | "captures"
                     ) {
                         self.fail(&Failure::new(
                             &entry.path,
-                            "only README.md and the folders read, checksum, statements, ledger, plan, parse-check, resolve and captures belong in conformance",
+                            "only README.md and the folders read, checksum, statements, ledger, plan, listing, parse-check, resolve and captures belong in conformance",
                         ));
                     }
                 }
@@ -79,6 +82,7 @@ impl Run {
         self.check_cases_in(root, "statements", Self::check_statements_case);
         self.check_cases_in(root, "ledger", Self::check_ledger_case);
         self.check_cases_in(root, "plan", Self::check_plan_case);
+        self.check_cases_in(root, "listing", Self::check_listing_case);
         self.check_cases_in(root, "parse-check", Self::check_parse_check_case);
         self.check_cases_in(root, "resolve", Self::check_resolve_case);
     }
@@ -162,12 +166,7 @@ impl Run {
         match case.json("command.json")? {
             CommandFile::Up(arguments) => {
                 let expected: Expected<ExpectedUpPlan> = case.json("expected.json")?;
-                let source = Source::read(case.source.unwrap_or_default()).map_err(|error| {
-                    Failure::new(
-                        folder,
-                        format!("the source is refused with {}: {error}", error.kind()),
-                    )
-                })?;
+                let source = accepted_source(&case, folder)?;
                 let result = Plan::up(&source, &ledger, arguments.command());
                 Ok(self.compare(result, &expected, up_problems))
             }
@@ -180,6 +179,14 @@ impl Run {
                 Ok(self.compare(result, &expected, down_problems))
             }
         }
+    }
+
+    fn check_listing_case(&mut self, folder: &Path) -> Result<Vec<String>, Failure> {
+        let case = Case::open(folder, &["source/", "ledger.json", "expected.json"])?;
+        let ledger = accepted_ledger(&case, folder)?;
+        let expected: ExpectedListing = case.json("expected.json")?;
+        let source = accepted_source(&case, folder)?;
+        Ok(listing_problems(&Listing::of(&source, &ledger), &expected))
     }
 
     fn check_resolve_case(&mut self, folder: &Path) -> Result<Vec<String>, Failure> {
@@ -281,6 +288,17 @@ fn accepted_ledger(case: &Case, folder: &Path) -> Result<LedgerState, Failure> {
     })
 }
 
+/// The source of a case whose source is always one that the core accepts.
+fn accepted_source(case: &Case, folder: &Path) -> Result<Source, Failure> {
+    let files = case.source.clone().unwrap_or_default();
+    Source::read(files).map_err(|error| {
+        Failure::new(
+            folder,
+            format!("the source is refused with {}: {error}", error.kind()),
+        )
+    })
+}
+
 /// A migration gives back the bytes of its file, whatever its checksum is made of.
 fn bytes_problems(source: &Source, files: &BTreeMap<String, Vec<u8>>) -> Vec<String> {
     source
@@ -309,4 +327,60 @@ fn every_conformance_case_passes() {
         "the conformance suite failed:\n{}",
         run.failures.join("\n")
     );
+}
+
+/// This is a fitness function. A person reads the listing of a status before an `up`. If the plan
+/// of an up and the listing told two stories, a status would show no reason while `up` is refused,
+/// or a reason while `up` runs, and nothing would crash to show it. It reads every up of
+/// everything in `plan/`, and every case in `listing/`, which is a source and a ledger too.
+#[test]
+fn an_up_of_everything_is_refused_for_the_first_reason_of_the_listing() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance");
+    let mut failures = Vec::new();
+    let mut compared = 0;
+    for folder in ["plan", "listing"] {
+        let cases = match entries(&root.join(folder)) {
+            Ok(cases) => cases,
+            Err(failure) => panic!("{failure}"),
+        };
+        for case_folder in cases {
+            match up_of_everything(&case_folder.path) {
+                Ok(Some((source, ledger))) => {
+                    compared += 1;
+                    failures.extend(
+                        plan_problems(&source, &ledger).into_iter().map(|problem| {
+                            format!("case {folder}/{}: {problem}", case_folder.name)
+                        }),
+                    );
+                }
+                Ok(None) => {}
+                Err(failure) => failures.push(failure.to_string()),
+            }
+        }
+    }
+    assert!(compared > 0, "no case was compared");
+    assert!(
+        failures.is_empty(),
+        "the plan and the listing disagree:\n{}",
+        failures.join("\n")
+    );
+}
+
+/// The source and the ledger of a case, when they can be used for an up of everything. A case with
+/// another command gives `None`, and a case with no command is one of `listing/`.
+fn up_of_everything(path: &Path) -> Result<Option<(Source, LedgerState)>, Failure> {
+    let case = Case::open(
+        path,
+        &["source/", "ledger.json", "command.json", "expected.json"],
+    )?;
+    if path.join("command.json").is_file() {
+        let command: CommandFile = case.json("command.json")?;
+        if !matches!(command, CommandFile::Up(arguments) if arguments.command() == UpCommand::All) {
+            return Ok(None);
+        }
+    }
+    Ok(Some((
+        accepted_source(&case, path)?,
+        accepted_ledger(&case, path)?,
+    )))
 }
