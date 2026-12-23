@@ -56,7 +56,7 @@ Without it, Cargo compiles the program again after the text of a file changes an
 
 `source!` takes a relative path from the folder of the package's manifest, and `read_folder` takes one from the folder that the program runs in. Stay with `read_folder` when the folder is chosen when the program runs.
 
-To look at a target before you act, call `status`. It shows what is applied, who holds the lock, and either the pending migrations or the reason an `up` would be refused. It only reads, and a lock that is held does not refuse it. Here `runner` is what `housemartin::runner!(client, source)` makes:
+To look at a target before you act, call `status`. It shows who holds the lock and lists every migration with its state (applied, pending or stopped partway) and with each reason that an `up` would be refused because of it. It only reads, and a lock that is held does not refuse it. Here `runner` is what `housemartin::runner!(client, source)` makes:
 
 ```rust
 let status = runner.status().await?;
@@ -68,18 +68,16 @@ if let Some(holder) = status.lock_holder() {
         holder.user, holder.since, holder.build, holder.label
     );
 }
-for (version, migration) in status.ledger().migrations() {
-    if migration.applied().is_some() {
-        println!("applied {} {}", version.get(), migration.name());
+for migration in status.listing().migrations() {
+    println!(
+        "{} {} {}",
+        migration.version().get(),
+        migration.name(),
+        migration.state().name()
+    );
+    for reason in migration.reasons() {
+        println!("  an up would be refused: {reason}");
     }
-}
-match status.up_plan() {
-    Ok(plan) => {
-        for migration in plan.migrations() {
-            println!("pending {} {}", migration.version().get(), migration.name());
-        }
-    }
-    Err(refusal) => println!("an up would be refused: {refusal}"),
 }
 ```
 

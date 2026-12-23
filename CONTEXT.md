@@ -51,6 +51,7 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 **Fit** (of a row) — a row fits its kind when the columns that the kind uses hold what the format allows.
 **State** (of a ledger) — what its rows say when they are read in order, for each migration. No row stores it.
 **State** (of a statement) — what its latest row in the attempt says: done, to send again or waiting for a person.
+**State** (of a migration) — one of four in a listing: applied, partly reverted, partly applied or pending. There the four are exclusive: a partly reverted migration is not also listed as applied, and a partly applied one is not also listed as pending.
 **Position** (of a statement) — the place of a statement in its section, counted from 1.
 **Done** — said of a statement whose latest row in the attempt is `finished`, or `resolved` as ran.
 **To send again** — said of a statement whose latest row in the attempt is `refused`, or `resolved` as not run.
@@ -69,7 +70,7 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 **Stored down** — the statements of a down as an `applied` or `adopted` row holds them.
 **Partly applied** — said of a pending migration with a statement of its attempt done or waiting for a person. The target may hold part of its up.
 **Partly reverted** — said of an applied migration with a statement of its attempt done or waiting for a person. The target may hold part of its down.
-**Ahead** — said of a target that holds applied migrations with no file in the source, each with a version above the highest version in the source. A pending migration never counts, not even one that stopped partway.
+**Ahead** — said of a target that holds applied migrations with no file in the source, each with a version above the highest version in the source. A pending migration never counts, not even one that stopped partway. In a listing the word is also said of one applied migration with no file whose version is above the highest version in the source, whatever the other migrations are, and with a source that holds no migration every applied migration counts as above.
 **Adopt** — recording migrations as applied without running them, for a target that already holds their result. _Avoid_: stamp, baseline.
 **Disposable** — said of a target whose data may be destroyed. Only a disposable target can be rebuilt.
 **Drift** — the source, the ledger and the target's real schema no longer agree. _Avoid_: mismatch.
@@ -80,7 +81,9 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 ## The parts of the tool
 
 **Plan** — the migrations that a command touches, in order, each with the statements to send and its closing row, worked out in full before anything runs.
-**Core** — the part that holds the rules: reading the source, ordering, checksums, reading a ledger, planning and which statement a resolve may name. It does no input or output.
+**Listing** — every migration that the source holds, or that the state of a ledger shows as applied or as stopped partway, in ascending order of version, each with its name, its file, its state, each reason and whether it puts the target ahead. Making it never fails.
+**Reason** (in a listing) — one problem that refuses an `up` of every pending migration because of one migration, with the error kind and the details that the error of the plan has.
+**Core** — the part that holds the rules: reading the source, ordering, checksums, reading a ledger, planning, listing every migration and which statement a resolve may name. It does no input or output.
 **Splitter** — the part of the core that cuts the text of a migration into its up and its down, and each into statements. It refuses a text it cannot cut with certainty, and a text that holds a session statement.
 **Lexer** — the part of the splitter that reads the text one token at a time. A server has a lexer of its own, which the captures compare with it.
 **Runner** — the part that carries out a plan against a target, records a resolve, clears a stale lock, takes a status and makes a dry run. _Avoid_: executor, driver.
@@ -91,7 +94,7 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 **Holder** (of the lock) — the run that holds the lock, as the comment of the lock's table names it: its database user, since when, its build and its label.
 **Stale** (of a lock) — said of a lock whose run is no longer alive. Nothing on the target shows it: a person finds it out.
 **Unlock** — clearing a stale lock by a person's word. Also the command that does it: it takes the lock over, writes one row `unlocked` and releases the lock.
-**Status** — a look at a target that changes nothing: the name of the ledger's database in use, the holder of the lock if there is one, the state of the ledger, and the plan of an up of every pending migration, or the error that refuses that plan. Also the command that takes it. Not a run: it takes no lock.
+**Status** — a look at a target that changes nothing: the name of the ledger's database in use, the holder of the lock if there is one, the state of the ledger, the plan of an up of every pending migration, or the error that refuses that plan, and the listing. Also the command that takes it. Not a run: it takes no lock.
 **Takeover** — the step of an unlock that replaces the lock that was named with the lock of the unlock's own run, in one statement.
 **Text without its data** (of a statement) — the statement up to and including its first word `VALUES` that follows a word `INSERT`. The parse check sends it when a server refuses the whole statement.
 **Query id** — the name under which a server runs a request, which the runner sets on each statement of a migration.

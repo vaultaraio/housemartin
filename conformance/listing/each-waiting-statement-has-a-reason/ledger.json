@@ -1,0 +1,8 @@
+{
+  "rows": [
+    { "seq": 1, "kind": "started", "format": 1, "version": 1, "name": "create_trades", "section": "down", "position": 1, "text": "ALTER TABLE trades DROP COLUMN note" },
+    { "seq": 2, "kind": "started", "format": 1, "version": 1, "name": "create_trades", "section": "up", "position": 2, "text": "ALTER TABLE trades ADD COLUMN note String" },
+    { "seq": 3, "kind": "unknown", "format": 1, "version": 1, "name": "create_trades", "section": "up", "position": 2 },
+    { "seq": 4, "kind": "started", "format": 1, "version": 1, "name": "create_trades", "section": "up", "position": 1, "text": "CREATE TABLE trades (id UInt64) ENGINE = MergeTree ORDER BY id" }
+  ]
+}

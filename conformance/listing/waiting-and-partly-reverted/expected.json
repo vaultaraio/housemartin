@@ -1,0 +1,5 @@
+{
+  "migrations": [
+    { "version": 1, "name": "create_trades", "file": "0001_create_trades.sql", "state": "partly-reverted", "reasons": [ { "kind": "statement-waiting-for-a-person", "version": 1, "section": "down", "position": 1 }, { "kind": "migration-partly-reverted", "version": 1 } ], "ahead": false }
+  ]
+}

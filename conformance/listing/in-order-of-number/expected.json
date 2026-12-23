@@ -1,0 +1,6 @@
+{
+  "migrations": [
+    { "version": 9, "name": "create_trades", "file": null, "state": "applied", "reasons": [ { "kind": "applied-migration-missing", "version": 9, "name": "create_trades" } ], "ahead": false },
+    { "version": 10, "name": "add_note", "file": "10_add_note.sql", "state": "applied", "reasons": [], "ahead": false }
+  ]
+}

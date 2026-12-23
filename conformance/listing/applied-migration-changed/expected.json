@@ -1,0 +1,5 @@
+{
+  "migrations": [
+    { "version": 1, "name": "create_trades", "file": "0001_create_trades.sql", "state": "applied", "reasons": [ { "kind": "applied-migration-changed", "version": 1, "file": "0001_create_trades.sql" } ], "ahead": false }
+  ]
+}

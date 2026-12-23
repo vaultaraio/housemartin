@@ -29,6 +29,11 @@ conformance/
       ledger.json    the rows of the ledger
       command.json   the command
       expected.json  the plan, or the error
+  listing/           cases for the listing of every migration
+    <case-name>/
+      source/        the files of the source, if it has any
+      ledger.json    the rows of the ledger
+      expected.json  the listing
   parse-check/       cases for the text of a statement without its data
     <case-name>/
       statement.json the text of one statement
@@ -43,11 +48,11 @@ conformance/
     answers.json     the server's answers, with its version and the date
 ```
 
-A case is one folder. Nothing else may sit in `conformance/` or in a case folder, and nothing but the two files may sit in `captures/`. A case folder in `ledger/` holds exactly `ledger.json` and `expected.json`. A case folder in `plan/` holds `ledger.json`, `command.json`, `expected.json` and, for an up with files, `source/`. A case folder in `parse-check/` holds exactly `statement.json` and `expected.json`. A case folder in `resolve/` holds exactly `ledger.json`, `command.json` and `expected.json`. The Rust test fails on a stray file, such as a `.DS_Store` that Finder writes, and names it. That is on purpose: a case that is not read is a case that does not protect anyone.
+A case is one folder. Nothing else may sit in `conformance/` or in a case folder, and nothing but the two files may sit in `captures/`. A case folder in `ledger/` holds exactly `ledger.json` and `expected.json`. A case folder in `plan/` holds `ledger.json`, `command.json`, `expected.json` and, for an up with files, `source/`. A case folder in `listing/` holds `ledger.json`, `expected.json` and, when the source has files, `source/`. A case folder in `parse-check/` holds exactly `statement.json` and `expected.json`. A case folder in `resolve/` holds exactly `ledger.json`, `command.json` and `expected.json`. The Rust test fails on a stray file, such as a `.DS_Store` that Finder writes, and names it. That is on purpose: a case that is not read is a case that does not protect anyone.
 
 ## The input of a case
 
-This holds for the cases in `read/`, `checksum/` and `statements/`, and for `source/` in `plan/`. The input of a case in `ledger/` is [its rows](#the-input-of-a-case-in-ledger), a case in `plan/` has [its own parts](#the-input-of-a-case-in-plan), a case in `parse-check/` is [one statement](#the-cases-in-parse-check), and a case in `resolve/` is [a ledger and a statement of it](#the-cases-in-resolve).
+This holds for the cases in `read/`, `checksum/` and `statements/`, and for `source/` in `plan/` and in `listing/`. The input of a case in `ledger/` is [its rows](#the-input-of-a-case-in-ledger), a case in `plan/` has [its own parts](#the-input-of-a-case-in-plan), a case in `listing/` has [a source and a ledger](#the-input-of-a-case-in-listing), a case in `parse-check/` is [one statement](#the-cases-in-parse-check), and a case in `resolve/` is [a ledger and a statement of it](#the-cases-in-resolve).
 
 The input is the set of every file under `source/`, each with its name and its bytes.
 
@@ -260,6 +265,38 @@ Every key is written in every case, apart from `ahead` in a down. A checksum in 
 { "error": { "kind": "done-statement-changed", "version": 1, "position": 2 } }
 ```
 
+## The input of a case in `listing/`
+
+A case in `listing/` asks for [the listing](../docs/format.md#the-listing) of a source and a ledger.
+
+- `ledger.json` holds the rows of a ledger, in the form of [the cases in `ledger/`](#the-input-of-a-case-in-ledger). Read it into the state of the ledger. It is always a ledger that the format accepts.
+- `source/` holds the source, with its files as in `read/`. It is absent when the source has no file. The source is always one that the format accepts.
+
+## The expected result of a case in `listing/`
+
+A listing never fails, so `expected.json` has no `ok` and no `error`. It holds one JSON object with the key `migrations`, the entries in ascending order of version:
+
+```json
+{
+  "migrations": [
+    { "version": 1, "name": "create_trades", "file": "0001_create_trades.sql", "state": "applied", "reasons": [], "ahead": false },
+    {
+      "version": 2, "name": "add_columns", "file": "0002_add_columns.sql", "state": "partly-applied",
+      "reasons": [ { "kind": "statement-waiting-for-a-person", "version": 2, "section": "up", "position": 2 } ],
+      "ahead": false
+    },
+    { "version": 3, "name": "create_quotes", "file": "0003_create_quotes.sql", "state": "pending", "reasons": [], "ahead": false }
+  ]
+}
+```
+
+- `file` is the name of the file, as given, or `null` when the source holds no file.
+- `state` is `applied`, `partly-reverted`, `partly-applied` or `pending`.
+- `reasons` is a list, `[]` when there is none. A reason has the form of the `error` of a case in `plan/`: `kind` and the details of that kind.
+- `ahead` is `true` or `false`.
+
+Every key is written in every case.
+
 ## The cases in `parse-check/`
 
 A case asks for [the text of a statement without its data](../docs/format.md#data-after-values), which the parse check of a run uses. `statement.json` holds one JSON object with the key `text`, the text of one statement:
@@ -370,6 +407,9 @@ The command makes a scratch database named `housemartin_capture`, refuses to run
 - The checksum and the stored down of an applied migration are those of its latest `applied` or `adopted` row, also when no `reverted` row stands between that row and an earlier one.
 - Only a `started` row of the attempt gives a statement its text. A text on a row of another kind is not read, and a `started` row from before the attempt gives none.
 - In a plan, compare versions, positions and the N of a command as numbers. `18446744073709551615` must come out exactly. The cases in `plan/` whose names end in `-in-order-of-number` hold versions that sort in another order as text, such as 9 and 10.
+- A listing is in ascending order of version, compared as numbers. It holds one `statement-waiting-for-a-person` for each such statement, and one `done-statement-changed` at most, at the lowest position.
+- In a listing a pending migration is never ahead. An applied migration with no file is either ahead or has the reason `applied-migration-missing`, never both.
+- In a listing the name comes from the ledger when the ledger holds the migration, also when it is pending there.
 - The checks of a plan run in a fixed order, and the cases in `plan/` whose names start with `order-` pin it. The checks of the versions, from a changed file to a changed statement, are one pass over the versions, not one pass for each check.
 - Compare the text of a done statement with the text in the file byte for byte. Find both a statement of the attempt and a statement of a file by its position, not by its place in the list of the attempt.
 - A down never reads the source.
@@ -399,4 +439,4 @@ The rules for statements are in [the format document](../docs/format.md#the-stat
 
 ## The Rust test
 
-`crates/housemartin-core/tests/fitness/conformance/` runs every case in `read/`, in `checksum/`, in `statements/`, in `ledger/`, in `plan/`, in `parse-check/` and in `resolve/`. It reads each ledger of `ledger/` twice: with the rows in the order of the file and in reverse. It also fails if a case is malformed, if a case in `checksum/` or in `statements/` lists no migration, if an error kind has no case, if the source of a case in `plan/` or the ledger of a case in `plan/` or in `resolve/` is refused, if a case of a down holds `source/`, or if `expected.json`, `ledger.json`, `command.json` or `statement.json` holds a field it does not know. The test in its `captures` folder checks the splitter against `captures/`. `crates/housemartin/tests/integration/folder.rs` also reads the `source/` of every case in `read/` and in `statements/` from its folder and expects the same result.
+`crates/housemartin-core/tests/fitness/conformance/` runs every case in `read/`, in `checksum/`, in `statements/`, in `ledger/`, in `plan/`, in `listing/`, in `parse-check/` and in `resolve/`. It reads each ledger of `ledger/` twice: with the rows in the order of the file and in reverse. It also fails if a case is malformed, if a case in `checksum/` or in `statements/` lists no migration, if an error kind has no case, if the source of a case in `plan/` or in `listing/`, or the ledger of a case in `plan/`, `listing/` or `resolve/`, is refused, if a case of a down holds `source/`, or if `expected.json`, `ledger.json`, `command.json` or `statement.json` holds a field it does not know. A second test there takes each case of `plan/` that is an `up` with no `--to`, and each case of `listing/`, and fails unless the plan of an up is refused exactly when the listing holds a reason, with the reason that comes first in the order of the checks of a plan. The test in its `captures` folder checks the splitter against `captures/`. `crates/housemartin/tests/integration/folder.rs` also reads the `source/` of every case in `read/` and in `statements/` from its folder and expects the same result.

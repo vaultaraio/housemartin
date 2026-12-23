@@ -1,5 +1,5 @@
-//! The applied migrations of a ledger. An up compares them with the source, and a down chooses
-//! from them.
+//! The applied migrations of a ledger. A listing compares them with the source, and a down
+//! chooses from them.
 
 use crate::ledger::{Applied, LedgerState, MigrationState};
 use crate::migration::Version;

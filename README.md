@@ -83,7 +83,7 @@ DROP DATABASE market;
 
 The first run creates the ledger, so there is no step before it. `down` takes a `DownCommand`, such as `DownCommand::To(0)` to revert every applied migration. The client has no TLS by default (read in the manifest of `clickhouse` 0.15.3 on 22 December 2026): a program that needs it adds `clickhouse` to its own manifest, in the version that the library uses (0.15 today), with a TLS feature, and Cargo then builds one copy of the client with that feature on (checked with Cargo 1.99.1 on 22 December 2026).
 
-To look at a target before you act, call `status`. It shows what is applied, who holds the lock, and either the pending migrations or the reason an `up` would be refused. It only reads, and a lock that is held does not refuse it. Here `runner` is what `housemartin::runner!(client, source)` makes:
+To look at a target before you act, call `status`. It shows who holds the lock and lists every migration with its state (applied, pending or stopped partway) and with each reason that an `up` would be refused because of it. It only reads, and a lock that is held does not refuse it. Here `runner` is what `housemartin::runner!(client, source)` makes:
 
 ```rust
 let status = runner.status().await?;
@@ -95,18 +95,16 @@ if let Some(holder) = status.lock_holder() {
         holder.user, holder.since, holder.build, holder.label
     );
 }
-for (version, migration) in status.ledger().migrations() {
-    if migration.applied().is_some() {
-        println!("applied {} {}", version.get(), migration.name());
+for migration in status.listing().migrations() {
+    println!(
+        "{} {} {}",
+        migration.version().get(),
+        migration.name(),
+        migration.state().name()
+    );
+    for reason in migration.reasons() {
+        println!("  an up would be refused: {reason}");
     }
-}
-match status.up_plan() {
-    Ok(plan) => {
-        for migration in plan.migrations() {
-            println!("pending {} {}", migration.version().get(), migration.name());
-        }
-    }
-    Err(refusal) => println!("an up would be refused: {refusal}"),
 }
 ```
 
@@ -214,7 +212,7 @@ CI runs `just ci` on every pull request. That adds a secret scan of the history,
 | `CONTEXT.md` | The words the project uses, with one meaning each |
 | `justfile` | The everyday commands |
 
-`housemartin-core` reads a source and its settings, and gives each migration its checksum, the statements of its up and either the statements of its down or the mark that it is irreversible. It also reads the rows of a ledger, given to it as data, and works out the state of each statement and migration. From a source, that state and a command, it makes the plan of an up or of a down: the statements to send, in order, and the row that closes each migration, or one error. It also says whether a person may resolve a statement of a ledger. `housemartin` reads the files of a source from a folder, or has the macro of `housemartin-macros` put them into a binary, and carries such a plan out on one server: it creates the ledger, holds a lock, has the server parse every statement first, and records each statement as it sends it. It also records a person's resolve of a statement, clears a stale lock, reads the status of a target and makes a dry run of an `up` or of a `down`. `housemartin-cli` is a placeholder today.
+`housemartin-core` reads a source and its settings, and gives each migration its checksum, the statements of its up and either the statements of its down or the mark that it is irreversible. It also reads the rows of a ledger, given to it as data, and works out the state of each statement and migration. From a source, that state and a command, it makes the plan of an up or of a down: the statements to send, in order, and the row that closes each migration, or one error. It also lists every migration with its state. It also says whether a person may resolve a statement of a ledger. `housemartin` reads the files of a source from a folder, or has the macro of `housemartin-macros` put them into a binary, and carries such a plan out on one server: it creates the ledger, holds a lock, has the server parse every statement first, and records each statement as it sends it. It also records a person's resolve of a statement, clears a stale lock, reads the status of a target and makes a dry run of an `up` or of a `down`. `housemartin-cli` is a placeholder today.
 
 ## Design
 

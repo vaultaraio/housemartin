@@ -1,0 +1,6 @@
+{
+  "migrations": [
+    { "version": 1, "name": "create_trades", "file": null, "state": "applied", "reasons": [], "ahead": true },
+    { "version": 2, "name": "add_note", "file": null, "state": "applied", "reasons": [], "ahead": true }
+  ]
+}
