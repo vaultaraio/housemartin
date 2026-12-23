@@ -3,7 +3,7 @@
 
 use clickhouse::sql::Identifier;
 
-use super::error::{LockHolder, RunError, request_failed};
+use super::error::{LockHolder, RequestError, RunError, request_failed};
 use super::{Runner, Target};
 
 /// Takes the lock by creating its table. The statement has no `IF NOT EXISTS`, so the server
@@ -42,10 +42,7 @@ pub(super) async fn take_over(
     named: &LockHolder,
 ) -> Result<(LockHolder, String), RunError> {
     let target = runner.target();
-    let Some(comment_read) = read_comment(target)
-        .await
-        .map_err(request_failed("read the lock"))?
-    else {
+    let Some(comment_read) = read_comment(target).await? else {
         return Err(RunError::NotLocked {
             database: target.database.to_string(),
         });
@@ -89,14 +86,42 @@ async fn this_run(runner: &Runner) -> Result<LockHolder, RunError> {
     })
 }
 
-/// The comment of the lock's table, or `None` when there is no such table.
-async fn read_comment(target: Target<'_>) -> Result<Option<String>, clickhouse::error::Error> {
+/// The comment of the lock's table, or `None` when the server shows no such table.
+async fn read_comment(target: Target<'_>) -> Result<Option<String>, RunError> {
     target
         .client
         .query("SELECT comment FROM system.tables WHERE database = ? AND name = 'lock'")
         .bind(target.database)
         .fetch_optional::<String>()
         .await
+        .map_err(request_failed("read the lock"))
+}
+
+/// Who holds the lock, or `None` when there is no lock. It changes nothing. It is an error when
+/// there is a lock that the database user may not see.
+pub(super) async fn holder(target: Target<'_>) -> Result<Option<LockHolder>, RunError> {
+    if let Some(comment) = read_comment(target).await? {
+        return Ok(Some(holder_in(&comment)));
+    }
+    // The server hides a table from a user with no right on it, so there can be a lock although no
+    // comment was found. A read of the table itself then fails, and the server names the right that
+    // the user lacks (checked on ClickHouse 27.1.1.785 on 23 December 2026). The read asks for no
+    // rows, because only the answer matters.
+    let answer = target
+        .client
+        .query("SELECT held FROM ?.lock LIMIT 0")
+        .bind(Identifier(target.database))
+        .execute()
+        .await
+        .map_err(RequestError::from);
+    match answer {
+        Err(error) if !error.is_unknown_table_or_database() => Err(RunError::RequestFailed {
+            purpose: "read the table of the lock",
+            error,
+        }),
+        // There is no lock, or a run took it after the comment was read. The first read stands.
+        Ok(()) | Err(_) => Ok(None),
+    }
 }
 
 /// Who a comment says holds the lock. No run writes a comment that is not this JSON, so the holder

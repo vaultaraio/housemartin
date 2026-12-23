@@ -9,13 +9,8 @@ use housemartin::{
     DownCommand, Resolution, RunError, Runner, Section, Source, StatementToResolve, UpCommand,
 };
 
-use super::failure::{into_a_missing_table, one_table};
+use super::failure::{create_the_missing_table, into_a_missing_table, one_table};
 use crate::target::{LOCK_BY_HAND, Target, holder_by_hand, row};
-
-async fn has_database(target: &Target, database: &str) -> bool {
-    let sql = format!("SELECT count() FROM system.databases WHERE name = '{database}'");
-    target.value::<u64>(&sql).await == 1
-}
 
 #[tokio::test]
 #[ignore = "needs a ClickHouse server"]
@@ -42,7 +37,7 @@ async fn an_up_keeps_its_ledger_in_the_database_that_the_runner_was_given() {
     );
     assert!(!target.has_lock().await);
     assert!(target.has_table(&target.data, "t").await);
-    assert!(!has_database(&target, &named.ledger).await);
+    assert!(!target.has_database(&named.ledger).await);
 }
 
 #[tokio::test]
@@ -93,7 +88,7 @@ async fn two_runners_of_one_source_run_at_the_same_time_with_a_ledger_database_e
         assert!(target.has_table(&target.data, "trades").await);
         assert!(!target.has_lock().await);
     }
-    assert!(!has_database(&first, &named.ledger).await);
+    assert!(!first.has_database(&named.ledger).await);
 }
 
 #[tokio::test]
@@ -122,12 +117,8 @@ async fn every_other_command_uses_the_ledger_database_that_the_runner_was_given(
     };
     assert_eq!(*query_id, format!("{}-3", target.ledger));
 
-    // A person creates the missing table, so that the statement can succeed.
-    target
-        .execute(&format!(
-            "CREATE TABLE {data}.missing (x UInt64) ENGINE = MergeTree ORDER BY x"
-        ))
-        .await;
+    // The next up sends the failed statement again, and this time it must succeed.
+    create_the_missing_table(&target).await;
     let statement = StatementToResolve {
         version: 1,
         section: Section::Up,
@@ -178,7 +169,7 @@ async fn every_other_command_uses_the_ledger_database_that_the_runner_was_given(
             "applied", "started", "finished", "reverted", "unlocked",
         ]
     );
-    assert!(!has_database(&target, &named.ledger).await);
+    assert!(!target.has_database(&named.ledger).await);
 }
 
 /// The check of a name sends no request, so this test needs no server and runs with the tests

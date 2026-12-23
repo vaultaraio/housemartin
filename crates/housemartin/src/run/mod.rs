@@ -1,5 +1,6 @@
-//! One run of an `up`, of a `down`, of a `resolve` or of an `unlock`: its steps in order, from the
-//! check that the server answers to the release of the lock.
+//! What a runner does on a target. A run of an `up`, of a `down`, of a `resolve` or of an
+//! `unlock` takes its steps from the check that the server answers to the release of the lock. A
+//! `status` only reads.
 
 mod error;
 mod ledger;
@@ -7,6 +8,7 @@ mod lock;
 mod parse_check;
 mod resolve;
 mod statement;
+mod status;
 mod unlock;
 
 use clickhouse::Client;
@@ -19,9 +21,10 @@ use ledger::LedgerWriter;
 
 pub use error::{LockHolder, RequestError, RunError};
 pub use resolve::Resolution;
+pub use status::Status;
 
-/// Carries out an `up` or a `down` on one target, records a person's `resolve` and clears a stale
-/// lock with `unlock`.
+/// Carries out an `up` or a `down` on one target, records a person's `resolve`, clears a stale
+/// lock with `unlock` and looks at the target with `status`.
 #[derive(Debug, Clone)]
 pub struct Runner {
     client: Client,
@@ -31,7 +34,7 @@ pub struct Runner {
     ledger_database: String,
 }
 
-/// The server of a run and the database that holds its ledger.
+/// The server that a command works on and the database that holds its ledger.
 #[derive(Clone, Copy)]
 struct Target<'a> {
     client: &'a Client,
@@ -327,7 +330,7 @@ impl Runner {
         outcome.and_then(|value| released.map(|()| value))
     }
 
-    /// The first step of every run.
+    /// The first step of every run, and of a status.
     async fn server_answers(&self) -> Result<(), RunError> {
         self.client
             .query("SELECT 1")

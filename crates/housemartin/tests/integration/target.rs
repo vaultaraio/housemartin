@@ -1,5 +1,6 @@
-//! What one test works on: a ledger database and a data database with names of their own, so that
-//! tests can run at the same time and a test that failed earlier cannot disturb a later run.
+//! What one test works on: a ledger database and a data database, and for one test a database user,
+//! with names of their own, so that tests can run at the same time and a test that failed earlier
+//! cannot disturb a later run.
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -104,6 +105,20 @@ pub(super) fn macro_build() -> String {
     format!("housemartin {}", env!("CARGO_PKG_VERSION"))
 }
 
+/// What no other test, and no other run of the tests, puts in a name.
+fn unique() -> String {
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
+    let nanoseconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_else(|error| panic!("the clock is before 1970: {error}"))
+        .as_nanos();
+    format!(
+        "{}_{nanoseconds}_{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
 pub(super) struct Target {
     pub(super) client: Client,
     pub(super) ledger: String,
@@ -115,16 +130,7 @@ pub(super) struct Target {
 impl Target {
     /// Makes the names and creates the data database. The run under test creates the other one.
     pub(super) async fn new() -> Self {
-        static COUNTER: AtomicU32 = AtomicU32::new(0);
-        let nanoseconds = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_else(|error| panic!("the clock is before 1970: {error}"))
-            .as_nanos();
-        let unique = format!(
-            "{}_{nanoseconds}_{}",
-            std::process::id(),
-            COUNTER.fetch_add(1, Ordering::Relaxed)
-        );
+        let unique = unique();
         let target = Self {
             client: client(),
             ledger: format!("hm_ledger_{unique}"),
@@ -237,6 +243,11 @@ impl Target {
             .unwrap_or_else(|error| panic!("the core refuses the ledger: {error}"))
     }
 
+    pub(super) async fn has_database(&self, database: &str) -> bool {
+        let sql = format!("SELECT count() FROM system.databases WHERE name = '{database}'");
+        self.value::<u64>(&sql).await == 1
+    }
+
     pub(super) async fn has_table(&self, database: &str, table: &str) -> bool {
         let sql = format!(
             "SELECT count() FROM system.tables WHERE database = '{database}' AND name = '{table}'"
@@ -287,12 +298,46 @@ impl Drop for Target {
     fn drop(&mut self) {
         for database in [&self.ledger, &self.data] {
             // A database that stays behind must not fail a test.
-            drop_database(&self.address, database).ok();
+            send_by_hand(
+                &self.address,
+                &format!("DROP DATABASE IF EXISTS {database}"),
+            )
+            .ok();
         }
     }
 }
 
-fn drop_database(address: &str, database: &str) -> std::io::Result<()> {
+/// A database user of one test, with no password and no right until the test grants one.
+pub(super) struct DatabaseUser {
+    pub(super) name: String,
+    /// Kept for `drop`, which must not call anything that can panic.
+    address: String,
+}
+
+impl DatabaseUser {
+    /// Creates the user through the client of `target`.
+    pub(super) async fn new(target: &Target) -> Self {
+        // The guard is made first, so the user is also dropped when the server created it and the
+        // request still failed.
+        let user = Self {
+            name: format!("hm_user_{}", unique()),
+            address: address(),
+        };
+        target
+            .execute(&format!("CREATE USER {} NOT IDENTIFIED", user.name))
+            .await;
+        user
+    }
+}
+
+impl Drop for DatabaseUser {
+    fn drop(&mut self) {
+        // A user that stays behind must not fail a test.
+        send_by_hand(&self.address, &format!("DROP USER IF EXISTS {}", self.name)).ok();
+    }
+}
+
+fn send_by_hand(address: &str, sql: &str) -> std::io::Result<()> {
     let limit = Duration::from_secs(5);
     let mut stream = address
         .to_socket_addrs()?
@@ -300,13 +345,12 @@ fn drop_database(address: &str, database: &str) -> std::io::Result<()> {
         .ok_or(std::io::ErrorKind::NotConnected)?;
     stream.set_write_timeout(Some(limit))?;
     stream.set_read_timeout(Some(limit))?;
-    let sql = format!("DROP DATABASE IF EXISTS {database}");
     write!(
         stream,
         "POST / HTTP/1.0\r\nContent-Length: {}\r\n\r\n{sql}",
         sql.len()
     )?;
-    // The server answers when the database is gone. HTTP/1.0 makes it close the connection after
+    // The server answers when the statement is over. HTTP/1.0 makes it close the connection after
     // its answer, which ends this read.
     stream.read_to_end(&mut Vec::new())?;
     Ok(())

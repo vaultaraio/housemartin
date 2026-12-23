@@ -66,7 +66,7 @@ Read `docs/README.md` first. It lists every file and what each one holds.
 - Before you write or change a table definition or a query, load the `clickhouse-best-practices` skill and apply its rules. This covers the table the crate creates for itself.
 - For a design choice, load the `clickhouse-architecture-advisor` skill. For the local server, load the `infra-clickhouse` skill.
 - Tests that need a server use a local ClickHouse, through `clickhousectl local` or Docker. Read its address from configuration, never from the code.
-- Mark such a test `#[ignore]` with the reason, and use `#[ignore]` for nothing else. It reads `CLICKHOUSE_HOST` and `CLICKHOUSE_HTTP_PORT` and connects as the user `default` with no password. `just ci` needs a server and `just check` does not.
+- Mark such a test `#[ignore]` with the reason, and use `#[ignore]` for nothing else. It reads `CLICKHOUSE_HOST` and `CLICKHOUSE_HTTP_PORT` and connects as the user `default` with no password. One test also creates a database user of its own and connects as it. `just ci` needs a server and `just check` does not.
 - No test needs ClickHouse Cloud. Do not create a cloud service.
 - `just capture` takes new captures of how a real server reads the probes in `conformance/captures/`. It needs a throwaway local server, whose address is in `CLICKHOUSE_HOST` and `CLICKHOUSE_HTTP_PORT`, and it is not part of `just check` or `just ci`.
 - The skills for the JavaScript client, chDB, Postgres and ClickStack do not apply to this project.

@@ -2,7 +2,7 @@
 
 The housemartin library: the crate that Rust programs depend on. The command-line tool is a separate package, `housemartin-cli`, which installs a command named `housemartin`.
 
-It reads the migrations from a folder, carries out an `up` or a `down` on one ClickHouse server, records a person's resolve of a statement and clears a stale lock, through the official client.
+It reads the migrations from a folder, carries out an `up` or a `down` on one ClickHouse server, records a person's resolve of a statement, clears a stale lock and reads the status of a target, through the official client.
 
 A whole program, with Tokio as its async runtime (the features `macros` and `rt-multi-thread` of `tokio`, checked with version 1.55.0 on 23 December 2026):
 
@@ -37,6 +37,33 @@ async fn migrate() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 Its `main` prints the error's message and ends with a failure status, because a program that returns an error from `main` prints its debug form, and the message is the part that says what to do. (Checked with Rust 1.99.1 on 23 December 2026, in the source of its standard library.) `read_folder` returns a `FolderError` and `up` a `RunError`: call `kind()` on either, before `?` puts it in the `Box`, for the error's stable name, such as `locked`.
+
+To look at a target before you act, call `status`. It shows what is applied, who holds the lock, and either the pending migrations or the reason an `up` would be refused. It only reads, and a lock that is held does not refuse it. Here `runner` is what `housemartin::runner!(client, source)` makes:
+
+```rust
+let status = runner.status().await?;
+
+println!("ledger database: {}", status.ledger_database());
+if let Some(holder) = status.lock_holder() {
+    println!(
+        "locked by user {} since {} UTC, build {}, label {}",
+        holder.user, holder.since, holder.build, holder.label
+    );
+}
+for (version, migration) in status.ledger().migrations() {
+    if migration.applied().is_some() {
+        println!("applied {} {}", version.get(), migration.name());
+    }
+}
+match status.up_plan() {
+    Ok(plan) => {
+        for migration in plan.migrations() {
+            println!("pending {} {}", migration.version().get(), migration.name());
+        }
+    }
+    Err(refusal) => println!("an up would be refused: {refusal}"),
+}
+```
 
 A statement that fails stops every later `up` and `down` on its target. A person checks the target and then says with `Runner::resolve` whether the statement ran.
 
@@ -86,7 +113,7 @@ The name follows the rule of the setting `ledger_database`: the letters `A` to `
 
 The example leaves the two databases of each test on the server. So on the next run the `up` has nothing to do, and the tables still hold the rows of the run before. A test that must start empty drops its two databases first, or takes new names.
 
-The command line, `status` and clusters are not built yet.
+The command line and clusters are not built yet.
 
 **Not released yet: the 0.0.0 release is a placeholder** that holds the name and has no functionality.
 

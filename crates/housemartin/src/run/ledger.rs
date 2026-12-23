@@ -112,6 +112,18 @@ async fn read(target: Target<'_>) -> Result<Vec<LedgerRow>, RunError> {
         .collect())
 }
 
+/// Reads the ledger and has the core check it. It creates nothing: when the ledger's database or
+/// its table does not exist, the result is the state of a ledger with no row.
+pub(super) async fn read_state(target: Target<'_>) -> Result<LedgerState, RunError> {
+    let rows = match read(target).await {
+        Err(RunError::RequestFailed { error, .. }) if error.is_unknown_table_or_database() => {
+            Vec::new()
+        }
+        rows => rows?,
+    };
+    Ok(LedgerState::read(rows)?)
+}
+
 /// The columns that a run writes. The server fills in `at` and `user` from their defaults.
 #[derive(Default, Row, Serialize)]
 pub(super) struct NewRow {

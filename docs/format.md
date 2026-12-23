@@ -2,9 +2,9 @@
 
 Format version 1, a draft that may change until the first release.
 
-This document says what a source is and how an implementation reads it, what the ledger holds and how it is read, what an `up` or a `down` sends, how a run carries that out on a server, how a person resolves a statement, and how a person clears a stale lock. A source is the set of migrations and the settings that the tool is given. The ledger is the table in the target where the tool records what it did. Every implementation, in Rust or in another language, follows these rules, and the cases in [the conformance suite](../conformance/README.md) check them. A change to a rule changes this document and its cases in the same pull request.
+This document says what a source is and how an implementation reads it, what the ledger holds and how it is read, what an `up` or a `down` sends, how a run carries that out on a server, how a person resolves a statement, how a person clears a stale lock, and how a status reads a target. A source is the set of migrations and the settings that the tool is given. The ledger is the table in the target where the tool records what it did. Every implementation, in Rust or in another language, follows these rules, and the cases in [the conformance suite](../conformance/README.md) check them. A change to a rule changes this document and its cases in the same pull request.
 
-This version covers reading a source and its settings, the text, the checksum, the sections and the statements of each migration, the [session statements](#session-statements) that are refused, reading the rows of [the ledger](#the-ledger), [the plan](#the-plan) of an `up` and of a `down`, [a run](#a-run) on one server, [a resolve](#resolve) and [an unlock](#unlock). Not built yet: the command line, `status` and a run on a cluster.
+This version covers reading a source and its settings, the text, the checksum, the sections and the statements of each migration, the [session statements](#session-statements) that are refused, reading the rows of [the ledger](#the-ledger), [the plan](#the-plan) of an `up` and of a `down`, [a run](#a-run) on one server, [a resolve](#resolve), [an unlock](#unlock) and [a status](#status). Not built yet: the command line and a run on a cluster.
 
 ## What an implementation is given
 
@@ -747,7 +747,7 @@ When the `started` row cannot be written, the statement is not sent. When the ou
 | `statement-failed` | A statement was sent and failed | version, name, section, position, query id, and the request's error |
 | `outcome-not-written` | The row of an outcome could not be written | version, name, section, position, query id, the statement's error if it failed, and the error of the write |
 
-The error of a request is an error code, read as above, and a text. The [kinds of a ledger, of a plan and of a resolve](#error-kinds) reach the caller unchanged, except that an unlock gives an error of the ledger inside `unlock-not-recorded`. A run of `resolve` can end with `server-not-answering`, `request-failed`, `locked` or `lock-not-released`. A run of `unlock` can end with `server-not-answering`, `request-failed`, `not-locked`, `lock-differs`, `unlock-not-recorded` or `lock-not-released`. The kind `bad-ledger-database` ends no run, because the caller gets it when it gives the name.
+The error of a request is an error code, read as above, and a text. The [kinds of a ledger, of a plan and of a resolve](#error-kinds) reach the caller unchanged, except that an unlock gives an error of the ledger inside `unlock-not-recorded`. A run of `resolve` can end with `server-not-answering`, `request-failed`, `locked` or `lock-not-released`. A run of `unlock` can end with `server-not-answering`, `request-failed`, `not-locked`, `lock-differs`, `unlock-not-recorded` or `lock-not-released`. A [status](#status) is not a run, and [its kinds](#the-kinds-that-a-status-can-end-with) are listed with it. The kind `bad-ledger-database` ends no run, because the caller gets it when it gives the name.
 
 Apart from `bad-ledger-database`, the kinds of a run have no case in the conformance suite, because a case holds no server, and each implementation tests those against a real server. The rule behind `bad-ledger-database` has its cases with the settings, in `read/`, and the check of a name that a caller gives needs no server.
 
@@ -885,6 +885,73 @@ When the row is written and only the release fails, the error is `lock-not-relea
 ### After an unlock
 
 The lock no longer stops an `up` or a `down`. The row [changes no migration](#the-state-of-a-ledger), so a statement that was waiting for a person when the run died still waits, and no `up` or `down` runs until a person [resolves](#resolve) it.
+
+## Status
+
+A *status* is a look at a target: what is applied, what stopped partway, which statement waits for a person, what is pending and who holds the lock ([record 0054](adr/0054-status-reads-a-target-and-changes-nothing.md)). A person takes one before an `up`, after `locked` and when a statement waits. It changes nothing, and it is not a [run](#a-run): it takes no lock. The facts about a server in this part were checked against ClickHouse 27.1.1.785 on 23 December 2026.
+
+### The steps of a status
+
+A status takes these steps in this order, on [the ledger's database](#the-ledgers-database-and-table) in use.
+
+1. Check that the server answers, with `SELECT 1`.
+2. Read what the lock says, with the request of step 2 of [an unlock](#the-steps-of-an-unlock). A table `lock` that the request shows gives the holder, and its comment is read as [naming the lock](#naming-the-lock) says.
+3. Only when step 2 showed no table, read the table of the lock itself:
+
+   ```sql
+   SELECT held FROM `housemartin`.lock LIMIT 0
+   ```
+
+   A success, code 81 (no such database) and code 60 (no such table) leave the result at "no lock". The read of step 2 stands, also when a lock was taken between the two reads. Any other error ends the status with `request-failed`.
+4. Read the whole ledger with the `SELECT` of [what is read and written](#what-is-read-and-written), sent to the table directly, and [check it](#the-checks-of-a-ledger). Code 81 and code 60 read as [a ledger with no row](#a-target-with-no-ledger).
+5. Make [the plan](#the-plan) of `up`, with no `--to`, from the source and [the state of the ledger](#the-state-of-a-ledger).
+
+A status creates nothing, takes no lock and writes no row. It sends no request twice. A lock that is held does not refuse it.
+
+### What a status returns
+
+- The name of the ledger's database in use.
+- The four values of the holder of the lock, or that no lock was seen.
+- The state of the ledger.
+- The plan of that `up`, or the error that refuses it. The error is part of what is returned. It is not the error of the status.
+
+The plan compares the source with the ledger only. An `up` is still refused with `locked` while the lock is held, and it still makes [the parse check](#the-parse-check), which a status does not.
+
+An applied migration whose file is not in the source is always in the state, with the name that the ledger holds. When the plan is made, its version is also in what the plan calls ahead ([record 0050](adr/0050-an-applied-migration-whose-file-is-not-in-the-source.md)). When the plan is refused, the status holds the first problem in [the order of the checks of a plan](#the-order-of-the-checks-of-a-plan) and no plan. So it then lists neither the pending migrations that have no row in the ledger nor what the plan calls ahead. A person clears that problem and looks again.
+
+### A target with no ledger
+
+A command that only reads creates nothing ([record 0042](adr/0042-the-ledger-is-created-on-first-use.md)). So on a target with no ledger's database, or with no table `ledger` in it, step 4 reads a ledger with no row: no migration is applied, and every migration of the source is pending. Every other error of that read ends the status with `request-failed`.
+
+What the server answered to the read of the ledger and to the read of the lock's comment:
+
+| Target | Database user | Read of the ledger | Read of the lock's comment |
+| --- | --- | --- | --- |
+| no ledger's database | `default`, or a user with no grant | code 81 | no row |
+| database with no table | `default`, or a user with no grant | code 60 | no row |
+| ledger and lock | a user with no grant | code 497 | no row, although the lock is there |
+
+With the request setting `enable_analyzer=0` the read of the ledger answered with the same three codes.
+
+For a user that may not read the table `lock`, one with no grant or with `SELECT` on the table `ledger` only, the read of step 3 answered with code 81 when there was no database, code 60 when there was no table `lock`, and code 497 when the lock was there.
+
+### What a status needs, and what it cannot see
+
+The database user needs `SELECT` on the tables `ledger` and `lock` of the ledger's database, or `SELECT` on that database. With `SELECT` on the table `ledger` alone, a status works while no lock is held, and ends with `request-failed` while one is held. A grant of `SELECT` on the table `lock` can be given while there is no such table. The user then saw the comment each time the lock was there: after it was taken, after it was released and taken again, and after [a takeover](#the-takeover). So a person grants it once.
+
+A ledger that the user may not read is `request-failed` with the server's text, which names the missing grant, and never an empty ledger. A lock that the user may not see is the same error, and never "no lock".
+
+**The limit that remains.** A status trusts the server's answer that there is no such table. A server that gave that answer for a table that its user may not read would make a status say that there is no lock, or that nothing is applied. ClickHouse 27.1.1.785 answers with code 497 there.
+
+**A status is a look, and it can be out of date.** The lock is read first, then the ledger, so a run that is alive can show a statement as started, and so as waiting for a person, while that statement is running. When a status shows a holder of the lock and a statement that waits, the run of the lock may be alive and the statement may be running now: do not resolve it and do not unlock. Wait and look again, or make sure that the run is dead. When a status shows no holder, a run may still be alive too. A run can take the lock after the lock was read, and its `started` row can then be in the ledger that is read next. So look again before a `resolve`.
+
+A [resolve](#resolve) takes nothing from a status. It takes the lock itself, so it is refused with `locked` while a run holds the lock, and it reads the ledger again and refuses a statement that the ledger does not hold to resolve. An [unlock](#unlock) clears the lock only if it still says the four values that it was given. A lock that another run took since the look is not cleared: the unlock ends with `lock-differs`, or with `not-locked` when there is no lock. An unlock has a known limit of its own, in [the takeover](#the-takeover).
+
+These checks do not cover everything. A resolve accepts a statement whose state has changed since the look, because a resolution is a person's word about a statement of an attempt, whatever its state. For example, a status shows statement 2 as started. The run then finishes statement 2, fails at statement 3 and releases the lock. A person who resolves statement 2 as not run from the old look is not refused, and once statement 3 is resolved too, the next `up` sends statement 2 again. So look again, and check the target itself, just before a resolve.
+
+### The kinds that a status can end with
+
+A status ends with `server-not-answering`, with `request-failed`, or with the kind of [a ledger](#the-checks-of-a-ledger) that the checks refuse. It never ends with a kind of a plan.
 
 ## Order of checks of a source
 
