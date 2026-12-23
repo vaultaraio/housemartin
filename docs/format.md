@@ -4,7 +4,7 @@ Format version 1, a draft that may change until the first release.
 
 This document says what a source is and how an implementation reads it, what the ledger holds and how it is read, what an `up` or a `down` sends, how a run carries that out on a server, how a person resolves a statement, how a person clears a stale lock, and how a status reads a target. A source is the set of migrations and the settings that the tool is given. The ledger is the table in the target where the tool records what it did. Every implementation, in Rust or in another language, follows these rules, and the cases in [the conformance suite](../conformance/README.md) check them. A change to a rule changes this document and its cases in the same pull request.
 
-This version covers reading a source and its settings, the text, the checksum, the sections and the statements of each migration, the [session statements](#session-statements) that are refused, reading the rows of [the ledger](#the-ledger), [the plan](#the-plan) of an `up` and of a `down`, [a run](#a-run) on one server, [a resolve](#resolve), [an unlock](#unlock) and [a status](#status). Not built yet: the command line and a run on a cluster.
+This version covers reading a source and its settings, [building a source into a binary](#a-source-that-is-built-into-a-binary), the text, the checksum, the sections and the statements of each migration, the [session statements](#session-statements) that are refused, reading the rows of [the ledger](#the-ledger), [the plan](#the-plan) of an `up` and of a `down`, [a run](#a-run) on one server, [a resolve](#resolve), [an unlock](#unlock) and [a status](#status). Not built yet: the command line and a run on a cluster.
 
 ## What an implementation is given
 
@@ -28,6 +28,14 @@ An implementation that reads the source folder itself reads each file in it and 
 | `name-not-utf8` | The name of an entry is not valid UTF-8 | its path |
 
 These kinds have no case in the conformance suite. Each implementation tests them on real folders.
+
+### A source that is built into a binary
+
+An implementation that puts a source into a program reads the source folder when the program is compiled, by the rules of [a source that is read from a folder](#a-source-that-is-read-from-a-folder). To agree with a source read from the same folder, it reads every file of the folder and of its subfolders, each with its name and with its bytes unchanged, the settings file and the files that are not migrations included, and gives them to the same rules; what the rules accept is what the binary holds. The four kinds of that part and every error of the source come when the program is compiled.
+
+A relative path is taken from the folder of the project that is compiled, in Rust the folder of the package's manifest, and not from the folder that the compiler runs in. An absolute path is used as given.
+
+This part has no case in the conformance suite. Each implementation tests it by comparing a built-in source with a source read from the same folder.
 
 ## What an implementation returns
 

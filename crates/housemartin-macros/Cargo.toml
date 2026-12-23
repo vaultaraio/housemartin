@@ -6,11 +6,18 @@ license.workspace = true
 repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
-description = "Compile-time support for housemartin, a migration tool for ClickHouse. Placeholder release: no functionality yet."
+description = "The macro that builds the migrations of housemartin, a migration tool for ClickHouse, into a program. Used through the crate housemartin. Not released yet: the 0.0.0 release is a placeholder."
 readme = "README.md"
 
 [lib]
 proc-macro = true
+
+[dependencies]
+housemartin-core = { workspace = true }
+proc-macro2 = { workspace = true }
+quote = { workspace = true }
+syn = { workspace = true }
+thiserror = { workspace = true }
 
 [lints]
 workspace = true

@@ -2,7 +2,7 @@
 
 Schema migrations for ClickHouse, written in Rust: a library, a command-line tool, and a written format that other languages can implement.
 
-> **Status: early development.** What works now, with the code of this repository: reading the migrations from a folder, an `up`, a `down`, a `resolve` of a statement, an `unlock` of a stale lock and a `status` of a target on one server, called from Rust. What does not work yet: the command line and clusters. Nothing is released: each 0.0.0 release on crates.io is a placeholder that holds a name.
+> **Status: early development.** What works now, with the code of this repository: building the migrations of a folder into a Rust program or reading them from the folder, an `up`, a `down`, a `resolve` of a statement, an `unlock` of a stale lock and a `status` of a target on one server, called from Rust. What does not work yet: the command line and clusters. Nothing is released: each 0.0.0 release on crates.io is a placeholder that holds a name.
 
 ## What it is being built to do
 
@@ -53,6 +53,24 @@ async fn migrate() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 Its `main` prints the error's message and ends with a failure status, because a program that returns an error from `main` prints its debug form, and the message is the part that says what to do. (Checked with Rust 1.99.1 on 23 December 2026, in the source of its standard library.) `read_folder` returns a `FolderError` and `up` a `RunError`: call `kind()` on either, before `?` puts it in the `Box`, for the error's stable name, such as `locked`.
+
+`source!` puts the migrations into the program itself: it reads the folder when the program is compiled, so the folder does not have to travel with the program, and an error of the source stops the compile. Two things change. The line that reads the folder becomes this one, with no `?`, because the expression is a `Source` and not a `Result`:
+
+```rust
+let source = housemartin::source!("migrations");
+```
+
+A new migration is a file that is added, and Cargo does not by itself compile a program again for an added file. So the package also gets the file `build.rs`, beside its manifest:
+
+```rust
+fn main() {
+    println!("cargo::rerun-if-changed=migrations");
+}
+```
+
+Without it, Cargo compiles the program again after the text of a file changes and after a file is removed, and not after a file is added, in the folder or in a new subfolder of it. With it, Cargo compiles the program again after each of the four. (Checked by compiling a program with Cargo 1.99.1 on 23 December 2026.)
+
+`source!` takes a relative path from the folder of the package's manifest, and `read_folder` takes one from the folder that the program runs in. Stay with `read_folder` when the folder is chosen when the program runs.
 
 One migration of that folder, `migrations/0001_create_trades.sql`:
 
@@ -194,7 +212,7 @@ CI runs `just ci` on every pull request. That adds a secret scan of the history,
 | `CONTEXT.md` | The words the project uses, with one meaning each |
 | `justfile` | The everyday commands |
 
-`housemartin-core` reads a source and its settings, and gives each migration its checksum, the statements of its up and either the statements of its down or the mark that it is irreversible. It also reads the rows of a ledger, given to it as data, and works out the state of each statement and migration. From a source, that state and a command, it makes the plan of an up or of a down: the statements to send, in order, and the row that closes each migration, or one error. It also says whether a person may resolve a statement of a ledger. `housemartin` reads the files of a source from a folder, and carries such a plan out on one server: it creates the ledger, holds a lock, has the server parse every statement first, and records each statement as it sends it. It also records a person's resolve of a statement, clears a stale lock and reads the status of a target. `housemartin-macros` and `housemartin-cli` are placeholders today.
+`housemartin-core` reads a source and its settings, and gives each migration its checksum, the statements of its up and either the statements of its down or the mark that it is irreversible. It also reads the rows of a ledger, given to it as data, and works out the state of each statement and migration. From a source, that state and a command, it makes the plan of an up or of a down: the statements to send, in order, and the row that closes each migration, or one error. It also says whether a person may resolve a statement of a ledger. `housemartin` reads the files of a source from a folder, or has the macro of `housemartin-macros` put them into a binary, and carries such a plan out on one server: it creates the ledger, holds a lock, has the server parse every statement first, and records each statement as it sends it. It also records a person's resolve of a statement, clears a stale lock and reads the status of a target. `housemartin-cli` is a placeholder today.
 
 ## Design
 

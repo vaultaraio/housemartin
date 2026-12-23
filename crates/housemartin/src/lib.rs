@@ -1,7 +1,8 @@
-//! Schema migrations for ClickHouse. This crate reads a source from a folder, carries out an `up`
-//! or a `down` on one server, records a person's resolve, clears a stale lock and reads the status
-//! of a target: it reads the files and talks to the server, and the rules for a source, a ledger,
-//! a plan and a resolve come from the core, which it re-exports.
+//! Schema migrations for ClickHouse. This crate builds a source into a program with [`source!`] or
+//! reads one from a folder with [`read_folder`], carries out an `up` or a `down` on one server,
+//! records a person's resolve, clears a stale lock and reads the status of a target: it reads the
+//! files and talks to the server, and the rules for a source, a ledger, a plan and a resolve come
+//! from the core, which it re-exports.
 //!
 //! A whole program, with Tokio as its async runtime (the features `macros` and `rt-multi-thread`
 //! of `tokio`, checked with version 1.55.0 on 23 December 2026):
@@ -41,9 +42,37 @@
 //! to do. (Checked with Rust 1.99.1 on 23 December 2026, in the source of its standard library.)
 //! [`read_folder`] returns a [`FolderError`] and `up` a [`RunError`]: call `kind()` on either,
 //! before `?` puts it in the `Box`, for the error's stable name, such as `locked`.
+//!
+//! [`source!`] puts the migrations into the program itself: it reads the folder when the program is
+//! compiled, so the folder does not have to travel with the program, and an error of the source
+//! stops the compile. Two things change. The line that reads the folder becomes this one, with no
+//! `?`, because the expression is a `Source` and not a `Result`:
+//!
+//! ```text
+//! let source = housemartin::source!("migrations");
+//! ```
+//!
+//! A new migration is a file that is added, and Cargo does not by itself compile a program again
+//! for an added file. So the package also gets the file `build.rs`, beside its manifest:
+//!
+//! ```text
+//! fn main() {
+//!     println!("cargo::rerun-if-changed=migrations");
+//! }
+//! ```
+//!
+//! Without it, Cargo compiles the program again after the text of a file changes and after a file
+//! is removed, and not after a file is added, in the folder or in a new subfolder of it. With it,
+//! Cargo compiles the program again after each of the four. (Checked by compiling a program with
+//! Cargo 1.99.1 on 23 December 2026.)
+//!
+//! [`source!`] takes a relative path from the folder of the package's manifest, and
+//! [`read_folder`] takes one from the folder that the program runs in. Stay with [`read_folder`]
+//! when the folder is chosen when the program runs.
 
 #![forbid(unsafe_code)]
 
+mod built_in;
 mod folder;
 mod run;
 
@@ -68,4 +97,64 @@ macro_rules! runner {
             concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSION")),
         )
     };
+}
+
+/// `housemartin::source!("migrations")` is the [`Source`] of the folder `migrations`, read when the
+/// program is compiled. Every file of the folder goes into the program, also a file that is not a
+/// migration, so the program reads no file when it runs and the folder does not have to travel with
+/// it. The macro reads the subfolders too, and a file in one is a compile error, because the format
+/// keeps every file of a source directly in the source folder.
+///
+/// ```
+/// let source = housemartin::source!("migrations");
+///
+/// assert_eq!(source.migrations()[0].name(), "create_trades");
+/// ```
+///
+/// A new migration is a file that is added, and Cargo does not by itself compile the program again
+/// for an added file. So add this file to your package as `build.rs`, beside its manifest, with the
+/// folder that you give to the macro:
+///
+/// ```text
+/// fn main() {
+///     println!("cargo::rerun-if-changed=migrations");
+/// }
+/// ```
+///
+/// Without it, Cargo compiles the program again after the text of a file changes and after a file is
+/// removed, and not after a file is added, in the folder or in a new subfolder of it. With it,
+/// Cargo compiles the program again after each of the four. A package that already has a build
+/// script adds the `println!` line to that script. If this is the script's first line that starts
+/// with `cargo::rerun-if`, also give it a `cargo::rerun-if-changed` line for each other path that
+/// it reads: Cargo then no longer compiles the program again after every change in the package.
+/// (Checked by compiling a program with Cargo 1.99.1 on 23 December 2026.)
+///
+/// The macro takes one string literal, the path of the folder. A relative path is taken from the
+/// folder of the calling package's manifest, and an absolute path is used as given.
+/// [`read_folder`] differs: it takes a relative path from the folder that the program runs in.
+///
+/// Every error of reading the folder and every error of the source is a compile error at the call,
+/// with the error's message. So this does not compile:
+///
+/// ```compile_fail
+/// let source = housemartin::source!("no-such-folder");
+/// ```
+///
+/// The files are checked again each time the expression runs, so a program makes its source one
+/// time. The expression panics only when `housemartin` and its macro crate, `housemartin-macros`,
+/// are not of one release. `housemartin` asks for exactly its own version of that crate, so this
+/// does not happen unless a manifest puts other code in the place of one of the two.
+#[macro_export]
+macro_rules! source {
+    ($folder:literal $(,)?) => {
+        $crate::__private::source!($crate $folder)
+    };
+}
+
+/// What the code that a macro of this library writes calls. It is not part of the interface and may
+/// change in any release.
+#[doc(hidden)]
+pub mod __private {
+    pub use super::built_in::built_in_source;
+    pub use housemartin_macros::source;
 }

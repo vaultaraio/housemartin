@@ -2,6 +2,7 @@
 //! A test that needs a server is marked as ignored, so a machine with no server leaves it out and
 //! says so, and a test of what the library refuses before any request is here beside its feature.
 
+mod built_in;
 mod folder;
 mod run;
 mod server;

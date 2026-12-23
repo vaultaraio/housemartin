@@ -12,6 +12,7 @@ readme = "README.md"
 [dependencies]
 clickhouse = { workspace = true }
 housemartin-core = { workspace = true }
+housemartin-macros = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
