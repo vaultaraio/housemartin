@@ -95,6 +95,14 @@ impl Typed {
             CommandLineError::Folder(FolderError::FolderNotRead { .. }) => {
                 Some(self.hint_for_folder())
             }
+            CommandLineError::Run(RunError::LockLost {
+                statement: Some(statement),
+                ..
+            }) => Some(self.hint_for_statement(
+                statement.version,
+                statement.section.name(),
+                statement.position,
+            )),
             _ => None,
         }
     }
@@ -215,7 +223,7 @@ mod tests {
     use housemartin_core::{PlanError, Section};
 
     use super::Typed;
-    use crate::{FolderError, LockHolder, RequestError, RunError};
+    use crate::{FolderError, LockHolder, RequestError, RunError, StatementWithNoOutcome};
 
     // This test is inline because a test of the command line cannot cause each of these errors and
     // know its whole message before the run. It holds every error that has a hint, because the
@@ -294,6 +302,20 @@ mod tests {
             holder: holder(since),
             error: Box::new(RunError::ServerNotAnswering { error: answer() }),
         };
+        let lost = |statement| RunError::LockLost {
+            database: database(),
+            holder: holder(since),
+            found: None,
+            statement,
+        };
+        let lost_with_statement = lost(Some(Box::new(StatementWithNoOutcome {
+            version: 3,
+            name: name(),
+            section,
+            position: 2,
+            query_id: query_id(),
+            answer: None,
+        })));
         let folder = FolderError::FolderNotRead {
             path: "no-folder".into(),
             error: std::io::ErrorKind::NotFound.into(),
@@ -321,6 +343,8 @@ mod tests {
             (differs.into(), Some(unlock_with_no_time)),
             (not_recorded.into(), None),
             (folder.into(), Some(new)),
+            (lost_with_statement.into(), Some(resolve)),
+            (lost(None).into(), None),
         ];
         for (error, expected) in cases {
             let hint = typed.hint_after(&error).map(|hint| hint.lines().join("\n"));

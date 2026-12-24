@@ -278,6 +278,38 @@ impl Target {
         .await
     }
 
+    /// Puts a lock with this comment in the place of the one that is there.
+    pub(super) async fn replace_lock(&self, comment: &str) {
+        self.execute(&format!(
+            "REPLACE TABLE {}.lock (held UInt8) ENGINE = Null COMMENT '{comment}'",
+            self.ledger
+        ))
+        .await;
+    }
+
+    pub(super) async fn drop_lock(&self) {
+        self.execute(&format!("DROP TABLE {}.lock", self.ledger))
+            .await;
+    }
+
+    /// Makes the server take 2 s to write each row of this kind to the ledger. The row can be read
+    /// in that time (checked on ClickHouse 27.1.1.785 on 24 December 2026).
+    pub(super) async fn slow_rows_of_kind(&self, kind: &str) {
+        let ledger = &self.ledger;
+        self.execute(&format!(
+            "CREATE MATERIALIZED VIEW {ledger}.slow ENGINE = Null \
+             AS SELECT sleepEachRow(2) AS slept FROM {ledger}.ledger WHERE kind = '{kind}'"
+        ))
+        .await;
+    }
+
+    /// Waits until the ledger shows a row of this kind while `run` is going on.
+    pub(super) async fn wait_for_row<T>(&self, run: &JoinHandle<T>, kind: &str) {
+        let ledger = &self.ledger;
+        let count = format!("SELECT count() FROM {ledger}.ledger WHERE kind = '{kind}'");
+        self.wait_for(run, &count).await;
+    }
+
     /// Waits until the query, which counts something, gives more than 0 while `run` is going on.
     pub(super) async fn wait_for<T>(&self, run: &JoinHandle<T>, count: &str) {
         for _ in 0..500 {
@@ -323,6 +355,32 @@ impl DatabaseUser {
     /// Creates a user that must give this password.
     pub(super) async fn with_password(target: &Target, password: &str) -> Self {
         Self::identified(target, &format!("IDENTIFIED BY '{password}'")).await
+    }
+
+    /// Creates a user with no password and the rights that a run needs on the ledger's database of
+    /// `target`, apart from `DROP TABLE`.
+    pub(super) async fn of_a_run(target: &Target) -> Self {
+        let user = Self::new(target).await;
+        for right in [
+            format!("CREATE TABLE, SELECT, INSERT ON {}.*", target.ledger),
+            String::from("TABLE ENGINE ON MergeTree"),
+            String::from("TABLE ENGINE ON Null"),
+        ] {
+            target
+                .execute(&format!("GRANT {right} TO {}", user.name))
+                .await;
+        }
+        user
+    }
+
+    /// Lets the user drop a table of the ledger's database of `target`, as a release does.
+    pub(super) async fn may_drop_the_lock(&self, target: &Target) {
+        target
+            .execute(&format!(
+                "GRANT DROP TABLE ON {}.* TO {}",
+                target.ledger, self.name
+            ))
+            .await;
     }
 
     async fn identified(target: &Target, identification: &str) -> Self {

@@ -6,6 +6,7 @@ mod dry_run;
 mod failure;
 mod ledger_database;
 mod lock;
+mod lock_check;
 mod parse_check;
 mod refusal;
 mod resolve;

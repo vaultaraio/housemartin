@@ -3,7 +3,7 @@
 
 use clickhouse::sql::Identifier;
 
-use super::error::{LockHolder, RequestError, RunError, request_failed};
+use super::error::{LockHolder, RequestError, RunError, StatementWithNoOutcome, request_failed};
 use super::{Runner, Target};
 
 /// Takes the lock by creating its table. The statement has no `IF NOT EXISTS`, so the server
@@ -34,6 +34,58 @@ pub(super) async fn take(runner: &Runner) -> Result<LockHolder, RunError> {
     }
 }
 
+/// What a run found when its lock was no longer its own.
+pub(super) struct LostLock {
+    database: String,
+    holder: Box<LockHolder>,
+    found: Option<Box<LockHolder>>,
+}
+
+impl LostLock {
+    /// The error of the run. `statement` is the one that was sent and has no outcome row, if there
+    /// is one.
+    pub(super) fn into_error(self, statement: Option<StatementWithNoOutcome>) -> RunError {
+        RunError::LockLost {
+            database: self.database,
+            holder: self.holder,
+            found: self.found,
+            statement: statement.map(Box::new),
+        }
+    }
+}
+
+/// What stopped a step that only the holder of the lock may take.
+pub(super) enum StepError {
+    /// The lock is no longer the one of this run.
+    LockLost(LostLock),
+    /// The read of the lock failed, or the request of the step itself.
+    Request(clickhouse::error::Error),
+}
+
+impl From<clickhouse::error::Error> for StepError {
+    fn from(error: clickhouse::error::Error) -> Self {
+        Self::Request(error)
+    }
+}
+
+/// Reads the lock and says whether it still holds what this run wrote in it.
+// Known limit: nothing holds the lock between this read and the request that follows it. An unlock
+// in that time is not seen: the run can still write a row with a sequence number that the unlock
+// used, or drop a lock that is not its own.
+pub(super) async fn check(target: Target<'_>, own: &LockHolder) -> Result<(), StepError> {
+    let found = read_comment(target)
+        .await?
+        .map(|comment| holder_in(&comment));
+    if found.as_ref() == Some(own) {
+        return Ok(());
+    }
+    Err(StepError::LockLost(LostLock {
+        database: target.database.to_string(),
+        holder: Box::new(own.clone()),
+        found: found.map(Box::new),
+    }))
+}
+
 /// Takes over the lock that `named` names. One statement replaces the table of the lock, because
 /// between a `DROP TABLE` and a `CREATE TABLE` another run could take the lock. Returns what the
 /// new lock says about this run, and the comment of the lock that it replaced, as it was read.
@@ -42,7 +94,10 @@ pub(super) async fn take_over(
     named: &LockHolder,
 ) -> Result<(LockHolder, String), RunError> {
     let target = runner.target();
-    let Some(comment_read) = read_comment(target).await? else {
+    let comment_read = read_comment(target)
+        .await
+        .map_err(request_failed("read the lock"))?;
+    let Some(comment_read) = comment_read else {
         return Err(RunError::NotLocked {
             database: target.database.to_string(),
         });
@@ -87,20 +142,22 @@ async fn this_run(runner: &Runner) -> Result<LockHolder, RunError> {
 }
 
 /// The comment of the lock's table, or `None` when the server shows no such table.
-async fn read_comment(target: Target<'_>) -> Result<Option<String>, RunError> {
+async fn read_comment(target: Target<'_>) -> Result<Option<String>, clickhouse::error::Error> {
     target
         .client
         .query("SELECT comment FROM system.tables WHERE database = ? AND name = 'lock'")
         .bind(target.database)
         .fetch_optional::<String>()
         .await
-        .map_err(request_failed("read the lock"))
 }
 
 /// Who holds the lock, or `None` when there is no lock. It changes nothing. It is an error when
 /// there is a lock that the database user may not see.
 pub(super) async fn holder(target: Target<'_>) -> Result<Option<LockHolder>, RunError> {
-    if let Some(comment) = read_comment(target).await? {
+    let comment = read_comment(target)
+        .await
+        .map_err(request_failed("read the lock"))?;
+    if let Some(comment) = comment {
         return Ok(Some(holder_in(&comment)));
     }
     // The server hides a table from a user with no right on it, so there can be a lock although no
@@ -131,19 +188,30 @@ fn holder_in(comment: &str) -> LockHolder {
 }
 
 /// Releases the lock of this run. `holder` is what that lock says, and the error gives it when the
-/// release fails, so that a person can clear the lock.
+/// release fails, so that a person can clear the lock. A lock that is no longer this run's own is
+/// left alone.
 pub(super) async fn release(target: Target<'_>, holder: LockHolder) -> Result<(), RunError> {
+    drop_own(target, &holder)
+        .await
+        .map_err(|error| match error {
+            StepError::LockLost(lost) => lost.into_error(None),
+            StepError::Request(error) => RunError::LockNotReleased {
+                database: target.database.to_string(),
+                holder: Box::new(holder),
+                error: error.into(),
+            },
+        })
+}
+
+async fn drop_own(target: Target<'_>, own: &LockHolder) -> Result<(), StepError> {
+    check(target, own).await?;
     target
         .client
         .query("DROP TABLE ?.lock")
         .bind(Identifier(target.database))
         .execute()
-        .await
-        .map_err(|error| RunError::LockNotReleased {
-            database: target.database.to_string(),
-            holder: Box::new(holder),
-            error: error.into(),
-        })
+        .await?;
+    Ok(())
 }
 
 #[expect(

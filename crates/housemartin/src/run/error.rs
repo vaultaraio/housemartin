@@ -86,9 +86,10 @@ pub struct LockHolder {
 /// The text of a message is for people and may change. [`RunError::kind`] is the error's stable
 /// name in the format.
 ///
-/// A holder of the lock and the `answer` of [`RunError::OutcomeNotWritten`] are in a `Box`, and a
-/// pattern cannot go into a `Box` (checked with Rust 1.99.1 on 23 December 2026), so bind the
-/// field and then read what it holds.
+/// Some fields are in a `Box`: each holder of a lock, the `answer` of
+/// [`RunError::OutcomeNotWritten`], the `error` of [`RunError::UnlockNotRecorded`] and the
+/// `statement` of [`RunError::LockLost`]. A pattern cannot go into a `Box` (checked with Rust
+/// 1.99.1 on 23 December 2026), so bind the field and then read what it holds.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum RunError {
@@ -247,6 +248,40 @@ pub enum RunError {
         /// Why the row could not be written.
         error: RequestError,
     },
+    /// The lock of the run was cleared or replaced while the run was alive, so the run stopped.
+    #[error(
+        "the lock of this run in the ledger's database `{database}` ({}) was cleared or replaced while the run was alive, most likely by an `unlock`; {}; the run stopped there: it wrote nothing more to the ledger, sent no further statement and left alone any lock that is there; {}",
+        four_values(.holder), found_lock(.found.as_deref()),
+        left_to_resolve(.statement.as_deref())
+    )]
+    LockLost {
+        /// The ledger's database, which holds the table of the lock.
+        database: String,
+        /// What this run wrote in the lock about itself.
+        holder: Box<LockHolder>,
+        /// What the lock that was found in its place says. `None` when no lock was found.
+        found: Option<Box<LockHolder>>,
+        /// The statement that was sent and has no outcome row. `None` when no statement is left to
+        /// resolve.
+        statement: Option<Box<StatementWithNoOutcome>>,
+    },
+}
+
+/// A statement that a run sent and whose outcome the ledger does not hold.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatementWithNoOutcome {
+    /// The version of the migration.
+    pub version: u64,
+    /// The name of the migration.
+    pub name: String,
+    /// The section of the statement.
+    pub section: Section,
+    /// The place of the statement in its section.
+    pub position: u32,
+    /// The query id under which the server ran the statement.
+    pub query_id: String,
+    /// What the statement gave when it failed. `None` when the server answered it with no error.
+    pub answer: Option<RequestError>,
 }
 
 // Clippy's lint `result_large_err` warns in a caller's own crate, for each function there that
@@ -278,6 +313,7 @@ impl RunError {
             Self::StatementNotParsed { .. } => "statement-not-parsed",
             Self::StatementFailed { .. } => "statement-failed",
             Self::OutcomeNotWritten { .. } => "outcome-not-written",
+            Self::LockLost { .. } => "lock-lost",
         }
     }
 }
@@ -340,4 +376,37 @@ fn unrecorded_outcome(answer: Option<&RequestError>, error: &RequestError) -> St
             "the server answered it with an error, and that could not be written to the ledger; the server's answer to the statement: {answer}\nwhy the row was not written: {error}"
         ),
     }
+}
+
+fn found_lock(found: Option<&LockHolder>) -> String {
+    found.map_or_else(
+        || String::from("no lock is there now"),
+        |holder| format!("the lock that is there now says {}", four_values(holder)),
+    )
+}
+
+/// What a lost lock leaves for a person to do. With no statement the words are about this run only,
+/// because a `resolve` that stopped has recorded nothing and its statement still waits.
+fn left_to_resolve(statement: Option<&StatementWithNoOutcome>) -> String {
+    let Some(statement) = statement else {
+        return String::from(
+            "every statement that the run sent has its outcome in the ledger, so this run left no statement to resolve; look at the target with `status`, which shows who holds the lock now and what the ledger holds",
+        );
+    };
+    let StatementWithNoOutcome {
+        version,
+        name,
+        section,
+        position,
+        query_id,
+        answer,
+    } = statement;
+    let section = section.name();
+    let answer = answer.as_ref().map_or_else(
+        || String::from("the server answered it with no error"),
+        |answer| format!("the server's answer to the statement: {answer}"),
+    );
+    format!(
+        "statement {position} of the {section} of migration {version} (`{name}`) was sent with query id `{query_id}`, and the ledger shows it as started; no up or down runs until a person checks on the target whether it ran and records that with resolve, which takes version {version}, section {section} and position {position}; {answer}"
+    )
 }
