@@ -8,3 +8,4 @@ mod folder;
 mod run;
 mod server;
 mod target;
+mod test_folder;

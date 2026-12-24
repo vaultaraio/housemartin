@@ -8,15 +8,10 @@ use std::path::Path;
 use housemartin_core::{PlanError, Section};
 
 use super::arguments::{
-    ProgramArguments, ServerOptions, SharedCommand, ToolArguments, ToolCommand,
+    DEFAULT_SOURCE, ProgramArguments, ServerOptions, SharedCommand, ToolArguments, ToolCommand,
 };
 use super::error::CommandLineError;
 use crate::{FolderError, LockHolder, RunError};
-
-/// The source folder of the standalone tool when `--source` is not typed.
-// SMELL: the parser's own definition of `--source` holds this text too. If only one of them
-// changes, a hint can leave out a folder that its command needs.
-const DEFAULT_SOURCE: &str = "migrations";
 
 /// What a hint takes from what a person typed: the program's name, the option that named the
 /// source folder, the options that named the server and whether the command was `down`.

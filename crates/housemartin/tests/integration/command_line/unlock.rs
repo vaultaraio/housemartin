@@ -4,11 +4,12 @@
 use std::io;
 use std::process::ExitCode;
 
-use housemartin::__private::Terminal;
 use housemartin::RunError;
 
-use super::up::{ran_as, typed, typed_with_folder};
-use super::{BUILD, folder_with, no_shown_question, program_of, run, run_apart, server_url, tool};
+use super::{
+    BUILD, folder_with, no_shown_question, person, program_of, ran_as, run, run_apart, server_url,
+    tool, typed, typed_with_folder,
+};
 use crate::target::{LOCK_BY_HAND, StoredRow, Target, holder_by_hand};
 
 /// What an `unlock` shows of the lock of [`Target::lock_by_hand`] before anyone agrees.
@@ -32,17 +33,6 @@ pub(super) fn cleared() -> String {
         "{}cleared the lock; the ledger holds a row `unlocked` for it\n",
         shown_lock()
     )
-}
-
-/// A terminal with a person at it, who answers a question that is shown with `ask`.
-// SMELL: the tests of the question that `down` asks hold the same function. One terminal with a
-// person at it, beside the helpers that every test of the command line shares, would do.
-pub(super) fn person(ask: fn(&str) -> io::Result<String>) -> Terminal {
-    Terminal {
-        is_interactive: || true,
-        ask,
-        ask_hidden: |question| Err(io::Error::other(question.to_owned())),
-    }
 }
 
 /// Gives `answer` when `asked` is the one question of an `unlock` of the lock of

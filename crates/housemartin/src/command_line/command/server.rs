@@ -10,9 +10,9 @@ use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
 use serde::Serialize;
 
-use super::CommandLine;
-use super::arguments::ServerOptions;
-use super::error::CommandLineError;
+use crate::command_line::CommandLine;
+use crate::command_line::arguments::ServerOptions;
+use crate::command_line::error::CommandLineError;
 use crate::{Runner, Source};
 
 const URL_VARIABLE: &str = "HOUSEMARTIN_URL";

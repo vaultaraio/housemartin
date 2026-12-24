@@ -1,10 +1,9 @@
 //! What every command shares: help, the version, wrong usage, output that cannot be written and
 //! the one line that gives a program its commands.
 
-use std::fs::File;
 use std::process::ExitCode;
 
-use super::{BUILD, TestFolder, program, run, tool};
+use super::{BUILD, TestFolder, program, refusing_output, run, tool};
 
 /// The commands that a help text lists: the first word of each line under `Commands:`.
 fn listed_commands(help: &str) -> Vec<&str> {
@@ -117,8 +116,7 @@ fn wrong_usage_ends_with_status_2_and_the_parsers_message() {
 #[test]
 fn output_that_cannot_be_written_is_an_error() {
     let folder = TestFolder::new("output-not-written");
-    // A file that is open for reading only refuses every write.
-    let mut out = File::open(folder.write("out", "")).expect("the test opens its file");
+    let mut out = refusing_output(&folder);
     // The result of a command and the text of the parser are written from different places.
     for argument in ["check", "--version"] {
         let mut err = Vec::new();

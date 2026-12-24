@@ -3,11 +3,11 @@
 
 use std::io::Write;
 
-use super::CommandLine;
-use super::arguments::DownArguments;
-use super::error::{CommandLineError, write_result};
 use super::server::wait_for;
-use super::up::{counted, outcome_text, plan_text, server_text};
+use super::text::{counted, outcome_text, plan_text, server_text};
+use crate::command_line::CommandLine;
+use crate::command_line::arguments::DownArguments;
+use crate::command_line::error::{CommandLineError, write_result};
 use crate::{Section, Source};
 
 pub(super) fn down(

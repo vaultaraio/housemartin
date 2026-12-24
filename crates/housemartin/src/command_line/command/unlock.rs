@@ -3,11 +3,11 @@
 
 use std::io::Write;
 
-use super::CommandLine;
-use super::arguments::UnlockArguments;
-use super::error::{CommandLineError, write_result};
 use super::server::wait_for;
-use super::up::server_text;
+use super::text::{lock_text, server_text};
+use crate::command_line::CommandLine;
+use crate::command_line::arguments::UnlockArguments;
+use crate::command_line::error::{CommandLineError, write_result};
 use crate::{RunError, Source};
 
 pub(super) fn unlock(
@@ -27,15 +27,11 @@ pub(super) fn unlock(
         .into());
     };
     let since = &holder.since;
-    // SMELL: `status` writes the same words about the lock in its own code. One function for both
-    // would keep them the same.
     let shown = format!(
-        "lock: held by user `{user}` since {since} UTC, build `{build}`, label `{label}`\n\
+        "{}\n\
          make sure that no run is alive: unlock cannot check it, and clearing the lock of a live \
          run can leave a ledger that every later run refuses\n",
-        user = holder.user,
-        build = holder.build,
-        label = holder.label,
+        lock_text(holder),
     );
     write_result(out, format_args!("{shown}"))?;
     // Every text shows the time with ` UTC` after it, so the time is taken in that form too.

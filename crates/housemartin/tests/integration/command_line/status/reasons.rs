@@ -9,7 +9,7 @@ use housemartin::{DownCommand, PlanError, Runner, Section, UpCommand};
 use super::shown::{Shown, ShownMigration, ShownReason, ShownUp, assert_shows, migration, server};
 use super::{irreversible, timestamp_source, up};
 use crate::command_line::hint::{indented, resolve_hint, source_and_url};
-use crate::command_line::{folder_with, program_of, server_url, status_of_folder, tool};
+use crate::command_line::{folder_with, program_of, server_url, tool, typed_with_folder};
 use crate::target::Target;
 
 #[tokio::test]
@@ -96,7 +96,7 @@ async fn a_statement_that_waits_for_a_person_is_shown_under_its_migration() {
 
     assert_shows(
         tool,
-        &status_of_folder(&folder, &url, &[]),
+        &typed_with_folder(&folder, "status", &[]),
         &text,
         &expected,
     )
@@ -263,7 +263,7 @@ async fn a_migration_that_a_down_left_partway_is_listed_as_partly_reverted() {
 
     assert_shows(
         tool,
-        &status_of_folder(&folder, &url, &[]),
+        &typed_with_folder(&folder, "status", &[]),
         &text,
         &expected,
     )
