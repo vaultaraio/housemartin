@@ -113,7 +113,7 @@ mutants: server
     fi
     cargo mutants --no-shuffle --in-diff "$diff" -- -- {{server_tests}}
 
-# Check line coverage: 100% in housemartin-core and at least 99% across the workspace. Needs cargo-llvm-cov, the llvm-tools-preview component and a ClickHouse server.
+# Check line coverage: 100% in housemartin-core and at least 99% across the workspace. Needs cargo-llvm-cov and a ClickHouse server.
 coverage: server
     #!/usr/bin/env bash
     set -euo pipefail

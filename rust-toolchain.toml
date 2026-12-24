@@ -1,0 +1,6 @@
+# The version of Rust that this repository is built and checked with, on every machine and in CI.
+# rustup reads this file. Raise the version in a pull request of its own.
+# docs/adr/0067-the-version-of-rust-is-pinned.md has the reasons.
+[toolchain]
+channel = "1.100.0"
+components = ["clippy", "llvm-tools-preview", "rustfmt"]
