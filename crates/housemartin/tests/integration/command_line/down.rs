@@ -1,14 +1,14 @@
 //! `down` against a real server: what it shows, what it reverts and what is wrong usage.
 
-use std::ffi::{OsStr, OsString};
-use std::fs::File;
 use std::process::ExitCode;
 
 use housemartin::{PlanError, RunError};
 
 use super::hint::{source_and_url, unlock_hint};
-use super::up::{ran_as, table_with_a_down, two_tables, typed, typed_with_folder};
-use super::{BUILD, folder_with, program_of, run, run_apart, server_url, tool};
+use super::{
+    BUILD, folder_with, program_of, ran_as, run, run_apart, run_apart_refusing_output, server_url,
+    table_with_a_down, tool, two_tables, typed, typed_with_folder,
+};
 use crate::target::{LOCK_BY_HAND, Target, holder_by_hand};
 
 /// What a `down` that goes on to its run shows for these migrations, each a table with a down, in
@@ -135,22 +135,10 @@ async fn a_down_whose_plan_cannot_be_printed_asks_nothing_and_reverts_nothing() 
     target.up(&files).await;
     let rows = target.rows().await;
     let folder = folder_with("down-not-written", &target.ledger, &files);
-    // A file that is open for reading only refuses every write.
-    let refuses = File::open(folder.write("out", "")).expect("the test opens its file");
     // With `--yes` nothing but the failed write can stop the command before it reverts.
     let arguments = typed_with_folder(&folder, "down", &["1", "--yes"]);
 
-    // SMELL: a test of `status` holds the same code to run a command whose output refuses every
-    // write. One helper for both would keep them the same.
-    let (status, err) = tokio::task::spawn_blocking(move || {
-        let (mut out, mut err) = (refuses, Vec::new());
-        let arguments = std::iter::once(OsStr::new("housemartin"))
-            .chain(arguments.iter().map(OsString::as_os_str));
-        let status = tool().run(arguments, &mut out, &mut err);
-        (status, String::from_utf8_lossy(&err).into_owned())
-    })
-    .await
-    .expect("the command line does not panic");
+    let (status, err) = run_apart_refusing_output(&folder, arguments).await;
 
     assert_eq!(status, ExitCode::FAILURE);
     assert!(err.starts_with("error (output-not-written): "), "{err}");

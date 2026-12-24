@@ -6,11 +6,12 @@ use std::io::Write;
 use housemartin_core::{ListedMigration, PlanError};
 use serde::Serialize;
 
-use super::CommandLine;
-use super::arguments::StatusArguments;
-use super::error::{CommandLineError, write_json, write_result};
-use super::hint::Typed;
 use super::server::{Server, wait_for};
+use super::text::{counted, lock_text, server_text};
+use crate::command_line::CommandLine;
+use crate::command_line::arguments::StatusArguments;
+use crate::command_line::error::{CommandLineError, write_json, write_result};
+use crate::command_line::hint::Typed;
 use crate::{LockHolder, Source, Status};
 
 /// What a `status` works from: its options, the source, and what the hints in its text repeat of
@@ -138,20 +139,12 @@ impl<'a> Report<'a> {
 
     /// The text for people. It may change, and is not part of the format.
     fn text(&self, typed: &Typed) -> String {
-        let mut lines = vec![format!("server: {}", self.server.url)];
-        if let Some(database) = &self.server.database {
-            lines.push(format!("database: {database}"));
-        }
-        lines.push(format!("ledger database: {}", self.ledger_database));
+        let mut lines = vec![format!("ledger database: {}", self.ledger_database)];
         lines.push(match self.lock {
             None => "lock: none".to_owned(),
-            Some(LockHolder {
-                user,
-                since,
-                build,
-                label,
-            }) => format!(
-                "lock: held by user `{user}` since {since} UTC, build `{build}`, label `{label}`; `up`, `down` and `resolve` are refused while it is held"
+            Some(holder) => format!(
+                "{}; `up`, `down` and `resolve` are refused while it is held",
+                lock_text(holder)
             ),
         });
         if let Some(holder) = self.lock {
@@ -184,7 +177,7 @@ impl<'a> Report<'a> {
         }
         lines.push(self.up.text());
         lines.push(String::new());
-        lines.join("\n")
+        format!("{}{}", server_text(self.server), lines.join("\n"))
     }
 
     /// The number of characters of the longest text that `column` gives for a migration.
@@ -200,8 +193,7 @@ impl<'a> Report<'a> {
 impl Up<'_> {
     fn text(&self) -> String {
         match self {
-            Self::Apply { count: 1 } => "an up would apply 1 migration".to_owned(),
-            Self::Apply { count } => format!("an up would apply {count} migrations"),
+            Self::Apply { count } => format!("an up would apply {}", counted(*count)),
             Self::NothingToDo => "an up has nothing to do".to_owned(),
             Self::Refused { reason } => format!(
                 "an up would be refused ({}): {}",

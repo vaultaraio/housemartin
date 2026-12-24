@@ -1,77 +1,16 @@
 //! `up` against a real server: what it prints and what it leaves on the target. One test needs no
-//! server: `up` and `down` refuse an address before any request. The helpers that the tests of
-//! `down` and of the question use too are here.
+//! server: `up` and `down` refuse an address before any request.
 
-use std::ffi::OsString;
 use std::process::ExitCode;
 
 use housemartin::{Migration, RequestError, RunError, Section, UpCommand};
 
 use super::hint::{resolve_hint, source_and_url};
 use super::{
-    BUILD, Ran, TestFolder, folder_with, program, program_of, run, run_apart, server_url, tool,
+    BUILD, create_table, folder_with, program, program_of, ran_as, run, run_apart, server_url,
+    table_with_a_down, tool, two_tables, typed, typed_with_folder,
 };
 use crate::target::{StoredRow, Target};
-
-/// What a person types to run `command` with these options on the server of the tests.
-// SMELL: the helpers of this file serve the tests of `down` and of the question too, and
-// `typed_with_folder` repeats what `status_of_folder` builds for `status`. Their home is beside the
-// helpers that every test of the command line shares, with one helper for any command.
-pub(super) fn typed(command: &str, options: &[&str]) -> Vec<OsString> {
-    let url = server_url();
-    [command, "--url", &url]
-        .iter()
-        .chain(options)
-        .map(OsString::from)
-        .collect()
-}
-
-/// [`typed`] for the standalone tool, with the source of `folder`.
-pub(super) fn typed_with_folder(
-    folder: &TestFolder,
-    command: &str,
-    options: &[&str],
-) -> Vec<OsString> {
-    let mut arguments = vec![
-        OsString::from("--source"),
-        folder.path.clone().into_os_string(),
-    ];
-    arguments.extend(typed(command, options));
-    arguments
-}
-
-/// The statement that creates the table of this name in the data database.
-pub(super) fn create_table(target: &Target, table: &str) -> String {
-    format!(
-        "CREATE TABLE {}.{table} (id UInt64) ENGINE = MergeTree ORDER BY id",
-        target.data
-    )
-}
-
-/// A migration that creates the table of this name and drops it in its down.
-pub(super) fn table_with_a_down(target: &Target, table: &str) -> String {
-    format!(
-        "{};\n-- housemartin:down\nDROP TABLE {}.{table};\n",
-        create_table(target, table),
-        target.data
-    )
-}
-
-/// The migrations `first` and `second`, each of which creates the table of its name.
-pub(super) fn two_tables(target: &Target) -> [(&'static str, String); 2] {
-    [
-        ("0001_first.sql", table_with_a_down(target, "first")),
-        ("0002_second.sql", table_with_a_down(target, "second")),
-    ]
-}
-
-/// Checks the status and everything that the command wrote.
-#[track_caller]
-pub(super) fn ran_as(ran: &Ran, status: ExitCode, out: &str, err: &str) {
-    assert_eq!(ran.err, err);
-    assert_eq!(ran.out, out);
-    assert_eq!(ran.status, status);
-}
 
 #[tokio::test]
 #[ignore = "needs a ClickHouse server"]

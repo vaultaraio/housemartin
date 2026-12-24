@@ -2,26 +2,18 @@
 //! program with a built-in source, so that the two are one implementation.
 
 mod arguments;
-mod check;
-mod confirm;
-mod down;
+mod command;
 mod environment;
 mod error;
 mod hint;
-mod new;
-mod resolve;
-mod server;
-mod status;
 mod terminal;
-mod unlock;
-mod up;
 
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
-use self::arguments::{SharedCommand, ToolCommand};
-use self::error::{CommandLineError, report, write_result};
+use self::arguments::ToolCommand;
+use self::error::{CommandLineError, write_result};
 use self::hint::Typed;
 use crate::{Source, read_folder};
 
@@ -126,7 +118,9 @@ impl CommandLine {
                 Ok(parsed) => {
                     let typed = Typed::by_tool(program.as_deref(), &parsed);
                     let ran = match parsed.command {
-                        ToolCommand::New { name } => new::new_migration(&parsed.source, &name, out),
+                        ToolCommand::New { name } => {
+                            command::new_migration(&parsed.source, &name, out)
+                        }
                         ToolCommand::Shared(command) => read_folder(&parsed.source)
                             .map_err(CommandLineError::from)
                             .and_then(|source| self.run_shared(&command, &source, &typed, out)),
@@ -158,31 +152,6 @@ impl CommandLine {
         }
         Ok(ExitCode::SUCCESS)
     }
-
-    /// Runs a command that both the standalone tool and a program with a built-in source have.
-    fn run_shared(
-        &self,
-        command: &SharedCommand,
-        source: &Source,
-        typed: &Typed,
-        out: &mut dyn Write,
-    ) -> Result<(), CommandLineError> {
-        match command {
-            SharedCommand::Check => check::check(source, out),
-            SharedCommand::Status(arguments) => {
-                let asked = status::Asked {
-                    arguments,
-                    source,
-                    typed,
-                };
-                status::status(self, asked, out)
-            }
-            SharedCommand::Up(arguments) => up::up(self, arguments, source, out),
-            SharedCommand::Down(arguments) => down::down(self, arguments, source, out),
-            SharedCommand::Resolve(arguments) => resolve::resolve(self, arguments, source, out),
-            SharedCommand::Unlock(arguments) => unlock::unlock(self, arguments, source, out),
-        }
-    }
 }
 
 /// Gives the exit status of a command that was run. If it failed, its error is written first.
@@ -191,4 +160,15 @@ fn finish(ran: Result<(), CommandLineError>, typed: &Typed, err: &mut dyn Write)
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => report(&error, Some(typed), err),
     }
+}
+
+fn report(error: &CommandLineError, typed: Option<&Typed>, err: &mut dyn Write) -> ExitCode {
+    // If standard error cannot be written, only the status is left to tell.
+    writeln!(err, "error ({}): {error}", error.kind()).ok();
+    if let Some(hint) = typed.and_then(|typed| typed.hint_after(error)) {
+        for line in hint.lines() {
+            writeln!(err, "{line}").ok();
+        }
+    }
+    ExitCode::FAILURE
 }

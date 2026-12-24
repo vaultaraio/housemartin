@@ -8,6 +8,9 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use crate::{DownCommand, UpCommand};
 
+/// The source folder of the standalone tool when `--source` is not typed.
+pub(super) const DEFAULT_SOURCE: &str = "migrations";
+
 // The help texts are attributes and not doc comments, so that an edit of a comment cannot change
 // what a person reads.
 
@@ -22,7 +25,7 @@ pub(super) struct ToolArguments {
     #[arg(
         long,
         value_name = "FOLDER",
-        default_value = "migrations",
+        default_value = DEFAULT_SOURCE,
         global = true,
         help = "The folder that holds the migration files"
     )]

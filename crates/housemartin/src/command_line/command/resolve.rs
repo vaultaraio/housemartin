@@ -5,10 +5,11 @@ use std::io::Write;
 
 use housemartin_core::{Section, StatementToResolve};
 
-use super::CommandLine;
-use super::arguments::{ResolveArguments, TypedSection};
-use super::error::{CommandLineError, write_result};
 use super::server::wait_for;
+use super::text::server_text;
+use crate::command_line::CommandLine;
+use crate::command_line::arguments::{ResolveArguments, TypedSection};
+use crate::command_line::error::{CommandLineError, write_result};
 use crate::{Resolution, Source};
 
 pub(super) fn resolve(
@@ -36,22 +37,14 @@ pub(super) fn resolve(
     let runner = runner.with_label(arguments.label.clone().unwrap_or_default());
     wait_for(runner.resolve(statement, resolution))??;
 
-    // SMELL: `status` writes the same two lines for the server and the database, so a change of
-    // their words must be made twice. One text that both commands print would do.
-    let database = server
-        .database
-        .map(|database| format!("database: {database}\n"))
-        .unwrap_or_default();
     // The name of a section is also the name of the one command that sends its statements.
     let section = section.name();
     write_result(
         out,
         format_args!(
-            "server: {url}\n\
-             {database}\
-             recorded statement {position} of the {section} of migration {version} as {recorded}\n\
+            "{}recorded statement {position} of the {section} of migration {version} as {recorded}\n\
              the next {section} {next}\n",
-            url = server.url,
+            server_text(&server),
             position = statement.position,
             version = statement.version,
         ),

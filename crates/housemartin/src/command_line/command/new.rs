@@ -5,7 +5,7 @@ use std::io::Write;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::error::{CommandLineError, write_result};
+use crate::command_line::error::{CommandLineError, write_result};
 use crate::{Numbering, Source, read_folder};
 
 /// The text of a new file. It is not a sound migration until the up is written, so that a
@@ -22,7 +22,7 @@ const FEWEST_COUNTER_DIGITS: usize = 4;
 
 /// Writes the next migration of the source in `folder`, named after `typed`, and says where. The
 /// folder is made if it is missing.
-pub(super) fn new_migration(
+pub(crate) fn new_migration(
     folder: &Path,
     typed: &str,
     out: &mut dyn Write,

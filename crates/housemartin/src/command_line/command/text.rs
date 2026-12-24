@@ -1,35 +1,11 @@
-//! `up` applies the pending migrations and says which ones. The text of a plan and of a finished
-//! run is written here for `down` too.
+//! The text that more than one command prints, written once so that two commands cannot differ in
+//! it: which server, who holds the lock, a plan before and after its run, a count of migrations.
 
-use std::io::Write;
+use super::server::Server;
+use crate::{LockHolder, Plan, PlannedMigration, Section};
 
-use super::CommandLine;
-use super::arguments::UpArguments;
-use super::error::{CommandLineError, write_result};
-use super::server::{Server, wait_for};
-use crate::{Plan, PlannedMigration, Section, Source};
-
-pub(super) fn up(
-    command_line: &CommandLine,
-    arguments: &UpArguments,
-    source: &Source,
-    out: &mut dyn Write,
-) -> Result<(), CommandLineError> {
-    let (server, runner) = command_line.runner(&arguments.server, source.clone())?;
-    let runner = runner.with_label(arguments.label.clone().unwrap_or_default());
-    let command = arguments.command();
-    let text = if arguments.dry_run {
-        let plan = wait_for(runner.dry_run_up(command))??;
-        plan_text(&plan, Section::Up, arguments.dry_run)
-    } else {
-        let applied = wait_for(runner.up(command))??;
-        outcome_text(&applied, Section::Up)
-    };
-    write_result(out, format_args!("{}{text}", server_text(&server)))
-}
-
-// SMELL: `status` writes the same lines in its own code. One function for both would keep them the
-// same.
+/// The lines that say which server a command works on, and which database when one is named. Each
+/// line has its line end.
 pub(super) fn server_text(server: &Server) -> String {
     let database = server
         .database
@@ -38,10 +14,20 @@ pub(super) fn server_text(server: &Server) -> String {
     format!("server: {}\n{database}", server.url)
 }
 
+/// The words that say who holds the lock, with no line end, because each command goes on with
+/// words of its own.
+pub(super) fn lock_text(holder: &LockHolder) -> String {
+    let LockHolder {
+        user,
+        since,
+        build,
+        label,
+    } = holder;
+    format!("lock: held by user `{user}` since {since} UTC, build `{build}`, label `{label}`")
+}
+
 /// The text of a plan that nothing has carried out yet. It ends with the words that nothing was
 /// changed only when nothing will follow it: in a dry run and when the plan is empty.
-// SMELL: `down` takes this function, `server_text`, `outcome_text` and `counted` from the file of
-// `up`. The text that both commands print needs a file of its own.
 pub(super) fn plan_text(plan: &Plan, section: Section, is_dry_run: bool) -> String {
     let (verb, _) = verbs(section);
     let would = format!("would {verb}");

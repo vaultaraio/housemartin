@@ -7,8 +7,8 @@ use std::process::ExitCode;
 use housemartin::__private::{CommandLine, Environment, Terminal};
 
 use super::{
-    Ran, environment, folder_with, no_shown_question, program, run, run_apart, server_url,
-    status_of_folder, tool,
+    Ran, environment, folder_with, no_shown_question, program, run, run_apart, server_url, tool,
+    typed_with_folder,
 };
 use crate::server::free_port;
 use crate::target::{DatabaseUser, Target};
@@ -90,7 +90,6 @@ async fn the_user_comes_from_the_flag_and_else_from_the_variable() {
         DatabaseUser::new(&target).await,
     );
     let folder = folder_with("server-user", &target.ledger, &one_file());
-    let url = server_url();
     let variable = || tool().with_environment(environment(&[("HOUSEMARTIN_USER", &set.name)]));
     let flag: &[&str] = &["--user", &typed.name];
     let cases: [(CommandLine, &[&str], &str); 3] = [
@@ -100,7 +99,7 @@ async fn the_user_comes_from_the_flag_and_else_from_the_variable() {
     ];
 
     for (command_line, options, user) in cases {
-        let ran = run_apart(command_line, &status_of_folder(&folder, &url, options)).await;
+        let ran = run_apart(command_line, &typed_with_folder(&folder, "status", options)).await;
 
         let message = refused(&ran, "request-failed");
         assert!(
@@ -122,7 +121,7 @@ async fn the_database_comes_from_the_flag_and_else_from_the_variable() {
     let flag: &[&str] = &["--database", &missing];
 
     for (command_line, options) in [(tool(), flag), (variable(), &[])] {
-        let ran = run_apart(command_line, &status_of_folder(&folder, &url, options)).await;
+        let ran = run_apart(command_line, &typed_with_folder(&folder, "status", options)).await;
 
         let message = refused(&ran, "server-not-answering");
         assert!(
@@ -132,7 +131,7 @@ async fn the_database_comes_from_the_flag_and_else_from_the_variable() {
     }
 
     let flag = ["--database", data];
-    let ran = run_apart(variable(), &status_of_folder(&folder, &url, &flag)).await;
+    let ran = run_apart(variable(), &typed_with_folder(&folder, "status", &flag)).await;
 
     let text = pending_text(&url, ledger).replace(
         "ledger database",
@@ -153,7 +152,7 @@ async fn the_password_comes_from_the_variable() {
         .await;
     let folder = folder_with("server-password", ledger, &one_file());
     let url = server_url();
-    let arguments = status_of_folder(&folder, &url, &["--user", &user.name]);
+    let arguments = typed_with_folder(&folder, "status", &["--user", &user.name]);
     let password =
         |word: &str| tool().with_environment(environment(&[("HOUSEMARTIN_PASSWORD", word)]));
 
@@ -197,7 +196,11 @@ async fn ask_password_asks_on_the_terminal_and_the_variable_is_not_read() {
         .with_terminal(person);
     let options = ["--user", &user.name, "--ask-password"];
 
-    let ran = run_apart(command_line, &status_of_folder(&folder, &url, &options)).await;
+    let ran = run_apart(
+        command_line,
+        &typed_with_folder(&folder, "status", &options),
+    )
+    .await;
 
     printed(&ran, &applied_text(&url, ledger));
 }

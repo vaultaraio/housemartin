@@ -3,11 +3,10 @@
 use std::io;
 use std::process::ExitCode;
 
-use housemartin::__private::Terminal;
-
 use super::down::shown_plan;
-use super::up::{ran_as, two_tables, typed_with_folder};
-use super::{folder_with, run_apart, server_url, tool};
+use super::{
+    folder_with, person, ran_as, run_apart, server_url, tool, two_tables, typed_with_folder,
+};
 use crate::target::Target;
 
 /// The one question of a `down` of both migrations.
@@ -16,15 +15,6 @@ fn question() -> String {
         "This will revert 2 migrations on the server at {}. Type yes to go on, or anything else to stop: ",
         server_url()
     )
-}
-
-/// A terminal with a person at it, who answers a question that is shown with `ask`.
-fn person(ask: fn(&str) -> io::Result<String>) -> Terminal {
-    Terminal {
-        is_interactive: || true,
-        ask,
-        ask_hidden: |question| Err(io::Error::other(question.to_owned())),
-    }
 }
 
 /// Gives `answer` when `asked` is [`question`]. Any other question fails with its own text, so

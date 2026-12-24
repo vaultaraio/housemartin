@@ -19,36 +19,7 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 
 use super::target::Target;
-
-/// A folder of one test, removed with all that is in it when the test ends, also when it fails.
-struct TestFolder {
-    path: PathBuf,
-}
-
-impl TestFolder {
-    fn new(test: &str) -> Self {
-        let path =
-            Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{}-{test}", std::process::id()));
-        // This fails if the folder is already there, so a test removes only what it made itself.
-        fs::create_dir(&path)
-            .unwrap_or_else(|error| panic!("the test cannot make {}: {error}", path.display()));
-        Self { path }
-    }
-
-    fn write(&self, name: impl AsRef<Path>, contents: &str) -> PathBuf {
-        let path = self.path.join(name);
-        fs::write(&path, contents)
-            .unwrap_or_else(|error| panic!("the test cannot write {}: {error}", path.display()));
-        path
-    }
-}
-
-impl Drop for TestFolder {
-    fn drop(&mut self) {
-        // A folder that stays behind must not fail a test.
-        fs::remove_dir_all(&self.path).ok();
-    }
-}
+use super::test_folder::TestFolder;
 
 /// What a case expects, as far as this test reads it.
 #[derive(Deserialize)]

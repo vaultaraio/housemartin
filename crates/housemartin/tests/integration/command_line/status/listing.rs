@@ -6,7 +6,7 @@ use std::ffi::OsString;
 use super::shown::{Shown, ShownLock, ShownServer, ShownUp, assert_shows, migration, server};
 use super::{irreversible, timestamp_source, two_files, up};
 use crate::command_line::hint::{indented, source_and_url, unlock_hint};
-use crate::command_line::{folder_with, program_of, server_url, status_of_folder, tool};
+use crate::command_line::{folder_with, program_of, server_url, tool, typed_with_folder};
 use crate::target::{LOCK_BY_HAND, Target};
 
 #[tokio::test]
@@ -39,7 +39,7 @@ async fn a_target_with_no_ledger_lists_every_migration_as_pending() {
 
     assert_shows(
         tool,
-        &status_of_folder(&folder, &url, &[]),
+        &typed_with_folder(&folder, "status", &[]),
         &text,
         &expected,
     )
@@ -131,7 +131,7 @@ async fn a_lock_that_is_held_is_shown_with_its_four_values() {
 
     assert_shows(
         tool,
-        &status_of_folder(&folder, &url, &[]),
+        &typed_with_folder(&folder, "status", &[]),
         &text,
         &expected,
     )

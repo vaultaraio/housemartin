@@ -1,9 +1,9 @@
 //! The question that a command asks before it changes a target, so that a command typed by mistake
 //! changes nothing.
 
-use super::CommandLine;
-use super::error::CommandLineError;
 use super::server::Server;
+use crate::command_line::CommandLine;
+use crate::command_line::error::CommandLineError;
 
 impl CommandLine {
     /// Asks whether to go on, before a command changes the target at `server`. `action` completes
