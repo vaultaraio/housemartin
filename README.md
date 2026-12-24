@@ -330,7 +330,7 @@ A command that needs a server is told it in the same way in the tool and in a pr
 
 What the server takes when nothing is named was checked with ClickHouse 27.1.1.785 on 23 December 2026.
 
-The password is never a flag, so that it stays out of the history of a shell. It is the variable `HOUSEMARTIN_PASSWORD`, or with `--ask-password` the answer to a question on the terminal, which does not show what is typed. An address that holds a user name or a password is refused.
+The password is never a flag, so that it stays out of the history of a shell. It is the variable `HOUSEMARTIN_PASSWORD`, or with `--ask-password` the answer to a question on the terminal, which does not show what is typed. An address that holds a user name or a password is refused. An address whose query holds anything but a database is refused too, because the command line sends no other part of a query to the server.
 
 An address starts with `http://` or `https://`. An `https://` address is spoken to over TLS with the root certificates of the system, and there is nothing more to set. The variables `SSL_CERT_FILE` and `SSL_CERT_DIR` name certificates to use in place of the system's (checked in the source of `rustls-native-certs` 0.8.5 on 23 December 2026). When the system gives no certificate that can be used, the command ends with `no-root-certificates`. An `http://` address needs no certificate.
 
