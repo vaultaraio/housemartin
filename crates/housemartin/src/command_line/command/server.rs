@@ -45,9 +45,15 @@ impl CommandLine {
         };
         let url = typed_or_variable(&options.url, URL_VARIABLE)?
             .unwrap_or_else(|| DEFAULT_URL.to_owned());
-        // This check comes first, because the refusal of another scheme repeats the address.
+        // The refusal of another scheme repeats the whole address, and its query can hold a secret,
+        // so both of these checks come before it. The credentials come first, so that no message
+        // names a part of an address that holds a password.
         if holds_credentials(&url) {
             return Err(CommandLineError::CredentialsInAddress);
+        }
+        let names = names_beside_database(&url);
+        if !names.is_empty() {
+            return Err(CommandLineError::ParameterInAddress { names });
         }
         let client = if url.starts_with("http://") {
             // A plain client reads no root certificate, so a machine without any can use `http://`.
@@ -108,15 +114,36 @@ impl CommandLine {
 /// Whether the address holds a user name or a password, before its host or in its query, where the
 /// HTTP interface of the server reads them too.
 fn holds_credentials(url: &str) -> bool {
-    let query = url.split_once('?').map_or("", |(_, query)| query);
-    let query = query.split_once('#').map_or(query, |(query, _)| query);
     url.contains('@')
-        || query.split('&').any(|part| {
-            let name = part.split_once('=').map_or(part, |(name, _)| name);
+        || parameter_names(url).any(|name| {
             let name = percent_decode(name);
             // The server takes both names in any letter case when it checks who asks (measured on
             // ClickHouse 27.1.1.785).
             name.eq_ignore_ascii_case(b"user") || name.eq_ignore_ascii_case(b"password")
+        })
+}
+
+/// The names of the parameters of an address other than `database`, as they were typed. The client
+/// reads only `database` from the query, and it sends nothing else of the query to the server.
+fn names_beside_database(url: &str) -> Vec<String> {
+    parameter_names(url)
+        .filter(|name| percent_decode(name) != b"database")
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The name of each parameter in the query of an address, as it was typed. A `?` that stands
+/// behind a `#` starts a query here too, so that a password there is not missed.
+fn parameter_names(url: &str) -> impl Iterator<Item = &str> {
+    let query = url.split_once('?').map_or("", |(_, query)| query);
+    let query = query.split_once('#').map_or(query, |(query, _)| query);
+    query
+        .split('&')
+        .filter(|parameter| !parameter.is_empty())
+        .map(|parameter| {
+            parameter
+                .split_once('=')
+                .map_or(parameter, |(name, _)| name)
         })
 }
 

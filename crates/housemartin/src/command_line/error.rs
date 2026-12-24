@@ -84,6 +84,11 @@ pub(super) enum CommandLineError {
         "`--since` names the time `{named}`, and the lock on the target is held since `{held}`, so it is not the lock that was named, and nothing was changed; if the run of that lock is alive, wait for it, and if it is dead, make sure that no run is alive, then give `--since \"{held}\"`"
     )]
     SinceDiffers { named: String, held: String },
+    #[error(
+        "the query of the address of the server holds `{}`; this program reads only `database`, in lowercase, from the query of an address, and sends no other part of it to the server, so what is named here would have no effect; take it out of the address",
+        .names.join("`, `")
+    )]
+    ParameterInAddress { names: Vec<String> },
 }
 
 impl CommandLineError {
@@ -107,6 +112,7 @@ impl CommandLineError {
             Self::ConfirmationNeeded { .. } => "confirmation-needed",
             Self::NotConfirmed { .. } => "not-confirmed",
             Self::SinceDiffers { .. } => "since-differs",
+            Self::ParameterInAddress { .. } => "parameter-in-address",
         }
     }
 }
