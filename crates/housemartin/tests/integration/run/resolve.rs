@@ -10,7 +10,8 @@ use housemartin::{
 use super::failure::{
     create_the_missing_table, failed_up, into_a_missing_table, one_table, refuse_rows_of_kind,
 };
-use crate::target::{LOCK_BY_HAND, StoredRow, Target, holder_by_hand, macro_build, row};
+use crate::stored_row::{StoredRow, row};
+use crate::target::{LOCK_BY_HAND, Target, holder_by_hand, macro_build};
 
 #[tokio::test]
 #[ignore = "needs a ClickHouse server"]

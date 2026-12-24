@@ -8,7 +8,8 @@ use housemartin::{DownCommand, ResolveError, RunError, Runner, Section, UpComman
 
 use super::hint::{unlock_hint, url_option};
 use super::{BUILD, folder_with, program, program_of, run, run_apart, server_url, tool};
-use crate::target::{LOCK_BY_HAND, StoredRow, Target, holder_by_hand};
+use crate::stored_row::StoredRow;
+use crate::target::{LOCK_BY_HAND, Target, holder_by_hand};
 
 #[tokio::test]
 #[ignore = "needs a ClickHouse server"]

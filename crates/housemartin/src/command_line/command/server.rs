@@ -148,8 +148,8 @@ fn parameter_names(url: &str) -> impl Iterator<Item = &str> {
 }
 
 /// Reads the percent escapes of a name in a query, because the server does so before it compares
-/// the name. A `%` with two hex digits behind it is one byte, and everything else stays as it was
-/// typed.
+/// the name, and so does the client (`clickhouse` 0.15.3). A `%` with two hex digits behind it is
+/// one byte, and everything else stays as it was typed.
 fn percent_decode(name: &str) -> Vec<u8> {
     let hex_digit = |byte: u8| {
         char::from(byte)

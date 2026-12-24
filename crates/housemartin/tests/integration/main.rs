@@ -7,5 +7,6 @@ mod command_line;
 mod folder;
 mod run;
 mod server;
+mod stored_row;
 mod target;
 mod test_folder;

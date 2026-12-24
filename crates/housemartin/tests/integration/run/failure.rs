@@ -7,7 +7,8 @@ use housemartin::clickhouse::Client;
 use housemartin::{LockHolder, PlanError, RunError, Runner, Section, UpCommand};
 
 use crate::server::free_port;
-use crate::target::{StoredRow, Target, macro_build};
+use crate::stored_row::StoredRow;
+use crate::target::{Target, macro_build};
 
 /// A statement that passes the parse check and fails when it runs, with code 60: it names a table
 /// that does not exist.
@@ -198,13 +199,7 @@ async fn a_finished_statement_whose_row_cannot_be_written_gives_that_answer() {
         "{message}"
     );
     assert!(target.has_table(&target.data, "t").await);
-    let kinds: Vec<String> = target
-        .rows()
-        .await
-        .into_iter()
-        .map(|row| row.kind)
-        .collect();
-    assert_eq!(kinds, ["started"]);
+    assert_eq!(target.kinds().await, ["started"]);
 }
 
 #[tokio::test]

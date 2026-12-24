@@ -10,7 +10,8 @@ use housemartin::{
 };
 
 use super::failure::{create_the_missing_table, into_a_missing_table, one_table};
-use crate::target::{LOCK_BY_HAND, Target, holder_by_hand, row};
+use crate::stored_row::row;
+use crate::target::{LOCK_BY_HAND, Target, holder_by_hand};
 
 #[tokio::test]
 #[ignore = "needs a ClickHouse server"]
@@ -156,14 +157,8 @@ async fn every_other_command_uses_the_ledger_database_that_the_runner_was_given(
         .expect("the lock is cleared");
     assert!(!target.has_lock().await);
 
-    let kinds: Vec<String> = target
-        .rows()
-        .await
-        .into_iter()
-        .map(|row| row.kind)
-        .collect();
     assert_eq!(
-        kinds,
+        target.kinds().await,
         [
             "started", "finished", "started", "unknown", "resolved", "started", "finished",
             "applied", "started", "finished", "reverted", "unlocked",

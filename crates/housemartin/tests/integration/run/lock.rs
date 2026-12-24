@@ -1,7 +1,7 @@
 //! The lock against a real server: a run that finds it changes nothing, and a run that took it
 //! releases it or says that it could not.
 
-use housemartin::{LockHolder, RunError, UpCommand};
+use housemartin::{RunError, UpCommand};
 
 use crate::target::{DatabaseUser, LOCK_BY_HAND, Target, holder_by_hand, macro_build};
 
@@ -173,20 +173,16 @@ async fn a_lock_that_cannot_be_released_fails_the_run() {
     let own_text = message.trim_end_matches(&request.message);
     assert!(!own_text.contains("DROP TABLE"), "{message}");
 
-    let left: LockHolder = serde_json::from_str(&target.lock_comment().await)
-        .expect("the comment of the lock is read");
+    let left = target.lock_holder().await;
     assert_eq!(left, **holder);
     user.may_drop_the_lock(&target).await;
     runner
         .unlock(holder)
         .await
         .expect("the lock can be cleared");
-    let kinds: Vec<String> = target
-        .rows()
-        .await
-        .into_iter()
-        .map(|row| row.kind)
-        .collect();
-    assert_eq!(kinds, ["started", "finished", "applied", "unlocked"]);
+    assert_eq!(
+        target.kinds().await,
+        ["started", "finished", "applied", "unlocked"]
+    );
     assert!(!target.has_lock().await);
 }

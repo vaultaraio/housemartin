@@ -10,7 +10,8 @@ use super::{
     BUILD, folder_with, no_shown_question, person, program_of, ran_as, run, run_apart, server_url,
     tool, typed, typed_with_folder,
 };
-use crate::target::{LOCK_BY_HAND, StoredRow, Target, holder_by_hand};
+use crate::stored_row::StoredRow;
+use crate::target::{LOCK_BY_HAND, Target, holder_by_hand};
 
 /// What an `unlock` shows of the lock of [`Target::lock_by_hand`] before anyone agrees.
 pub(super) fn shown_lock() -> String {
