@@ -280,6 +280,13 @@ fn an_address_that_holds_a_user_name_or_a_password_is_refused() {
         "someone:a-word#x@127.0.0.1:1",
         "http://127.0.0.1:1/?user=someone",
         "http://127.0.0.1:1/?password=a-word",
+        "http://127.0.0.1:1/?p%61ssword=a-word",
+        "http://127.0.0.1:1/?%70%61%73%73%77%6f%72%64=a-word",
+        "http://127.0.0.1:1/?passw%6Frd=a-word",
+        "http://127.0.0.1:1/?%75ser=someone",
+        "http://127.0.0.1:1/?PASSWORD=a-word",
+        "http://127.0.0.1:1/?Password=a-word",
+        "http://127.0.0.1:1/?%55SER=someone",
     ] {
         refuses(run(&program(), &["status", "--url", address]), address);
     }
@@ -294,6 +301,30 @@ fn an_address_that_holds_a_user_name_or_a_password_is_refused() {
         &run(&program(), &["status", "--url", &address]),
         "server-not-answering",
     );
+}
+
+#[test]
+fn a_name_in_the_query_that_is_not_user_or_password_goes_on_to_the_server() {
+    for query in [
+        "pass+word=a-word",
+        "user_agent=someone",
+        "%70assword2=a-word",
+        "database=%75ser",
+        "user%=someone",
+        "%7guser=someone",
+    ] {
+        let address = format!("http://127.0.0.1:1/?{query}");
+
+        let ran = run(&program(), &["status", "--url", &address]);
+
+        // The message of the check repeats no part of the address, so this line names the row.
+        assert!(
+            !ran.err.contains("credentials-in-address"),
+            "{address}: {}",
+            ran.err
+        );
+        refused(&ran, "server-not-answering");
+    }
 }
 
 #[test]

@@ -7,8 +7,8 @@ It has seven commands so far: `new "<name>"` writes the next migration file into
 `up` and `down` take `--dry-run`, which prints each statement that would be sent and changes nothing, and `--label <text>`, which the ledger records. `down` prints its plan and asks before it reverts; only the answer `yes` goes on, and a script gives `--yes`:
 
 ```text
-$ housemartin down 1 --yes --url http://localhost:8135
-server: http://localhost:8135
+$ housemartin down 1 --yes --url http://localhost:8123
+server: http://localhost:8123
 would revert 1 create_trades
   statement 1:
     DROP DATABASE market
@@ -20,18 +20,18 @@ reverted 1 migration
 After a statement failed, the error is followed by a hint with the two commands that record what happened, one with `--ran` and one with `--not-run`. Check the target first. `resolve` takes the statement as `--migration <version>`, `--section <up|down>` and `--statement <position>`, and `--label <text>` puts a text of your own on the row of the ledger. It sends no statement of a migration. Here the second statement of a migration inserts into a table that does not exist (captured with ClickHouse 27.1.1.785 on 23 December 2026):
 
 ```text
-$ housemartin up --url http://localhost:8138
+$ housemartin up --url http://localhost:8123
 error (statement-failed): statement 2 of the up of migration 1 (`create_trades`) failed, with query id `housemartin-3`; the ledger records it as unknown, and no up or down runs until a person checks on the target whether the statement ran and records that with resolve, which takes version 1, section up and position 2; the server's answer: Code: 60. DB::Exception: Table market.quotes does not exist. Maybe you meant system.quotas?. (UNKNOWN_TABLE) (version 27.1.1.785 (official build))
 hint: check on the target whether the statement ran, then record it with one of these commands:
-  housemartin resolve --migration 1 --section up --statement 2 --url http://localhost:8138 --ran
-  housemartin resolve --migration 1 --section up --statement 2 --url http://localhost:8138 --not-run
+  housemartin resolve --migration 1 --section up --statement 2 --url http://localhost:8123 --ran
+  housemartin resolve --migration 1 --section up --statement 2 --url http://localhost:8123 --not-run
 ```
 
 The statement did not run, so the second command is the one to type:
 
 ```text
-$ housemartin resolve --migration 1 --section up --statement 2 --url http://localhost:8138 --not-run
-server: http://localhost:8138
+$ housemartin resolve --migration 1 --section up --statement 2 --url http://localhost:8123 --not-run
+server: http://localhost:8123
 recorded statement 2 of the up of migration 1 as not run
 the next up sends the statement again
 ```
@@ -39,8 +39,8 @@ the next up sends the statement again
 A run that was killed leaves its lock. Make sure first that no run is alive, because `unlock` cannot check it. `unlock` shows the lock and asks, and only the answer `yes` goes on. The error `locked` and `status` print the whole `unlock` command, with the time of the lock, as a hint. `--since "<time>"` names the lock by its time, and then nothing is asked. A script needs it: the person who made sure that no run is alive gives the script the time, and a script must not read the time and pass it on by itself. Here that person gave the time:
 
 ```text
-$ housemartin unlock --since "2026-12-23 21:44:04.497" --url http://localhost:8137
-server: http://localhost:8137
+$ housemartin unlock --since "2026-12-23 21:44:04.497" --url http://localhost:8123
+server: http://localhost:8123
 lock: held by user `default` since 2026-12-23 21:44:04.497 UTC, build `housemartin 0.0.0`, label ``
 make sure that no run is alive: unlock cannot check it, and clearing the lock of a live run can leave a ledger that every later run refuses
 cleared the lock; the ledger holds a row `unlocked` for it
