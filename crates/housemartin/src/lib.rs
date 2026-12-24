@@ -206,7 +206,8 @@ macro_rules! source {
 ///
 /// - `--url <address>`, the variable `HOUSEMARTIN_URL`, else `http://localhost:8123`. The address
 ///   starts with `http://` or `https://`. An `https://` address is spoken to over TLS with the root
-///   certificates of the system. An address that holds a user name or a password is refused.
+///   certificates of the system. An address that holds a user name or a password is refused, and
+///   so is one whose query holds anything but a database.
 /// - `--user <name>`, the variable `HOUSEMARTIN_USER`.
 /// - `--database <name>`, the variable `HOUSEMARTIN_DATABASE`.
 /// - The password is never a flag. It is the variable `HOUSEMARTIN_PASSWORD`, or with
