@@ -17,7 +17,7 @@ use crate::command_line::unlock::cleared;
 use crate::command_line::unlock::shown_lock;
 use crate::command_line::{create_table, person, program_of, ran_as, run_apart, server_url};
 #[cfg(unix)]
-use crate::target::StoredRow;
+use crate::stored_row::StoredRow;
 use crate::target::{LOCK_BY_HAND, Target, holder_by_hand};
 
 /// The words that a POSIX shell reads in `line`. The shell only prints them and runs no command of
@@ -155,8 +155,7 @@ async fn a_lost_lock_with_no_statement_gives_no_hint() {
     let running =
         tokio::spawn(async move { run_apart(program_of(source), &["up", "--url", &url]).await });
     target.wait_for_row(&running, "applied").await;
-    let own: LockHolder = serde_json::from_str(&target.lock_comment().await)
-        .expect("the comment of the run's lock is read");
+    let own = target.lock_holder().await;
     target.replace_lock(LOCK_BY_HAND).await;
     let ran = running.await.expect("the command line does not panic");
 

@@ -3,7 +3,8 @@
 
 use clickhouse::sql::Identifier;
 
-use super::error::{LockHolder, RequestError, RunError, StatementWithNoOutcome, request_failed};
+use super::error::{LockHolder, RunError, StatementWithNoOutcome, request_failed};
+use super::request_error::RequestError;
 use super::{Runner, Target};
 
 /// Takes the lock by creating its table. The statement has no `IF NOT EXISTS`, so the server

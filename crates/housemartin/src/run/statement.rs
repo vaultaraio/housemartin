@@ -5,9 +5,10 @@ use std::time::Instant;
 use clickhouse::Client;
 use housemartin_core::{ClosingRow, Plan, PlannedMigration, PlannedStatement, RowKind, Section};
 
-use super::error::{RequestError, RunError, StatementWithNoOutcome};
+use super::error::{RunError, StatementWithNoOutcome};
 use super::ledger::{LedgerWriter, NewRow, row_not_written};
 use super::lock::StepError;
+use super::request_error::RequestError;
 
 pub(super) async fn carry_out(
     writer: &mut LedgerWriter<'_>,

@@ -10,7 +10,8 @@ use super::{
     BUILD, create_table, folder_with, program, program_of, ran_as, run, run_apart, server_url,
     table_with_a_down, tool, two_tables, typed, typed_with_folder,
 };
-use crate::target::{StoredRow, Target};
+use crate::stored_row::StoredRow;
+use crate::target::Target;
 
 #[tokio::test]
 #[ignore = "needs a ClickHouse server"]

@@ -4,7 +4,8 @@
 use housemartin::{LedgerError, LedgerState, LockHolder, RunError, Runner, UpCommand};
 
 use super::failure::{one_table, refuse_rows_of_kind};
-use crate::target::{LOCK_BY_HAND, StoredRow, Target, holder_by_hand, row};
+use crate::stored_row::{StoredRow, row};
+use crate::target::{LOCK_BY_HAND, Target, holder_by_hand};
 
 /// A runner with a build and a label of its own, so that its row can be told from the rows of the
 /// runs around it.
@@ -320,8 +321,7 @@ async fn an_unlock_whose_own_lock_is_replaced_before_its_row_is_not_recorded() {
          WHERE database = '{ledger}' AND name = 'lock' AND position(comment, 'the unlocker') > 0"
     );
     target.wait_for(&unlocking, &lock_of_the_unlock).await;
-    let own: LockHolder = serde_json::from_str(&target.lock_comment().await)
-        .expect("the comment of the unlock's lock is read");
+    let own = target.lock_holder().await;
     let since = "2026-01-02 03:04:05.007";
     let newer = LOCK_BY_HAND.replace(&holder_by_hand().since, since);
     target.replace_lock(&newer).await;

@@ -7,6 +7,7 @@ mod error;
 mod ledger;
 mod lock;
 mod parse_check;
+mod request_error;
 mod resolve;
 mod statement;
 mod status;
@@ -20,7 +21,8 @@ use housemartin_core::{
 
 use ledger::LedgerWriter;
 
-pub use error::{LockHolder, RequestError, RunError, StatementWithNoOutcome};
+pub use error::{LockHolder, RunError, StatementWithNoOutcome};
+pub use request_error::RequestError;
 pub use resolve::Resolution;
 pub use status::Status;
 

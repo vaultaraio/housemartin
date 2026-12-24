@@ -2,7 +2,8 @@
 
 use housemartin::{UpCommand, Version};
 
-use crate::target::{StoredRow, Target, macro_build};
+use crate::stored_row::StoredRow;
+use crate::target::{Target, macro_build};
 
 fn column(
     name: &str,

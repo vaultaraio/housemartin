@@ -2,11 +2,12 @@
 //! still does, what it tells the caller and what a later command finds.
 
 use housemartin::{
-    LockHolder, PlanError, Resolution, RunError, Section, Source, StatementToResolve, UpCommand,
+    PlanError, Resolution, RunError, Section, Source, StatementToResolve, UpCommand,
 };
 
 use super::failure::one_table;
-use crate::target::{DatabaseUser, LOCK_BY_HAND, Target, holder_by_hand, macro_build, row};
+use crate::stored_row::row;
+use crate::target::{DatabaseUser, LOCK_BY_HAND, Target, holder_by_hand, macro_build};
 
 #[tokio::test]
 #[ignore = "needs a ClickHouse server"]
@@ -195,7 +196,7 @@ async fn a_lost_lock_met_before_a_started_row_writes_no_row_and_sends_no_stateme
     ] {
         assert!(message.contains(part), "{message:?} does not show {part:?}");
     }
-    assert_eq!(kinds(&target).await, ["started", "finished"]);
+    assert_eq!(target.kinds().await, ["started", "finished"]);
     assert!(!target.has_table(&target.data, "t").await);
 }
 
@@ -214,8 +215,7 @@ async fn a_lost_lock_met_at_the_release_fails_a_run_whose_work_succeeded_and_dro
 
     let running = tokio::spawn(async move { runner.up(UpCommand::All).await });
     target.wait_for_row(&running, "applied").await;
-    let own: LockHolder = serde_json::from_str(&target.lock_comment().await)
-        .expect("the comment of the run's lock is read");
+    let own = target.lock_holder().await;
     target.replace_lock(LOCK_BY_HAND).await;
     let error = running
         .await
@@ -231,7 +231,7 @@ async fn a_lost_lock_met_at_the_release_fails_a_run_whose_work_succeeded_and_dro
             statement: None,
         }
     );
-    assert_eq!(kinds(&target).await, ["started", "finished", "applied"]);
+    assert_eq!(target.kinds().await, ["started", "finished", "applied"]);
     assert!(target.has_table(&target.data, "t").await);
     assert_eq!(target.lock_comment().await, LOCK_BY_HAND);
 }
@@ -257,7 +257,7 @@ async fn a_check_that_fails_ends_the_run_as_a_failure_of_the_step_that_it_guards
         panic!("expected an outcome that was not written, got {error:?}");
     };
     assert_eq!(request.error_code, 161);
-    assert_eq!(kinds(&target).await, ["started"]);
+    assert_eq!(target.kinds().await, ["started"]);
 
     // The check before the `started` row of the second statement failed. The error is the one of a
     // `started` row that cannot be written.
@@ -270,7 +270,7 @@ async fn a_check_that_fails_ends_the_run_as_a_failure_of_the_step_that_it_guards
         panic!("expected a `started` row that was not written, got {error:?}");
     };
     assert_eq!(request.error_code, 161);
-    assert_eq!(kinds(&target).await, ["started", "finished"]);
+    assert_eq!(target.kinds().await, ["started", "finished"]);
     assert!(!target.has_table(&target.data, "t").await);
 
     // The check before the release failed.
@@ -285,8 +285,7 @@ async fn a_check_that_fails_ends_the_run_as_a_failure_of_the_step_that_it_guards
     };
     assert_eq!(request.error_code, 161);
     assert_eq!(target.rows().await.len(), 5);
-    let left: LockHolder = serde_json::from_str(&target.lock_comment().await)
-        .expect("the comment of the lock is read");
+    let left = target.lock_holder().await;
     assert_eq!(left, **holder);
 }
 
@@ -334,14 +333,4 @@ fn two_statements(target: &Target) -> Source {
         "0001_first.sql",
         format!("SELECT 1;\n{create};\n-- housemartin:irreversible\n"),
     )])
-}
-
-/// The kinds of the rows of the ledger, in the order of their sequence numbers.
-async fn kinds(target: &Target) -> Vec<String> {
-    target
-        .rows()
-        .await
-        .into_iter()
-        .map(|row| row.kind)
-        .collect()
 }
