@@ -340,7 +340,7 @@ A program that turns `cli` on gets the client with TLS also for its own code. `C
 
 ## Working on it
 
-You need four things: a current stable Rust toolchain, the C compiler that it needs to link, [just](https://github.com/casey/just) and [pre-commit](https://pre-commit.com). The build uses the C compiler too, because the TLS library of the command line compiles C code.
+You need four things: Rust from [rustup](https://rustup.rs), which installs the version that `rust-toolchain.toml` names, the C compiler that it needs to link, [just](https://github.com/casey/just) and [pre-commit](https://pre-commit.com). The build uses the C compiler too, because the TLS library of the command line compiles C code.
 
 ```sh
 just setup    # install the git hooks, once after you clone

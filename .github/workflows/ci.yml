@@ -22,6 +22,14 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # rust-toolchain.toml names the version of Rust and its components. With no argument rustup installs
+      # what that file names, and it checks each download against the checksums of the Rust release.
+      - name: Install the pinned Rust toolchain
+        run: |
+          set -euo pipefail
+          rustup toolchain install
+          rustc --version
+          cargo --version
       - name: Install the pinned tools
         working-directory: ${{ runner.temp }}
         run: |
@@ -39,7 +47,6 @@ jobs:
           fetch cargo-deny "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/cargo-deny-0.22.3-x86_64-unknown-linux-musl.tar.gz" f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
           fetch cargo-mutants "https://github.com/sourcefrog/cargo-mutants/releases/download/v27.1.0/cargo-mutants-x86_64-unknown-linux-gnu.tar.gz" dfe6dc37d0342c891d2829b5a695aa57c2d0edecef7e7d0399a30cc6e206411e
           fetch cargo-llvm-cov "https://github.com/taiki-e/cargo-llvm-cov/releases/download/v0.9.4/cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz" d01fe75620737e7319bedcee93cd3a44d312ed0c0702cff6d4ea3e1a1f98b482
-          rustup component add llvm-tools-preview
           pipx install pre-commit==4.7.0
       # `just ci` runs tests against a real server: ClickHouse 27.1.1.785, the version that the captures in
       # conformance/captures/ were taken on. That version is a build of the main branch of ClickHouse, at commit
