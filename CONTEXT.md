@@ -102,6 +102,7 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 **Unlock** — clearing a stale lock by a person's word. Also the command that does it: it takes the lock over, writes one row `unlocked` and releases the lock.
 **Status** — a look at a target that changes nothing: the name of the ledger's database in use, the holder of the lock if there is one, the state of the ledger, the plan of an up of every pending migration, or the error that refuses that plan, and the listing. Also the command that takes it. Not a run: it takes no lock.
 **Takeover** — the step of an unlock that replaces the lock that was named with the lock of the unlock's own run, in one statement.
+**Lost** (of a lock) — said of the lock of a run that is still alive, when the table `lock` is gone or its comment no longer holds the four values that the run wrote.
 **Text without its data** (of a statement) — the statement up to and including its first word `VALUES` that follows a word `INSERT`. The parse check sends it when a server refuses the whole statement.
 **Query id** — the name under which a server runs a request, which the runner sets on each statement of a migration.
 **Answer** — what a server gives back to a request: a success, or an error with its text.

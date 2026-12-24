@@ -87,7 +87,9 @@ mod run;
 pub use clickhouse;
 pub use folder::{FolderError, read_folder};
 pub use housemartin_core::*;
-pub use run::{LockHolder, RequestError, Resolution, RunError, Runner, Status};
+pub use run::{
+    LockHolder, RequestError, Resolution, RunError, Runner, StatementWithNoOutcome, Status,
+};
 
 /// `housemartin::runner!(client, source)` makes a [`Runner`] whose build names the calling
 /// program: the package name, a space and the package version of the crate that calls the macro,

@@ -1,5 +1,5 @@
 //! The hint for a lock that is held: its command works as a shell reads it, and an `unlock` that
-//! finds another lock gives the command for that one.
+//! finds another lock gives the command for that one. A run that lost its own lock gives none.
 
 use std::io;
 use std::process::ExitCode;
@@ -15,7 +15,7 @@ use crate::command_line::BUILD;
 #[cfg(unix)]
 use crate::command_line::unlock::cleared;
 use crate::command_line::unlock::shown_lock;
-use crate::command_line::{person, program_of, ran_as, run_apart, server_url};
+use crate::command_line::{create_table, person, program_of, ran_as, run_apart, server_url};
 #[cfg(unix)]
 use crate::target::StoredRow;
 use crate::target::{LOCK_BY_HAND, Target, holder_by_hand};
@@ -132,4 +132,40 @@ async fn an_unlock_that_finds_another_lock_gives_the_command_for_that_one_with_i
     let hint = unlock_hint("housemartin", LATER, &url_option());
     let err = format!("error (lock-differs): {differs}\n{hint}");
     ran_as(&ran, ExitCode::FAILURE, &shown_lock(), &err);
+}
+
+#[tokio::test]
+#[ignore = "needs a ClickHouse server"]
+async fn a_lost_lock_with_no_statement_gives_no_hint() {
+    let target = Target::new().await;
+    let source = target.source(&[(
+        "0001_first.sql",
+        format!(
+            "{};\n-- housemartin:irreversible\n",
+            create_table(&target, "t")
+        ),
+    )]);
+    let url = server_url();
+    target.up(&[]).await;
+    // The server will take 2 s to write the last row of the run, and the run checks the lock before
+    // it sends that row. So the test can replace the lock while the row is written, and the run
+    // finds out at the release.
+    target.slow_rows_of_kind("applied").await;
+
+    let running =
+        tokio::spawn(async move { run_apart(program_of(source), &["up", "--url", &url]).await });
+    target.wait_for_row(&running, "applied").await;
+    let own: LockHolder = serde_json::from_str(&target.lock_comment().await)
+        .expect("the comment of the run's lock is read");
+    target.replace_lock(LOCK_BY_HAND).await;
+    let ran = running.await.expect("the command line does not panic");
+
+    let lost = RunError::LockLost {
+        database: target.ledger.clone(),
+        holder: Box::new(own),
+        found: Some(Box::new(holder_by_hand())),
+        statement: None,
+    };
+    let err = format!("error (lock-lost): {lost}\n");
+    ran_as(&ran, ExitCode::FAILURE, "", &err);
 }

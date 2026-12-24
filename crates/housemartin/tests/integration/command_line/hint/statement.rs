@@ -5,7 +5,10 @@ use std::num::NonZeroU64;
 use std::process::ExitCode;
 
 use housemartin::__private::Terminal;
-use housemartin::{DownCommand, PlanError, RequestError, RunError, Section, UpCommand};
+use housemartin::{
+    DownCommand, LockHolder, PlanError, RequestError, RunError, Section, StatementWithNoOutcome,
+    UpCommand,
+};
 
 use super::{as_written, resolve_hint, run_named, url_option};
 use crate::command_line::{
@@ -239,5 +242,47 @@ async fn a_hint_repeats_nothing_that_came_from_a_variable() {
     let ran = run_apart(command_line, &["up", "--dry-run"]).await;
 
     let err = waiting_line() + &resolve_hint("housemartin", (1, "up", 2), "");
+    ran_as(&ran, ExitCode::FAILURE, "", &err);
+}
+
+#[tokio::test]
+#[ignore = "needs a ClickHouse server"]
+async fn a_lost_lock_with_a_statement_gives_the_two_resolve_commands() {
+    let target = Target::new().await;
+    let (ledger, data) = (&target.ledger, &target.data);
+    // The statement moves the run's own lock away, and the comment moves with it (checked on
+    // ClickHouse 27.1.1.785 on 24 December 2026).
+    let moves = format!("RENAME TABLE {ledger}.lock TO {data}.lock_of_the_run");
+    let source = target.source(&[(
+        "0001_first.sql",
+        format!("{moves};\n-- housemartin:irreversible\n"),
+    )]);
+    let url = server_url();
+
+    let ran = run_apart(program_of(source), &["up", "--url", &url]).await;
+
+    let comment: String = target
+        .value(&format!(
+            "SELECT comment FROM system.tables \
+             WHERE database = '{data}' AND name = 'lock_of_the_run'"
+        ))
+        .await;
+    let own: LockHolder =
+        serde_json::from_str(&comment).expect("the comment of the run's lock is read");
+    let lost = RunError::LockLost {
+        database: ledger.clone(),
+        holder: Box::new(own),
+        found: None,
+        statement: Some(Box::new(StatementWithNoOutcome {
+            version: 1,
+            name: "first".into(),
+            section: Section::Up,
+            position: 1,
+            query_id: format!("{ledger}-1"),
+            answer: None,
+        })),
+    };
+    let hint = resolve_hint("housemartin", (1, "up", 1), &url_option());
+    let err = format!("error (lock-lost): {lost}\n{hint}");
     ran_as(&ran, ExitCode::FAILURE, "", &err);
 }

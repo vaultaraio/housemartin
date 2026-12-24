@@ -1,9 +1,9 @@
 //! The lock against a real server: a run that finds it changes nothing, and a run that took it
 //! releases it or says that it could not.
 
-use housemartin::{RunError, UpCommand};
+use housemartin::{LockHolder, RunError, UpCommand};
 
-use crate::target::{LOCK_BY_HAND, Target, holder_by_hand, macro_build};
+use crate::target::{DatabaseUser, LOCK_BY_HAND, Target, holder_by_hand, macro_build};
 
 #[tokio::test]
 #[ignore = "needs a ClickHouse server"]
@@ -124,19 +124,21 @@ async fn a_lock_that_cannot_be_taken_for_another_reason_gives_the_servers_answer
 #[ignore = "needs a ClickHouse server"]
 async fn a_lock_that_cannot_be_released_fails_the_run() {
     let target = Target::new().await;
+    target
+        .execute(&format!("CREATE DATABASE {}", target.ledger))
+        .await;
+    // This user may read and write all that a run does, and may not drop the lock.
+    let user = DatabaseUser::of_a_run(&target).await;
     let source = target.source(&[(
-        "0001_drops_the_lock.sql",
-        format!(
-            "DROP TABLE {}.lock;\n-- housemartin:irreversible\n",
-            target.ledger
-        ),
+        "0001_first.sql",
+        String::from("SELECT 1;\n-- housemartin:irreversible\n"),
     )]);
-    let runner = housemartin::runner!(target.client.clone(), source);
+    let runner = housemartin::runner!(target.client.clone().with_user(&user.name), source);
 
     let error = runner
         .up(UpCommand::All)
         .await
-        .expect_err("the lock is gone before the run releases it");
+        .expect_err("the user may not release the lock");
 
     assert_eq!(error.kind(), "lock-not-released");
     let RunError::LockNotReleased {
@@ -147,17 +149,16 @@ async fn a_lock_that_cannot_be_released_fails_the_run() {
     else {
         panic!("expected a lock that was not released, got {error:?}");
     };
-    assert_eq!(request.error_code, 60);
-    let user: String = target.value("SELECT currentUser()").await;
+    assert_eq!(request.error_code, 497);
     assert_eq!(
         (&holder.user, &holder.build, holder.label.as_str()),
-        (&user, &macro_build(), "")
+        (&user.name, &macro_build(), "")
     );
     // As in `2026-12-22 20:16:57.448`.
     assert_eq!(holder.since.len(), 23, "{}", holder.since);
     let message = error.to_string();
     for part in [
-        user.as_str(),
+        user.name.as_str(),
         &holder.since,
         &macro_build(),
         "label ``",
@@ -166,17 +167,26 @@ async fn a_lock_that_cannot_be_released_fails_the_run() {
     ] {
         assert!(message.contains(part), "{message:?} does not show {part:?}");
     }
-    assert!(!message.contains("DROP TABLE"), "{message}");
     assert!(message.ends_with(&request.message), "{message}");
+    // The server's text names the right that the user lacks, `DROP TABLE` (checked on ClickHouse
+    // 27.1.1.785 on 24 December 2026), so only the text before it is checked.
+    let own_text = message.trim_end_matches(&request.message);
+    assert!(!own_text.contains("DROP TABLE"), "{message}");
 
-    // The migration dropped the table of the lock itself, so there is nothing left to clear.
-    let unlocked = runner.unlock(holder).await.expect_err("no lock is left");
-    assert_eq!(unlocked.kind(), "not-locked");
+    let left: LockHolder = serde_json::from_str(&target.lock_comment().await)
+        .expect("the comment of the lock is read");
+    assert_eq!(left, **holder);
+    user.may_drop_the_lock(&target).await;
+    runner
+        .unlock(holder)
+        .await
+        .expect("the lock can be cleared");
     let kinds: Vec<String> = target
         .rows()
         .await
         .into_iter()
         .map(|row| row.kind)
         .collect();
-    assert_eq!(kinds, ["started", "finished", "applied"]);
+    assert_eq!(kinds, ["started", "finished", "applied", "unlocked"]);
+    assert!(!target.has_lock().await);
 }

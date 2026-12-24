@@ -6,8 +6,9 @@ use clickhouse::sql::Identifier;
 use housemartin_core::{LedgerRow, LedgerState, RowKind};
 use serde::{Deserialize, Serialize};
 
-use super::error::{RunError, request_failed};
-use super::{Runner, Target};
+use super::error::{LockHolder, RunError, request_failed};
+use super::lock::{self, StepError};
+use super::{LockedRun, Target};
 
 const CREATE_TABLE: &str = "CREATE TABLE IF NOT EXISTS ?.ledger (
     seq UInt64,
@@ -148,6 +149,8 @@ pub(super) struct NewRow {
 /// Writes the rows of one run. Each gets the next sequence number and is written once.
 pub(super) struct LedgerWriter<'a> {
     pub(super) target: Target<'a>,
+    /// What the lock of this run says.
+    holder: &'a LockHolder,
     format: u16,
     build: &'a str,
     label: &'a str,
@@ -158,20 +161,22 @@ pub(super) struct LedgerWriter<'a> {
 impl<'a> LedgerWriter<'a> {
     /// Creates the table if it is missing, reads the whole ledger and has the core check it. Only
     /// the run that holds the lock may call it.
-    pub(super) async fn open(runner: &'a Runner) -> Result<(Self, LedgerState), RunError> {
-        let target = runner.target();
+    pub(super) async fn open(run: LockedRun<'a>) -> Result<(Self, LedgerState), RunError> {
+        let target = run.runner.target();
         create_table(target).await?;
         let rows = read(target).await?;
-        let writer = Self::after(&rows, runner);
+        let writer = Self::after(&rows, run);
         let state = LedgerState::read(rows)?;
         Ok((writer, state))
     }
 
     /// The writer of the run that read `rows` under the lock. Its first row takes the number after
     /// the highest one read, or 1 when the ledger has no row.
-    fn after(rows: &[LedgerRow], runner: &'a Runner) -> Self {
+    fn after(rows: &[LedgerRow], run: LockedRun<'a>) -> Self {
+        let LockedRun { runner, holder } = run;
         Self {
             target: runner.target(),
+            holder,
             format: runner.source.settings().format() as u16,
             build: &runner.build,
             label: &runner.label,
@@ -197,8 +202,10 @@ impl<'a> LedgerWriter<'a> {
         }
     }
 
-    /// Writes one row and returns its sequence number.
-    pub(super) async fn write(&mut self, mut row: NewRow) -> Result<u64, clickhouse::error::Error> {
+    /// Writes one row and returns its sequence number. It writes nothing when the lock is no
+    /// longer the one of this run.
+    pub(super) async fn write(&mut self, mut row: NewRow) -> Result<u64, StepError> {
+        lock::check(self.target, self.holder).await?;
         row.seq = self.last + 1;
         // The name needs no escaping. It comes from the settings or from the caller of the runner,
         // and one rule checks both: only ASCII letters, digits and underscores.
@@ -213,5 +220,14 @@ impl<'a> LedgerWriter<'a> {
         insert.end().await?;
         self.last = row.seq;
         Ok(row.seq)
+    }
+}
+
+/// Turns what stopped the write of a row into the error of the run. Do not use it for the row of
+/// an outcome: its error for a lost lock names no statement to resolve.
+pub(super) fn row_not_written(purpose: &'static str) -> impl FnOnce(StepError) -> RunError {
+    move |error| match error {
+        StepError::LockLost(lost) => lost.into_error(None),
+        StepError::Request(error) => request_failed(purpose)(error),
     }
 }

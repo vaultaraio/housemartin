@@ -2,9 +2,9 @@
 
 use housemartin_core::{RowKind, StatementToResolve};
 
-use super::Runner;
-use super::error::{RunError, request_failed};
-use super::ledger::{LedgerWriter, NewRow};
+use super::LockedRun;
+use super::error::RunError;
+use super::ledger::{LedgerWriter, NewRow, row_not_written};
 
 /// What a person says about a statement, after checking on the target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -17,11 +17,11 @@ pub enum Resolution {
 
 /// The steps of a resolve that only the run that holds the lock may take.
 pub(super) async fn record(
-    runner: &Runner,
+    run: LockedRun<'_>,
     statement: StatementToResolve,
     resolution: Resolution,
 ) -> Result<(), RunError> {
-    let (mut writer, state) = LedgerWriter::open(runner).await?;
+    let (mut writer, state) = LedgerWriter::open(run).await?;
     let migration = statement.migration_in(&state)?;
     let row = NewRow {
         section: statement.section.name(),
@@ -32,6 +32,6 @@ pub(super) async fn record(
     writer
         .write(row)
         .await
-        .map_err(request_failed("write the row of the resolve"))?;
+        .map_err(row_not_written("write the row of the resolve"))?;
     Ok(())
 }

@@ -291,3 +291,71 @@ async fn an_unlock_on_a_ledger_that_the_core_refuses_clears_the_lock_and_writes_
     assert_eq!(target.rows().await.len(), 2);
     assert!(!target.has_lock().await);
 }
+
+#[tokio::test]
+#[ignore = "needs a ClickHouse server"]
+async fn an_unlock_whose_own_lock_is_replaced_before_its_row_is_not_recorded() {
+    let target = Target::new().await;
+    let ledger = &target.ledger;
+    let (_, files) = one_table(&target);
+    target.up(&files).await;
+    target.lock_by_hand(LOCK_BY_HAND).await;
+    // The server now takes 0.9 s to read each of the three rows of the ledger, so the unlock is held
+    // between its takeover and its first check. The server refuses a sleep of more than 3 s for one
+    // block (checked on ClickHouse 27.1.1.785 on 24 December 2026).
+    // One thread reads the parts of the table one after another, so the three sleeps add up.
+    let slow = target
+        .client
+        .clone()
+        .with_setting(
+            "additional_table_filters",
+            format!("{{'{ledger}.ledger':'sleepEachRow(0.9) = 0'}}"),
+        )
+        .with_setting("max_threads", "1");
+    let clearing = Runner::new(slow, target.source(&[]), "the unlocker");
+
+    let unlocking = tokio::spawn(async move { clearing.unlock(&holder_by_hand()).await });
+    let lock_of_the_unlock = format!(
+        "SELECT count() FROM system.tables \
+         WHERE database = '{ledger}' AND name = 'lock' AND position(comment, 'the unlocker') > 0"
+    );
+    target.wait_for(&unlocking, &lock_of_the_unlock).await;
+    let own: LockHolder = serde_json::from_str(&target.lock_comment().await)
+        .expect("the comment of the unlock's lock is read");
+    let since = "2026-01-02 03:04:05.007";
+    let newer = LOCK_BY_HAND.replace(&holder_by_hand().since, since);
+    target.replace_lock(&newer).await;
+    let error = unlocking
+        .await
+        .expect("the unlock does not panic")
+        .expect_err("the lock of the unlock is replaced");
+
+    assert_eq!(error.kind(), "unlock-not-recorded");
+    let lost = RunError::LockLost {
+        database: ledger.clone(),
+        holder: Box::new(own),
+        found: Some(Box::new(LockHolder {
+            since: since.into(),
+            ..holder_by_hand()
+        })),
+        statement: None,
+    };
+    assert_eq!(
+        error,
+        RunError::UnlockNotRecorded {
+            database: ledger.clone(),
+            holder: Box::new(holder_by_hand()),
+            error: Box::new(lost),
+        }
+    );
+    let message = error.to_string();
+    for part in [
+        "do not unlock it again",
+        "was cleared or replaced while the run was alive",
+    ] {
+        assert!(message.contains(part), "{message:?} does not show {part:?}");
+    }
+    assert!(!message.contains("run the command again"), "{message}");
+    assert_eq!(target.rows().await.len(), 3);
+    assert_eq!(target.lock_comment().await, newer);
+}

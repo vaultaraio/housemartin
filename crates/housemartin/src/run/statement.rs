@@ -5,8 +5,9 @@ use std::time::Instant;
 use clickhouse::Client;
 use housemartin_core::{ClosingRow, Plan, PlannedMigration, PlannedStatement, RowKind, Section};
 
-use super::error::{RequestError, RunError, request_failed};
-use super::ledger::{LedgerWriter, NewRow};
+use super::error::{RequestError, RunError, StatementWithNoOutcome};
+use super::ledger::{LedgerWriter, NewRow, row_not_written};
+use super::lock::StepError;
 
 pub(super) async fn carry_out(
     writer: &mut LedgerWriter<'_>,
@@ -41,7 +42,7 @@ async fn carry_out_statement(
     let seq = writer
         .write(started)
         .await
-        .map_err(request_failed("write that a statement is started"))?;
+        .map_err(row_not_written("write that a statement is started"))?;
     let query_id = format!("{}-{seq}", writer.target.database);
     let sent_at = Instant::now();
     let answer = send(writer.target.client, statement.text(), &query_id).await;
@@ -61,14 +62,27 @@ async fn carry_out_statement(
         })
         .await;
     if let Err(error) = written {
-        return Err(RunError::OutcomeNotWritten {
-            version,
-            name: migration.name().to_string(),
-            section,
-            position: statement.position(),
-            query_id,
-            answer: answer.err().map(Box::new),
-            error: error.into(),
+        let name = migration.name().to_string();
+        let position = statement.position();
+        let answer = answer.err();
+        return Err(match error {
+            StepError::LockLost(lost) => lost.into_error(Some(StatementWithNoOutcome {
+                version,
+                name,
+                section,
+                position,
+                query_id,
+                answer,
+            })),
+            StepError::Request(error) => RunError::OutcomeNotWritten {
+                version,
+                name,
+                section,
+                position,
+                query_id,
+                answer: answer.map(Box::new),
+                error: error.into(),
+            },
         });
     }
     answer.map_err(|answer| RunError::StatementFailed {
@@ -111,6 +125,6 @@ async fn close(
     writer
         .write(row)
         .await
-        .map_err(request_failed("write the closing row of a migration"))?;
+        .map_err(row_not_written("write the closing row of a migration"))?;
     Ok(())
 }
