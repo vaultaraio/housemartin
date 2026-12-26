@@ -85,6 +85,7 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 **Command line** — the commands that a person types, with their options, what each prints and its exit status. One implementation gives it to the standalone tool and to a program with a built-in source.
 **Standalone tool** — the binary `housemartin` of the package `housemartin-cli`: the command line with the source read from a source folder.
 **Plan** — the migrations that a command touches, in order, each with the statements to send and its closing row, worked out in full before anything runs.
+**Prepared down** — a down whose plan a caller can review before confirming it. It may run only on the same database and ledger, at the same last sequence number, with the same plan.
 **Listing** — every migration that the source holds, or that the state of a ledger shows as applied or as stopped partway, in ascending order of version, each with its name, its file, its state, each reason and whether it puts the target ahead. Making it never fails.
 **Entry** (of a listing) — what a listing holds about one migration.
 **Reason** (in a listing) — one problem that refuses an `up` of every pending migration because of one migration, with the error kind and the details that the error of the plan has.

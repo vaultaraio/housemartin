@@ -150,7 +150,7 @@ impl Runner {
         self.server_answers().await?;
         let target = self.target();
         let lock_holder = lock::holder(target).await?;
-        let ledger = ledger::read_state(target).await?;
+        let (ledger, _) = ledger::read_state(target).await?;
         let up_plan = Plan::up(&self.source, &ledger, UpCommand::All);
         let listing = Listing::of(&self.source, &ledger);
         Ok(Status {

@@ -83,6 +83,8 @@ for migration in status.listing().migrations() {
 
 To see what an `up` or a `down` would send before anything changes, call `dry_run_up` or `dry_run_down` with the same command. Each returns the plan, after the server has parsed every statement of it, and changes nothing; neither looks at the lock, so the command itself can still be refused with `locked`.
 
+When a person will confirm a down, call `let prepared = runner.prepare_down(command).await?`, show the migrations and statements in `prepared.plan()`, and call `prepared.execute().await?` only after confirmation. The runner holds no lock while the person decides. Under the lock it checks the current database, the ledger table and its last sequence number, and the full plan. If any changed, `down-changed` means this run reverted nothing. Prepare the down again and ask for fresh confirmation. A direct `runner.down(command)` runs without confirmation.
+
 A statement that fails stops every later `up` and `down` on its target. A person checks the target and then says with `Runner::resolve` whether the statement ran.
 
 A run that died can leave its lock, and every later run is then refused. A person makes sure that no run is alive and then clears the lock with `Runner::unlock`, which takes the four values that the error `locked` gives and records in the ledger that it cleared the lock.

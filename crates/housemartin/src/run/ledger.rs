@@ -115,14 +115,21 @@ async fn read(target: Target<'_>) -> Result<Vec<LedgerRow>, RunError> {
 
 /// Reads the ledger and has the core check it. It creates nothing: when the ledger's database or
 /// its table does not exist, the result is the state of a ledger with no row.
-pub(super) async fn read_state(target: Target<'_>) -> Result<LedgerState, RunError> {
+pub(super) async fn read_state(target: Target<'_>) -> Result<(LedgerState, u64), RunError> {
     let rows = match read(target).await {
         Err(RunError::RequestFailed { error, .. }) if error.is_unknown_table_or_database() => {
             Vec::new()
         }
         rows => rows?,
     };
-    Ok(LedgerState::read(rows)?)
+    checked(rows)
+}
+
+/// The core checks that sequence numbers start at one and have no gap or repeat, so the
+/// number of rows is also the last sequence number.
+fn checked(rows: Vec<LedgerRow>) -> Result<(LedgerState, u64), RunError> {
+    let last = rows.len() as u64;
+    Ok((LedgerState::read(rows)?, last))
 }
 
 /// The columns that a run writes. The server fills in `at` and `user` from their defaults.
@@ -164,28 +171,21 @@ impl<'a> LedgerWriter<'a> {
     pub(super) async fn open(run: LockedRun<'a>) -> Result<(Self, LedgerState), RunError> {
         let target = run.runner.target();
         create_table(target).await?;
-        let rows = read(target).await?;
-        let writer = Self::after(&rows, run);
-        let state = LedgerState::read(rows)?;
-        Ok((writer, state))
-    }
-
-    /// The writer of the run that read `rows` under the lock. Its first row takes the number after
-    /// the highest one read, or 1 when the ledger has no row.
-    fn after(rows: &[LedgerRow], run: LockedRun<'a>) -> Self {
+        let (state, last) = checked(read(target).await?)?;
         let LockedRun { runner, holder } = run;
-        Self {
-            target: runner.target(),
+        let writer = Self {
+            target,
             holder,
             format: runner.source.settings().format() as u16,
             build: &runner.build,
             label: &runner.label,
-            last: rows
-                .iter()
-                .map(|row| row.sequence_number)
-                .max()
-                .unwrap_or(0),
-        }
+            last,
+        };
+        Ok((writer, state))
+    }
+
+    pub(super) fn last_sequence_number(&self) -> u64 {
+        self.last
     }
 
     /// A row of this run about a migration, or about the target with version 0 and no name. The

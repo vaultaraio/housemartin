@@ -5,7 +5,8 @@ use std::process::ExitCode;
 
 use super::down::shown_plan;
 use super::{
-    folder_with, person, ran_as, run_apart, server_url, tool, two_tables, typed_with_folder,
+    BUILD, folder_with, person, ran_as, run, run_apart, server_url, tool, two_tables,
+    typed_with_folder,
 };
 use crate::target::Target;
 
@@ -25,6 +26,76 @@ fn answers(asked: &str, answer: io::Result<&str>) -> io::Result<String> {
     } else {
         Err(io::Error::other(asked.to_owned()))
     }
+}
+
+#[tokio::test]
+#[ignore = "needs a ClickHouse server"]
+async fn a_changed_down_is_refused_after_yes() {
+    use std::cell::Cell;
+    use std::ffi::OsString;
+
+    let target = Target::new().await;
+    let client = target.client.clone().with_database(&target.data);
+    let source = housemartin::source!("../../conformance/plan/up-some-applied/source");
+    housemartin::runner!(client, source)
+        .with_ledger_database(&target.ledger)
+        .expect("the test's ledger name is valid")
+        .up(housemartin::UpCommand::All)
+        .await
+        .expect("all three migrations apply");
+    let mut expected = target.rows_without_times().await;
+    let folder = folder_with("confirm-changed", &target.ledger, &[]);
+    let first = typed_with_folder(&folder, "down", &["1", "--database", &target.data]);
+    let label = "while waiting";
+    let second = typed_with_folder(
+        &folder,
+        "down",
+        &["2", "--yes", "--database", &target.data, "--label", label],
+    );
+
+    let ran = tokio::task::spawn_blocking(move || {
+        // A terminal takes a function pointer. Keep the other command on the thread that asks.
+        thread_local! {
+            static SECOND: Cell<Vec<OsString>> = const { Cell::new(Vec::new()) };
+        }
+        SECOND.set(second);
+        let terminal = person(|_| {
+            let other = run(&tool(), &SECOND.take());
+            assert_eq!(other.status, ExitCode::SUCCESS, "{}", other.err);
+            Ok("yes".to_owned())
+        });
+        run(&tool().with_terminal(terminal), &first)
+    })
+    .await
+    .expect("both commands run");
+
+    let shown = format!(
+        "server: {}\ndatabase: {}\nwould revert 3 add_venue\n  statement 1:\n    ALTER TABLE trades DROP COLUMN venue\nwould revert 1 migration\n",
+        server_url(),
+        target.data
+    );
+    assert!(
+        target.has_table(&target.data, "trades").await,
+        "{}",
+        ran.out
+    );
+    assert_eq!(ran.out, shown);
+    assert_eq!(ran.status, ExitCode::FAILURE);
+    assert!(ran.err.starts_with("error (down-changed): "), "{}", ran.err);
+    assert!(ran.err.contains("preview"), "{}", ran.err);
+    let other = target.written_by(BUILD, label).await;
+    let venue = |seq, kind| other.row(seq, kind, 3, "add_venue");
+    let note = |seq, kind| other.row(seq, kind, 2, "add_note");
+    expected.extend([
+        venue(10, "started").statement("down", 1, "ALTER TABLE trades DROP COLUMN venue"),
+        venue(11, "finished").statement("down", 1, ""),
+        venue(12, "reverted"),
+        note(13, "started").statement("down", 1, "ALTER TABLE trades DROP COLUMN note"),
+        note(14, "finished").statement("down", 1, ""),
+        note(15, "reverted"),
+    ]);
+    assert_eq!(target.rows_without_times().await, expected);
+    assert!(!target.has_lock().await);
 }
 
 #[tokio::test]

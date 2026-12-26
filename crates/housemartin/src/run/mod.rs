@@ -21,6 +21,7 @@ use housemartin_core::{
 
 use ledger::LedgerWriter;
 
+pub use dry_run::PreparedDown;
 pub use error::{LockHolder, RunError, StatementWithNoOutcome};
 pub use request_error::RequestError;
 pub use resolve::Resolution;
@@ -172,11 +173,12 @@ impl Runner {
     /// The first thing that ended the run. [`RunError::kind`] names it, and its message says what
     /// to do next.
     pub async fn up(&self, command: UpCommand) -> Result<Plan, RunError> {
-        self.run(Command::Up(command)).await
+        self.run(Command::Up(command), None).await
     }
 
     /// Reverts applied migrations with the down that the ledger holds, and returns the plan that
-    /// it carried out. The source is used for its settings only.
+    /// it carried out. The source is used for its settings only. For a down that needs
+    /// confirmation, use [`Runner::prepare_down`] instead.
     ///
     /// The run reads its lock before each row that it writes and before it releases the lock. When
     /// the lock is no longer its own, because it was cleared or replaced while the run was alive,
@@ -191,7 +193,7 @@ impl Runner {
     /// The first thing that ended the run. [`RunError::kind`] names it, and its message says what
     /// to do next.
     pub async fn down(&self, command: DownCommand) -> Result<Plan, RunError> {
-        self.run(Command::Down(command)).await
+        self.run(Command::Down(command), None).await
     }
 
     /// Records what a person found on the target about a statement: that it ran, or that it did
@@ -323,11 +325,6 @@ impl Runner {
         .await
     }
 
-    async fn run(&self, command: Command) -> Result<Plan, RunError> {
-        self.under_lock(async |run| self.run_locked(run, command).await)
-            .await
-    }
-
     fn target(&self) -> Target<'_> {
         Target {
             client: &self.client,
@@ -374,12 +371,22 @@ impl Runner {
             })
     }
 
-    /// The steps of an up or a down that only the run that holds the lock may take.
-    async fn run_locked(&self, run: LockedRun<'_>, command: Command) -> Result<Plan, RunError> {
-        let (mut writer, state) = LedgerWriter::open(run).await?;
-        let plan = command.plan(&self.source, &state)?;
-        parse_check::check(&self.client, &plan, command.section()).await?;
-        statement::carry_out(&mut writer, &plan, command.section()).await?;
-        Ok(plan)
+    async fn run(
+        &self,
+        command: Command,
+        prepared: Option<&PreparedDown<'_>>,
+    ) -> Result<Plan, RunError> {
+        self.under_lock(async |run| {
+            let (mut writer, state) = LedgerWriter::open(run).await?;
+            let plan = command.plan(&self.source, &state);
+            if let Some(prepared) = prepared {
+                prepared.check(&writer, plan.as_ref().ok()).await?;
+            }
+            let plan = plan?;
+            parse_check::check(&self.client, &plan, command.section()).await?;
+            statement::carry_out(&mut writer, &plan, command.section()).await?;
+            Ok(plan)
+        })
+        .await
     }
 }

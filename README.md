@@ -110,6 +110,8 @@ for migration in status.listing().migrations() {
 
 To see what an `up` or a `down` would send before anything changes, call `dry_run_up` or `dry_run_down` with the same command. Each returns the plan, after the server has parsed every statement of it, and changes nothing; neither looks at the lock, so the command itself can still be refused with `locked`.
 
+When a person will confirm a down, call `let prepared = runner.prepare_down(command).await?`, show the migrations and statements in `prepared.plan()`, and call `prepared.execute().await?` only after confirmation. The runner holds no lock while the person decides. Under the lock it checks the current database, the ledger table and its last sequence number, and the full plan. If any changed, `down-changed` means this run reverted nothing. Prepare the down again and ask for fresh confirmation. A direct `runner.down(command)` runs without confirmation.
+
 A statement that fails stops every later `up` and `down` on its target until a person says whether it ran. The error names the statement: the version of its migration, its section and its position. Check the target, then tell the runner what you found:
 
 ```rust
@@ -277,6 +279,8 @@ This will revert 1 migration on the server at http://localhost:8123. Type yes to
 reverted 1 create_trades
 reverted 1 migration
 ```
+
+Both `yes` and `--yes` confirm only the plan that `down` just printed. If another run changes the ledger before `down` takes the lock, the command stops with `down-changed`. Review the new plan before confirming again. A nonempty plan needs a visible, nonzero UUID for the ledger table. Without one, preparation stops with `ledger-not-identified`.
 
 A script has no one to answer, so it gives `--yes`, which goes on with no question. Without `--yes`, when standard input is not a terminal, `down` prints its plan and is refused:
 
