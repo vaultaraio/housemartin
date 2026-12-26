@@ -88,14 +88,14 @@ pub enum PlanError {
     },
     /// A pending migration would be applied out of order.
     #[error(
-        "{file} is pending with version {version}, below the applied version {highest_applied}; give it a version above that one, or, if the source is older than the target, use a source that holds the applied migrations"
+        "{file} is pending at version {version}, below version {highest_applied}, which is applied or partly applied. Use a source that matches the target and number new migrations above {highest_applied}"
     )]
     PendingBelowApplied {
         /// The version of the pending migration.
         version: u64,
         /// The name of its file in the source.
         file: String,
-        /// The highest applied version of the ledger.
+        /// This is the highest applied or partly applied version in the ledger.
         highest_applied: u64,
     },
     /// A statement that already ran is not in the source as it was sent.

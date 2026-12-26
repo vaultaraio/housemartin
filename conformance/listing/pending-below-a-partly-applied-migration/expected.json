@@ -1,0 +1,7 @@
+{
+  "migrations": [
+    { "version": 1, "name": "create_quotes", "file": "0001_create_quotes.sql", "state": "pending", "reasons": [ { "kind": "pending-below-applied", "version": 1, "file": "0001_create_quotes.sql", "highest_applied": 3 } ], "ahead": false },
+    { "version": 2, "name": "create_trades", "file": "0002_create_trades.sql", "state": "applied", "reasons": [], "ahead": false },
+    { "version": 3, "name": "add_note", "file": null, "state": "partly-applied", "reasons": [ { "kind": "statement-waiting-for-a-person", "version": 3, "section": "up", "position": 1 } ], "ahead": false }
+  ]
+}

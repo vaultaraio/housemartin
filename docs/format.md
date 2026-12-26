@@ -528,11 +528,13 @@ For each one, every statement of its stored down is sent, at its position from 1
 | `down-count-too-large` | `down` | With `down N`, fewer than N migrations are applied ([record 0008](adr/0008-the-command-line-tool.md)) | `count` (the N that was given), `applied` (how many migrations are applied) |
 | `applied-migration-changed` | `up` | The file of an applied migration has another checksum than its latest `applied` or `adopted` row ([record 0007](adr/0007-a-reverted-file-may-be-edited.md)) | `version`, `file` |
 | `applied-migration-missing` | `up` | An applied migration has no file, and its version is below the highest version in the source ([record 0050](adr/0050-an-applied-migration-whose-file-is-not-in-the-source.md)). With a source that holds no migration this never holds | `version`, `name` (the name in the state) |
-| `pending-below-applied` | `up` | A pending migration of the source has a version below the highest applied version of the ledger ([record 0004](adr/0004-versions-are-whole-numbers.md)). This holds with both kinds of numbering, and also when the applied migration above it has no file | `version`, `file`, `highest_applied` |
+| `pending-below-applied` | `up` | A pending migration of the source has a version strictly below the highest version that the ledger shows as applied or partly applied ([record 0069](adr/0069-a-partly-applied-migration-blocks-earlier-versions.md)). This holds with both kinds of numbering, even when the higher migration has no file or is above the limit of `up --to` | `version`, `file`, `highest_applied` (that highest version) |
 | `done-statement-changed` | `up` | A done statement of the up of a pending migration was changed or removed, as below ([record 0010](adr/0010-after-a-failure.md), [record 0037](adr/0037-a-migration-that-stopped-partway.md)) | `version`, `position` |
 | `irreversible-migration` | `down` | A migration that the down would revert is irreversible: its stored down is empty ([record 0006](adr/0006-down-migrations.md)) | `version` |
 
 `file` is the name of a file of the source, as given, and `section` is `up` or `down`.
+
+For `pending-below-applied`, a partly applied migration never blocks its own retry. A pending migration whose attempt holds only statements to send again no longer blocks an earlier one. A statement waiting for a person still takes precedence over the order check.
 
 For `done-statement-changed`, take each statement of the section `up` in the attempt of a pending migration that is done and has a text on record. It is changed when the up of the file has no statement at its position, or has one whose text is not the same, byte for byte. A done statement with no text on record is not compared, and a statement to send again is not compared.
 
@@ -565,7 +567,7 @@ For a `down`:
 Nothing else is checked when a plan is made. In particular:
 
 - A `down` compares no text. It sends the stored down.
-- A done statement of the other section is not looked at by the plan: of the section `down` in an `up`, and of the section `up` in a `down`. The first two checks do look at both sections.
+- A done statement of the other section is never compared with a file or used to skip a statement. Both sections count when deciding whether a migration has stopped partway.
 - The name in the ledger is not compared with the name in the source.
 - A statement to send again is not compared, even when the file no longer has its position.
 - The versions that put the target ahead are not cut at the N of `up --to N`.
@@ -1378,7 +1380,7 @@ Each error has a stable kind name. A program that must tell errors apart uses th
 | `down-count-too-large` | `down N` asks for more migrations than are applied | `count`, `applied` |
 | `applied-migration-changed` | The file of an applied migration has another checksum | `version`, `file` |
 | `applied-migration-missing` | An applied migration has no file and is below the highest version in the source | `version`, `name` |
-| `pending-below-applied` | A pending migration of the source is below the highest applied version | `version`, `file`, `highest_applied` |
+| `pending-below-applied` | A pending migration of the source is below the highest applied or partly applied version | `version`, `file`, `highest_applied` |
 | `done-statement-changed` | A statement that is done was changed or removed | `version`, `position` |
 | `irreversible-migration` | A `down` would revert an irreversible migration | `version` |
 | `statement-not-resolvable` | A `resolve` names a statement that the ledger does not hold to resolve | `version`, `section`, `position` |
