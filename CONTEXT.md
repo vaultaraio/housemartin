@@ -14,6 +14,8 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 **Settings** — what a source declares about itself in its settings file, `housemartin.toml`: the format version, the numbering, the one-statement rule and the name of the ledger's database. _Avoid_: config.
 **Numbering** — how a source numbers its versions: counter (1 to n with no gap, the default) or timestamp (gaps allowed).
 **Target** — the ClickHouse server or cluster that the migrations are applied to. _Avoid_: instance, environment.
+**Current database** — the database whose name the server returns from `currentDatabase()` at the start of a command. A table name without a database refers to a table there.
+**Database binding** — the name of the current database recorded on the ledger table when it is created. Every command that uses this ledger must have the same current database.
 **Address** (of a server) — the URL of the HTTP interface of a server, such as `http://localhost:8123`, as the command line takes it. It holds no user name and no password, and its query holds nothing but a database (`?database=<name>`).
 **Parameter** (of an address) — one part of the query of an address, between two `&`, with a name and, after its first `=`, a value. The command line accepts only the parameter `database`. Not a request setting, which it would be if it were sent, and not a query parameter of a statement, such as `{t:Identifier}`.
 **Checksum** — the SHA-256 of a migration's text, written as 64 lowercase hexadecimal characters. The ledger records it when the migration is applied. _Avoid_: fingerprint, digest.

@@ -145,16 +145,17 @@ impl Runner {
     ///
     /// [`RunError::ServerNotAnswering`] when the server does not answer,
     /// [`RunError::RequestFailed`] when a read fails, and [`RunError::Ledger`] for a ledger that
-    /// the core refuses. It is never [`RunError::Plan`].
+    /// the core refuses. A ledger from another database gives [`RunError::DatabaseDiffers`] and
+    /// one without a recognized binding gives [`RunError::LedgerNotBound`].
+    /// It is never [`RunError::Plan`].
     pub async fn status(&self) -> Result<Status, RunError> {
-        self.server_answers().await?;
-        let target = self.target();
-        let lock_holder = lock::holder(target).await?;
-        let (ledger, _) = ledger::read_state(target).await?;
+        let target = self.target().await?;
+        let lock_holder = lock::holder(&target).await?;
+        let (ledger, _) = ledger::read_state(&target).await?;
         let up_plan = Plan::up(&self.source, &ledger, UpCommand::All);
         let listing = Listing::of(&self.source, &ledger);
         Ok(Status {
-            ledger_database: target.database.to_string(),
+            ledger_database: target.ledger_database.to_string(),
             lock_holder,
             ledger,
             up_plan,

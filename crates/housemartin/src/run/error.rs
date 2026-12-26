@@ -61,6 +61,28 @@ pub enum RunError {
         /// What the request gave.
         error: RequestError,
     },
+    /// The server selected a different current database from the one recorded by the ledger.
+    #[error(
+        "the current database is {current:?}, but the ledger in {database:?} belongs to {expected:?}. Select {expected:?} or check which ledger to use"
+    )]
+    DatabaseDiffers {
+        /// The database that holds the ledger.
+        database: String,
+        /// The database selected by the server.
+        current: String,
+        /// The current database recorded on the ledger.
+        expected: String,
+    },
+    /// The runner cannot read a database binding it recognizes on the ledger.
+    #[error(
+        "the ledger in {database:?} has no recognized database binding. The current database is {current:?}. Verify the original database before following the recovery steps in the README"
+    )]
+    LedgerNotBound {
+        /// The database that holds the ledger.
+        database: String,
+        /// The database selected by the server.
+        current: String,
+    },
     /// Another run holds the lock of the target.
     #[error(
         "another run holds the lock in the ledger's database `{database}`: {}; nothing was changed; if that run is alive, wait for it, and if it is dead, make sure that no run is alive, then clear the lock with `unlock`, which takes these four values",
@@ -124,7 +146,7 @@ pub enum RunError {
     /// The command is refused.
     #[error(transparent)]
     Plan(#[from] PlanError),
-    /// A prepared down no longer matches what the runner found under the lock.
+    /// A prepared down no longer matches the target or the plan.
     #[error(
         "the target or the plan for the down changed after the preview. This run reverted nothing. Check the target and preview the down again before confirming it"
     )]
@@ -255,6 +277,8 @@ impl RunError {
             Self::BadLedgerDatabase { .. } => "bad-ledger-database",
             Self::ServerNotAnswering { .. } => "server-not-answering",
             Self::RequestFailed { .. } => "request-failed",
+            Self::DatabaseDiffers { .. } => "database-differs",
+            Self::LedgerNotBound { .. } => "ledger-not-bound",
             Self::Locked { .. } => "locked",
             Self::NotLocked { .. } => "not-locked",
             Self::LockDiffers { .. } => "lock-differs",

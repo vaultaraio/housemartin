@@ -150,7 +150,11 @@ async fn only_a_stored_down_that_the_server_cannot_parse_gives_the_command_that_
 /// database user with a password who may read its ledger.
 async fn waiting_target_with_a_reader(target: &Target) -> DatabaseUser {
     let files = second_statement_fails(target);
-    let ran = housemartin::runner!(target.client.clone(), target.source(&files))
+    target
+        .execute(&format!("CREATE DATABASE {}", target.ledger))
+        .await;
+    let client = target.client.clone().with_database(&target.ledger);
+    let ran = housemartin::runner!(client, target.source(&files))
         .up(UpCommand::All)
         .await;
     assert!(

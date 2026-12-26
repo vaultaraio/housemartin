@@ -44,9 +44,9 @@ async fn carry_out_statement(
         .write(started)
         .await
         .map_err(row_not_written("write that a statement is started"))?;
-    let query_id = format!("{}-{seq}", writer.target.database);
+    let query_id = format!("{}-{seq}", writer.target.ledger_database);
     let sent_at = Instant::now();
-    let answer = send(writer.target.client, statement.text(), &query_id).await;
+    let answer = send(&writer.target.client, statement.text(), &query_id).await;
     let elapsed_ms = u32::try_from(sent_at.elapsed().as_millis()).unwrap_or(u32::MAX);
     let outcome = match &answer {
         Ok(()) => row(writer, RowKind::Finished),

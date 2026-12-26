@@ -73,7 +73,8 @@ async fn a_failed_statement_is_resolved_as_not_run_with_the_label_of_the_run() {
 #[tokio::test]
 #[ignore = "needs a ClickHouse server"]
 async fn a_program_with_a_built_in_source_resolves_a_statement_of_a_down_as_ran() {
-    let target = Target::new().await;
+    let mut target = Target::new().await;
+    target.client = target.client.clone().with_database(&target.data);
     let data = &target.data;
     let files = [(
         "0001_first.sql",

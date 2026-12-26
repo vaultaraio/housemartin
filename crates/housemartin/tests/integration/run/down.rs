@@ -141,6 +141,14 @@ async fn replacing_the_ledger_invalidates_a_prepared_down() {
 
     assert_eq!(target.rows().await, rows);
     assert_refused(&target, prepared).await;
+
+    let prepared = prepare_last(&runner).await;
+    target
+        .execute(&format!("DROP TABLE {database}.ledger"))
+        .await;
+    assert_eq!(prepared.execute().await, Err(RunError::DownChanged));
+    assert!(!target.has_table(database, "ledger").await);
+    assert!(!target.has_lock().await);
 }
 
 #[tokio::test]
