@@ -9,7 +9,7 @@ Schema migrations for ClickHouse, written in Rust: a library, a command-line too
 - **Migrations as numbered SQL files.** Each file holds its up and its down, or says plainly that it cannot be undone.
 - **A ledger that records every statement.** ClickHouse schema changes are not transactional, so a migration can stop partway. housemartin records each statement, so it can say exactly where a run stopped and continue from there.
 - **Checksums.** An applied migration whose file was edited is refused, and so is one whose file is gone while the source holds a later one.
-- **Strict order.** A gap in the versions is refused, unless the source uses timestamp numbering. A migration below one already applied is refused.
+- **Strict order.** A gap in the versions is refused, unless the source uses timestamp numbering. With either numbering, `up` and `up --to` refuse a pending migration if a higher version is applied or partly applied.
 - **A lock.** Two runs that share a ledger cannot migrate one target at the same time.
 - **Single servers and clusters.** Both the Replicated database engine and `ON CLUSTER`.
 - **Errors at compile time** when a Rust program builds its migrations in.
@@ -120,7 +120,7 @@ let statement = StatementToResolve { version: 1, section: Section::Up, position:
 runner.resolve(statement, Resolution::NotRun).await?;
 ```
 
-After `Resolution::NotRun` the next `up` sends the statement again, and after `Resolution::Ran` it goes on after it.
+After `Resolution::NotRun` the next `up` sends the statement again, and after `Resolution::Ran` it goes on after it. If a new file with an earlier version arrives while a migration is partly applied, `status` shows `pending-below-applied` for the earlier file. To run that file first, undo the effects of the interrupted attempt on the target and resolve each undone statement as not run.
 
 A run whose process was killed leaves its lock, and every later run is refused with `locked`. The error gives four values that name the lock. **Make sure first that no run is alive**: `unlock` cannot check it, and clearing the lock of a live run can leave a ledger that every later run refuses. A program must not call it by itself. Then give the four values to `unlock`, which clears the lock and records in the ledger that it did:
 

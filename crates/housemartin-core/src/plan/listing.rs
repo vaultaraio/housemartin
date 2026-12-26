@@ -4,6 +4,7 @@
 use alloc::collections::BTreeSet;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use core::ops::Bound::{Excluded, Unbounded};
 
 use super::PlanError;
 use super::applied::AppliedMigration;
@@ -212,9 +213,13 @@ fn changed_file(applied: &AppliedMigration<'_>, file: &Migration) -> Option<Plan
     })
 }
 
-/// A pending migration of the source must not come before an applied one.
+/// Including the file's own version would block a partly applied migration from resuming.
 fn below_applied(ledger: &LedgerState, file: &Migration) -> Option<PlanError> {
-    let highest_applied = highest_applied_from(ledger, file.version())?;
+    let (highest_applied, _) = ledger
+        .migrations()
+        .range((Excluded(file.version()), Unbounded))
+        .rev()
+        .find(|(_, state)| state.applied().is_some() || state.is_partly_applied())?;
     Some(PlanError::PendingBelowApplied {
         version: file.version().get(),
         file: file.file_name().to_string(),
@@ -251,16 +256,6 @@ fn changed_done_statement(
             version: version.get(),
             position: statement.position(),
         })
-}
-
-/// The highest applied version of the ledger, if it is this version or a higher one.
-fn highest_applied_from(ledger: &LedgerState, version: Version) -> Option<Version> {
-    ledger
-        .migrations()
-        .range(version..)
-        .rev()
-        .find(|(_, state)| state.applied().is_some())
-        .map(|(version, _)| *version)
 }
 
 /// The file of a version in the source. The error is the place where the file would stand among
