@@ -1,12 +1,107 @@
-//! A dry run: what an `up` or a `down` would do on a target, so that a person can see what would be
-//! sent, and whether the server can parse it, before anything changes.
+//! A dry run lets the caller review the plan after the server parses it and before anything changes.
+//! A prepared down also ties confirmation to the exact plan the caller saw.
 
 use housemartin_core::{DownCommand, Plan, UpCommand};
 
-use super::error::RunError;
-use super::{Command, Runner, ledger, parse_check};
+use super::error::{RunError, request_failed};
+use super::{Command, Runner, Target, ledger, parse_check};
+
+#[derive(Debug, PartialEq, Eq, clickhouse::Row, serde::Deserialize)]
+struct DownTarget {
+    current_database: String,
+    ledger_uuid: String,
+}
+
+async fn identify(target: Target<'_>) -> Result<Option<DownTarget>, RunError> {
+    target
+        .client
+        .query(
+            "SELECT currentDatabase() AS current_database, toString(uuid) AS ledger_uuid \
+             FROM system.tables WHERE database = ? AND name = 'ledger' AND notEmpty(uuid) LIMIT 1",
+        )
+        .bind(target.database)
+        .fetch_optional()
+        .await
+        .map_err(request_failed("identify the ledger for the down"))
+}
+
+/// A caller can review this down without holding the lock, so another run may go ahead.
+#[derive(Debug)]
+pub struct PreparedDown<'a> {
+    runner: &'a Runner,
+    command: DownCommand,
+    plan: Plan,
+    last: u64,
+    target: Option<DownTarget>,
+}
+
+impl PreparedDown<'_> {
+    /// Show this plan to the person who will confirm the down.
+    #[must_use]
+    pub fn plan(&self) -> &Plan {
+        &self.plan
+    }
+
+    pub(super) async fn check(
+        &self,
+        writer: &ledger::LedgerWriter<'_>,
+        plan: Option<&Plan>,
+    ) -> Result<(), RunError> {
+        let target = identify(writer.target).await?;
+        let current = (writer.last_sequence_number(), plan, &target);
+        if current != (self.last, Some(&self.plan), &self.target) {
+            return Err(RunError::DownChanged);
+        }
+        Ok(())
+    }
+
+    /// Runs the confirmed down once on the runner that prepared it. An empty plan returns
+    /// immediately, even if another run has since applied migrations.
+    ///
+    /// # Errors
+    ///
+    /// The runner returns [`RunError::DownChanged`] if the database, ledger, last sequence number
+    /// or plan differs under the lock, including when the plan is now refused.
+    /// The other errors and the consequences of dropping the future are those of [`Runner::down`].
+    pub async fn execute(self) -> Result<Plan, RunError> {
+        if self.plan.migrations().is_empty() {
+            return Ok(self.plan);
+        }
+        self.runner
+            .run(Command::Down(self.command), Some(&self))
+            .await
+    }
+}
 
 impl Runner {
+    /// Prepares a down for confirmation without taking the lock or changing the target.
+    /// Show [`PreparedDown::plan`] and call [`PreparedDown::execute`] only after confirmation.
+    ///
+    /// # Errors
+    ///
+    /// In addition to the errors of [`Runner::dry_run_down`], the runner returns
+    /// [`RunError::RequestFailed`] if it cannot read the database or ledger identity.
+    /// A nonempty plan requires a visible, nonzero ledger UUID or preparation ends with
+    /// [`RunError::LedgerNotIdentified`].
+    pub async fn prepare_down(&self, command: DownCommand) -> Result<PreparedDown<'_>, RunError> {
+        self.server_answers().await?;
+        // A ledger replaced during the parse check must not give its identity to the old plan.
+        let target = identify(self.target()).await?;
+        let (plan, last) = self.preview(Command::Down(command)).await?;
+        if target.is_none() && !plan.migrations().is_empty() {
+            return Err(RunError::LedgerNotIdentified {
+                database: self.ledger_database.clone(),
+            });
+        }
+        Ok(PreparedDown {
+            runner: self,
+            command,
+            plan,
+            last,
+            target,
+        })
+    }
+
     /// Shows what [`Runner::up`] with this command would do: returns the plan that the `up` would
     /// carry out, or the error that would end the `up` before its first statement.
     ///
@@ -90,12 +185,16 @@ impl Runner {
         self.dry_run(Command::Down(command)).await
     }
 
-    /// The steps of a run that change nothing, on a ledger that is read without creating it.
     async fn dry_run(&self, command: Command) -> Result<Plan, RunError> {
         self.server_answers().await?;
-        let ledger = ledger::read_state(self.target()).await?;
+        let (plan, _) = self.preview(command).await?;
+        Ok(plan)
+    }
+
+    async fn preview(&self, command: Command) -> Result<(Plan, u64), RunError> {
+        let (ledger, last) = ledger::read_state(self.target()).await?;
         let plan = command.plan(&self.source, &ledger)?;
         parse_check::check(&self.client, &plan, command.section()).await?;
-        Ok(plan)
+        Ok((plan, last))
     }
 }

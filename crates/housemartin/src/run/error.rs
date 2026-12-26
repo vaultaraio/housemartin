@@ -124,6 +124,19 @@ pub enum RunError {
     /// The command is refused.
     #[error(transparent)]
     Plan(#[from] PlanError),
+    /// A prepared down no longer matches what the runner found under the lock.
+    #[error(
+        "the target or the plan for the down changed after the preview. This run reverted nothing. Check the target and preview the down again before confirming it"
+    )]
+    DownChanged,
+    /// A down cannot be prepared because the ledger's table has no visible, nonzero UUID.
+    #[error(
+        "cannot identify the ledger in database `{database}` for confirmation. Check that the ledger has a nonzero UUID visible in system.tables and preview the down again"
+    )]
+    LedgerNotIdentified {
+        /// The database in which the runner read the ledger.
+        database: String,
+    },
     /// The statement cannot be resolved.
     #[error(transparent)]
     Resolve(#[from] ResolveError),
@@ -249,6 +262,8 @@ impl RunError {
             Self::LockNotReleased { .. } => "lock-not-released",
             Self::Ledger(error) => error.kind(),
             Self::Plan(error) => error.kind(),
+            Self::DownChanged => "down-changed",
+            Self::LedgerNotIdentified { .. } => "ledger-not-identified",
             Self::Resolve(error) => error.kind(),
             Self::StatementNotParsed { .. } => "statement-not-parsed",
             Self::StatementFailed { .. } => "statement-failed",
