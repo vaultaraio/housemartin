@@ -309,6 +309,15 @@ async fn a_dry_run_is_an_error_for_a_user_who_may_not_read_the_ledger_and_needs_
         panic!("expected a failed request, got {error:?}");
     };
     assert_eq!((*purpose, request.error_code), ("read the ledger", 497));
+    let up = runner
+        .up(UpCommand::All)
+        .await
+        .expect_err("the ledger is hidden");
+    let RunError::RequestFailed { purpose, error } = up else {
+        panic!("expected a failed request, got {up:?}");
+    };
+    assert_eq!((purpose, error.error_code), ("read the ledger", 497));
+    assert!(!target.has_lock().await);
 
     target
         .execute(&format!(

@@ -3,20 +3,19 @@
 
 use clickhouse::sql::Identifier;
 
+use super::Target;
 use super::error::{LockHolder, RunError, StatementWithNoOutcome, request_failed};
 use super::request_error::RequestError;
-use super::{Runner, Target};
 
 /// Takes the lock by creating its table. The statement has no `IF NOT EXISTS`, so the server
 /// creates the table for one run only.
-pub(super) async fn take(runner: &Runner) -> Result<LockHolder, RunError> {
-    let target = runner.target();
-    let holder = this_run(runner).await?;
+pub(super) async fn take(target: &Target<'_>) -> Result<LockHolder, RunError> {
+    let holder = this_run(target).await?;
     // A table needs a column, and the Null engine keeps nothing that is written to it.
     let created = target
         .client
         .query("CREATE TABLE ?.lock (held UInt8) ENGINE = Null COMMENT ?")
-        .bind(Identifier(target.database))
+        .bind(Identifier(target.ledger_database))
         .bind(comment(&holder))
         .execute()
         .await;
@@ -28,7 +27,7 @@ pub(super) async fn take(runner: &Runner) -> Result<LockHolder, RunError> {
     // lock as held by another run. The lock then stays, so no other run can change the target.
     match read_comment(target).await {
         Ok(Some(comment)) => Err(RunError::Locked {
-            database: target.database.to_string(),
+            database: target.ledger_database.to_string(),
             holder: Box::new(holder_in(&comment)),
         }),
         Ok(None) | Err(_) => Err(request_failed("take the lock")(error)),
@@ -73,7 +72,7 @@ impl From<clickhouse::error::Error> for StepError {
 // Known limit: nothing holds the lock between this read and the request that follows it. An unlock
 // in that time is not seen: the run can still write a row with a sequence number that the unlock
 // used, or drop a lock that is not its own.
-pub(super) async fn check(target: Target<'_>, own: &LockHolder) -> Result<(), StepError> {
+pub(super) async fn check(target: &Target<'_>, own: &LockHolder) -> Result<(), StepError> {
     let found = read_comment(target)
         .await?
         .map(|comment| holder_in(&comment));
@@ -81,7 +80,7 @@ pub(super) async fn check(target: Target<'_>, own: &LockHolder) -> Result<(), St
         return Ok(());
     }
     Err(StepError::LockLost(LostLock {
-        database: target.database.to_string(),
+        database: target.ledger_database.to_string(),
         holder: Box::new(own.clone()),
         found: found.map(Box::new),
     }))
@@ -91,26 +90,25 @@ pub(super) async fn check(target: Target<'_>, own: &LockHolder) -> Result<(), St
 /// between a `DROP TABLE` and a `CREATE TABLE` another run could take the lock. Returns what the
 /// new lock says about this run, and the comment of the lock that it replaced, as it was read.
 pub(super) async fn take_over(
-    runner: &Runner,
+    target: &Target<'_>,
     named: &LockHolder,
 ) -> Result<(LockHolder, String), RunError> {
-    let target = runner.target();
     let comment_read = read_comment(target)
         .await
         .map_err(request_failed("read the lock"))?;
     let Some(comment_read) = comment_read else {
         return Err(RunError::NotLocked {
-            database: target.database.to_string(),
+            database: target.ledger_database.to_string(),
         });
     };
     let held = holder_in(&comment_read);
     if held != *named {
         return Err(RunError::LockDiffers {
-            database: target.database.to_string(),
+            database: target.ledger_database.to_string(),
             holder: Box::new(held),
         });
     }
-    let own = this_run(runner).await?;
+    let own = this_run(target).await?;
     // Known limit: nothing holds the lock between the read above and this statement. When the lock
     // that was named is released in that time and a new run takes the lock, or two unlocks clear
     // the same lock at once, this replaces the lock of a live run. And when the server replaces the
@@ -118,7 +116,7 @@ pub(super) async fn take_over(
     target
         .client
         .query("REPLACE TABLE ?.lock (held UInt8) ENGINE = Null COMMENT ?")
-        .bind(Identifier(target.database))
+        .bind(Identifier(target.ledger_database))
         .bind(comment(&own))
         .execute()
         .await
@@ -127,8 +125,8 @@ pub(super) async fn take_over(
 }
 
 /// What the comment of the lock says about this run.
-async fn this_run(runner: &Runner) -> Result<LockHolder, RunError> {
-    let (user, since) = runner
+async fn this_run(target: &Target<'_>) -> Result<LockHolder, RunError> {
+    let (user, since) = target
         .client
         .query("SELECT currentUser(), toString(now64(3, 'UTC'))")
         .fetch_one::<(String, String)>()
@@ -137,24 +135,24 @@ async fn this_run(runner: &Runner) -> Result<LockHolder, RunError> {
     Ok(LockHolder {
         user,
         since,
-        build: runner.build.clone(),
-        label: runner.label.clone(),
+        build: target.build.to_string(),
+        label: target.label.to_string(),
     })
 }
 
 /// The comment of the lock's table, or `None` when the server shows no such table.
-async fn read_comment(target: Target<'_>) -> Result<Option<String>, clickhouse::error::Error> {
+async fn read_comment(target: &Target<'_>) -> Result<Option<String>, clickhouse::error::Error> {
     target
         .client
         .query("SELECT comment FROM system.tables WHERE database = ? AND name = 'lock'")
-        .bind(target.database)
+        .bind(target.ledger_database)
         .fetch_optional::<String>()
         .await
 }
 
 /// Who holds the lock, or `None` when there is no lock. It changes nothing. It is an error when
 /// there is a lock that the database user may not see.
-pub(super) async fn holder(target: Target<'_>) -> Result<Option<LockHolder>, RunError> {
+pub(super) async fn holder(target: &Target<'_>) -> Result<Option<LockHolder>, RunError> {
     let comment = read_comment(target)
         .await
         .map_err(request_failed("read the lock"))?;
@@ -168,7 +166,7 @@ pub(super) async fn holder(target: Target<'_>) -> Result<Option<LockHolder>, Run
     let answer = target
         .client
         .query("SELECT held FROM ?.lock LIMIT 0")
-        .bind(Identifier(target.database))
+        .bind(Identifier(target.ledger_database))
         .execute()
         .await
         .map_err(RequestError::from);
@@ -191,25 +189,25 @@ fn holder_in(comment: &str) -> LockHolder {
 /// Releases the lock of this run. `holder` is what that lock says, and the error gives it when the
 /// release fails, so that a person can clear the lock. A lock that is no longer this run's own is
 /// left alone.
-pub(super) async fn release(target: Target<'_>, holder: LockHolder) -> Result<(), RunError> {
+pub(super) async fn release(target: &Target<'_>, holder: LockHolder) -> Result<(), RunError> {
     drop_own(target, &holder)
         .await
         .map_err(|error| match error {
             StepError::LockLost(lost) => lost.into_error(None),
             StepError::Request(error) => RunError::LockNotReleased {
-                database: target.database.to_string(),
+                database: target.ledger_database.to_string(),
                 holder: Box::new(holder),
                 error: error.into(),
             },
         })
 }
 
-async fn drop_own(target: Target<'_>, own: &LockHolder) -> Result<(), StepError> {
+async fn drop_own(target: &Target<'_>, own: &LockHolder) -> Result<(), StepError> {
     check(target, own).await?;
     target
         .client
         .query("DROP TABLE ?.lock")
-        .bind(Identifier(target.database))
+        .bind(Identifier(target.ledger_database))
         .execute()
         .await?;
     Ok(())

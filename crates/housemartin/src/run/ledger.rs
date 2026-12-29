@@ -28,19 +28,27 @@ const CREATE_TABLE: &str = "CREATE TABLE IF NOT EXISTS ?.ledger (
     elapsed_ms UInt32,
     user LowCardinality(String) DEFAULT currentUser(),
     build LowCardinality(String),
-    label String
+    label String,
+    CONSTRAINT housemartin_database CHECK currentDatabase() = ?
 )
 ENGINE = MergeTree
-ORDER BY seq";
+ORDER BY seq
+COMMENT ?";
+
+#[derive(Serialize, Deserialize)]
+enum DatabaseBinding {
+    #[serde(rename = "housemartin:database:v1")]
+    Version1(String),
+}
 
 /// Asks first whether the database exists, because `CREATE DATABASE IF NOT EXISTS` fails for an
 /// account with no right to create a database, even when a person has already created it.
-pub(super) async fn create_database(target: Target<'_>) -> Result<(), RunError> {
+pub(super) async fn create_database(target: &Target<'_>) -> Result<(), RunError> {
     let purpose = "create the ledger's database";
     let existing: u64 = target
         .client
         .query("SELECT count() FROM system.databases WHERE name = ?")
-        .bind(target.database)
+        .bind(target.ledger_database)
         .fetch_one()
         .await
         .map_err(request_failed(purpose))?;
@@ -48,7 +56,7 @@ pub(super) async fn create_database(target: Target<'_>) -> Result<(), RunError> 
         target
             .client
             .query("CREATE DATABASE IF NOT EXISTS ?")
-            .bind(Identifier(target.database))
+            .bind(Identifier(target.ledger_database))
             .execute()
             .await
             .map_err(request_failed(purpose))?;
@@ -56,14 +64,76 @@ pub(super) async fn create_database(target: Target<'_>) -> Result<(), RunError> 
     Ok(())
 }
 
-async fn create_table(target: Target<'_>) -> Result<(), RunError> {
+#[expect(
+    clippy::expect_used,
+    reason = "a database name can always be written as a JSON string"
+)]
+async fn create_table(target: &Target<'_>) -> Result<(), RunError> {
+    let binding = DatabaseBinding::Version1(target.current_database.clone());
+    let comment = serde_json::to_string(&binding).expect("a database name is written as JSON");
     target
         .client
         .query(CREATE_TABLE)
-        .bind(Identifier(target.database))
+        .bind(Identifier(target.ledger_database))
+        .bind(&target.current_database)
+        .bind(comment)
         .execute()
         .await
         .map_err(request_failed("create the ledger's table"))
+}
+
+async fn read_comment(target: &Target<'_>) -> Result<Option<String>, RunError> {
+    target
+        .client
+        .query("SELECT comment FROM system.tables WHERE database = ? AND name = 'ledger' LIMIT 1")
+        .bind(target.ledger_database)
+        .fetch_optional::<String>()
+        .await
+        .map_err(request_failed("read the ledger's database binding"))
+}
+
+/// The server can hide a table from a user who cannot read it. Only a direct read can
+/// confirm that the ledger is missing.
+pub(super) async fn check_before_lock(target: &Target<'_>) -> Result<(), RunError> {
+    let mut comment = read_comment(target).await?;
+    if comment.is_none() {
+        let answer = target
+            .client
+            .query("SELECT seq FROM ?.ledger LIMIT 0")
+            .bind(Identifier(target.ledger_database))
+            .execute()
+            .await
+            .map_err(request_failed("read the ledger"));
+        match answer {
+            Err(RunError::RequestFailed { error, .. }) if error.is_unknown_table_or_database() => {
+                return Ok(());
+            }
+            result => result?,
+        }
+        // A first run may have created the table between the two reads.
+        comment = read_comment(target).await?;
+    }
+    check_binding(target, comment.as_deref())
+}
+
+fn check_binding(target: &Target<'_>, comment: Option<&str>) -> Result<(), RunError> {
+    let Some(DatabaseBinding::Version1(expected)) = comment
+        .and_then(|text| serde_json::from_str(text).ok())
+        .filter(|DatabaseBinding::Version1(name)| !name.is_empty())
+    else {
+        return Err(RunError::LedgerNotBound {
+            database: target.ledger_database.to_string(),
+            current: target.current_database.clone(),
+        });
+    };
+    if expected != target.current_database {
+        return Err(RunError::DatabaseDiffers {
+            database: target.ledger_database.to_string(),
+            current: target.current_database.clone(),
+            expected,
+        });
+    }
+    Ok(())
 }
 
 /// The columns that a rule reads. Keep the fields in the order of the `SELECT`: a client with
@@ -84,14 +154,14 @@ struct StoredRow {
 }
 
 /// Reads the whole ledger, in no order: the core sorts the rows.
-async fn read(target: Target<'_>) -> Result<Vec<LedgerRow>, RunError> {
+async fn read(target: &Target<'_>) -> Result<Vec<LedgerRow>, RunError> {
     let rows: Vec<StoredRow> = target
         .client
         .query(
             "SELECT seq, kind, format, version, name, section, position, text, checksum, down, ran \
              FROM ?.ledger",
         )
-        .bind(Identifier(target.database))
+        .bind(Identifier(target.ledger_database))
         .fetch_all()
         .await
         .map_err(request_failed("read the ledger"))?;
@@ -115,19 +185,23 @@ async fn read(target: Target<'_>) -> Result<Vec<LedgerRow>, RunError> {
 
 /// Reads the ledger and has the core check it. It creates nothing: when the ledger's database or
 /// its table does not exist, the result is the state of a ledger with no row.
-pub(super) async fn read_state(target: Target<'_>) -> Result<(LedgerState, u64), RunError> {
+pub(super) async fn read_state(target: &Target<'_>) -> Result<(LedgerState, u64), RunError> {
     let rows = match read(target).await {
         Err(RunError::RequestFailed { error, .. }) if error.is_unknown_table_or_database() => {
-            Vec::new()
+            return Ok((LedgerState::default(), 0));
         }
         rows => rows?,
     };
-    checked(rows)
+    checked(target, rows).await
 }
 
 /// The core checks that sequence numbers start at one and have no gap or repeat, so the
 /// number of rows is also the last sequence number.
-fn checked(rows: Vec<LedgerRow>) -> Result<(LedgerState, u64), RunError> {
+async fn checked(
+    target: &Target<'_>,
+    rows: Vec<LedgerRow>,
+) -> Result<(LedgerState, u64), RunError> {
+    check_binding(target, read_comment(target).await?.as_deref())?;
     let last = rows.len() as u64;
     Ok((LedgerState::read(rows)?, last))
 }
@@ -155,12 +229,9 @@ pub(super) struct NewRow {
 
 /// Writes the rows of one run. Each gets the next sequence number and is written once.
 pub(super) struct LedgerWriter<'a> {
-    pub(super) target: Target<'a>,
+    pub(super) target: &'a Target<'a>,
     /// What the lock of this run says.
     holder: &'a LockHolder,
-    format: u16,
-    build: &'a str,
-    label: &'a str,
     /// The sequence number of the last row of the ledger, or 0 when it has none.
     last: u64,
 }
@@ -169,16 +240,12 @@ impl<'a> LedgerWriter<'a> {
     /// Creates the table if it is missing, reads the whole ledger and has the core check it. Only
     /// the run that holds the lock may call it.
     pub(super) async fn open(run: LockedRun<'a>) -> Result<(Self, LedgerState), RunError> {
-        let target = run.runner.target();
+        let LockedRun { target, holder } = run;
         create_table(target).await?;
-        let (state, last) = checked(read(target).await?)?;
-        let LockedRun { runner, holder } = run;
+        let (state, last) = checked(target, read(target).await?).await?;
         let writer = Self {
             target,
             holder,
-            format: runner.source.settings().format() as u16,
-            build: &runner.build,
-            label: &runner.label,
             last,
         };
         Ok((writer, state))
@@ -193,11 +260,11 @@ impl<'a> LedgerWriter<'a> {
     pub(super) fn row(&self, kind: RowKind, version: u64, name: &str) -> NewRow {
         NewRow {
             kind: kind.name(),
-            format: self.format,
+            format: self.target.format,
             version,
             name: name.to_string(),
-            build: self.build.to_string(),
-            label: self.label.to_string(),
+            build: self.target.build.to_string(),
+            label: self.target.label.to_string(),
             ..NewRow::default()
         }
     }
@@ -209,7 +276,7 @@ impl<'a> LedgerWriter<'a> {
         row.seq = self.last + 1;
         // The name needs no escaping. It comes from the settings or from the caller of the runner,
         // and one rule checks both: only ASCII letters, digits and underscores.
-        let table = format!("`{}`.ledger", self.target.database);
+        let table = format!("`{}`.ledger", self.target.ledger_database);
         let mut insert = self
             .target
             .client

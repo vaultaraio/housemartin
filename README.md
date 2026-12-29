@@ -83,6 +83,8 @@ DROP DATABASE market;
 
 The first run creates the ledger, so there is no step before it. `down` takes a `DownCommand`, such as `DownCommand::To(0)` to revert every applied migration. The client has no TLS by default (read in the manifest of `clickhouse` 0.15.3 on 22 December 2026): a program that needs it adds `clickhouse` to its own manifest, in the version that the library uses (0.15 today), with a TLS feature, and Cargo then builds one copy of the client with that feature on (checked with Cargo 1.99.1 on 22 December 2026). The feature `cli` of `housemartin`, which gives a program its command line, brings TLS with the root certificates of the system.
 
+**Keep the same current database for every command that shares a ledger.** A new ledger records the name the server selected, including a user's default. The runner keeps it for the command. If you get `database-differs`, check the server and ledger, then select the original database with `client.with_database("default")` or `--database default`, replacing `default` with the recorded name. Giving the same data a fresh ledger can apply migrations twice. SQL can still name other databases, as in `market.trades` above. If you get `ledger-not-bound`, see [Recovering an older ledger](#recovering-an-older-ledger).
+
 To look at a target before you act, call `status`. It shows who holds the lock and lists every migration with its state (applied, pending or stopped partway) and with each reason that an `up` would be refused because of it. It only reads, and a lock that is held does not refuse it. Here `runner` is what `housemartin::runner!(client, source)` makes:
 
 ```rust
@@ -341,6 +343,33 @@ An address starts with `http://` or `https://`. An `https://` address is spoken 
 No test covers a run over HTTPS that succeeds, because the test server has no certificate. A test shows that an `https://` address is spoken to over TLS, by the error of a server that speaks plain HTTP. One `status` over HTTPS that succeeded was made by hand on 23 December 2026, on macOS 27.2.1 with ClickHouse 27.1.1.785, `clickhouse` 0.15.3 and `rustls` 0.23.49: the certificate of the server was signed by a throwaway authority, and `SSL_CERT_FILE` named the certificate of that authority. Without `SSL_CERT_FILE` the same command was refused with `invalid peer certificate: UnknownIssuer`.
 
 A program that turns `cli` on gets the client with TLS also for its own code. `Client::default()` of `clickhouse` 0.15.3 then panics on a machine with no root certificate that can be used, also for an `http://` address (checked on 23 December 2026). The command line itself never does.
+
+### Recovering an older ledger
+
+`ledger-not-bound` means the runner cannot verify which current database belongs to this ledger. **Never guess from the database selected now.** Check that the account can read the ledger and see its comment in `system.tables`. If the comment is hidden, malformed or uses an unfamiliar version, investigate that first. The steps below are only for an older ledger with no binding.
+
+1. Stop all writers, including scheduled jobs and programs with built-in migrations. Make sure no run or migration statement is still active. Back up the ledger, including its table definition. Keep all writers stopped until verification is complete.
+2. Identify the original server, ledger database and current database from deployment records. Check the ledger's statements, including any unfinished attempts, against the actual tables. A qualified name such as `market.trades` alone cannot reveal the current database. Stop if the evidence is incomplete or conflicting.
+3. Connect to that server with the verified current database selected. In this example the ledger is in `housemartin` and the current database is `default`. Check the result of `currentDatabase()`, the absence of a binding and constraint, and the ledger history before making any change.
+
+   ```sql
+   SELECT currentDatabase();
+   SHOW CREATE TABLE housemartin.ledger;
+   SELECT seq, kind, version, section, position, text, down
+   FROM housemartin.ledger ORDER BY seq;
+   ```
+
+4. With permission to alter the table, add both safeguards together. Substitute the ledger database and the verified name in both places it appears. For names requiring escaping, bind the name and the JSON comment as separate string values with your client.
+
+   ```sql
+   ALTER TABLE housemartin.ledger
+       ADD CONSTRAINT housemartin_database CHECK currentDatabase() = 'default',
+       MODIFY COMMENT '{"housemartin:database:v1":"default"}';
+   ```
+
+5. Repeat the reads above. Check that both additions are present and the rows are unchanged. Run `housemartin status --database default` with the same server and source, and verify the reported state. Resume only with updated tools and programs. An older writer cannot insert rows from another database, but it can still show a wrong plan or take a lock.
+
+Checked on ClickHouse 27.1.1.785 on 26 December 2026 with the [ledger tests](crates/housemartin/tests/integration/run/ledger_database.rs). The [database binding](docs/format.md#the-database-binding) checks a name. It cannot detect a database recreated under the same name.
 
 ## Working on it
 

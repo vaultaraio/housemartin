@@ -49,7 +49,8 @@ async fn a_target_with_no_ledger_lists_every_migration_as_pending() {
 #[tokio::test]
 #[ignore = "needs a ClickHouse server"]
 async fn applied_and_pending_migrations_are_listed_with_their_states() {
-    let target = Target::new().await;
+    let mut target = Target::new().await;
+    target.client = target.client.clone().with_database(&target.data);
     let (ledger, data) = (&target.ledger, &target.data);
     let url = server_url();
     let first = ("9_first.sql", irreversible("SELECT 1"));

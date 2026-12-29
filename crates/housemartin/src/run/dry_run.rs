@@ -12,14 +12,14 @@ struct DownTarget {
     ledger_uuid: String,
 }
 
-async fn identify(target: Target<'_>) -> Result<Option<DownTarget>, RunError> {
+async fn identify(target: &Target<'_>) -> Result<Option<DownTarget>, RunError> {
     target
         .client
         .query(
             "SELECT currentDatabase() AS current_database, toString(uuid) AS ledger_uuid \
              FROM system.tables WHERE database = ? AND name = 'ledger' AND notEmpty(uuid) LIMIT 1",
         )
-        .bind(target.database)
+        .bind(target.ledger_database)
         .fetch_optional()
         .await
         .map_err(request_failed("identify the ledger for the down"))
@@ -42,14 +42,21 @@ impl PreparedDown<'_> {
         &self.plan
     }
 
+    pub(super) async fn check_target(&self, target: &Target<'_>) -> Result<(), RunError> {
+        if identify(target).await? != self.target {
+            return Err(RunError::DownChanged);
+        }
+        Ok(())
+    }
+
     pub(super) async fn check(
         &self,
         writer: &ledger::LedgerWriter<'_>,
         plan: Option<&Plan>,
     ) -> Result<(), RunError> {
-        let target = identify(writer.target).await?;
-        let current = (writer.last_sequence_number(), plan, &target);
-        if current != (self.last, Some(&self.plan), &self.target) {
+        self.check_target(writer.target).await?;
+        let current = (writer.last_sequence_number(), plan);
+        if current != (self.last, Some(&self.plan)) {
             return Err(RunError::DownChanged);
         }
         Ok(())
@@ -60,8 +67,9 @@ impl PreparedDown<'_> {
     ///
     /// # Errors
     ///
-    /// The runner returns [`RunError::DownChanged`] if the database, ledger, last sequence number
-    /// or plan differs under the lock, including when the plan is now refused.
+    /// The runner checks the database and ledger before taking the lock. Under the lock it
+    /// checks both again, along with the last sequence number and the plan. Any change,
+    /// including a plan now refused, gives [`RunError::DownChanged`].
     /// The other errors and the consequences of dropping the future are those of [`Runner::down`].
     pub async fn execute(self) -> Result<Plan, RunError> {
         if self.plan.migrations().is_empty() {
@@ -84,10 +92,10 @@ impl Runner {
     /// A nonempty plan requires a visible, nonzero ledger UUID or preparation ends with
     /// [`RunError::LedgerNotIdentified`].
     pub async fn prepare_down(&self, command: DownCommand) -> Result<PreparedDown<'_>, RunError> {
-        self.server_answers().await?;
+        let selected = self.target().await?;
         // A ledger replaced during the parse check must not give its identity to the old plan.
-        let target = identify(self.target()).await?;
-        let (plan, last) = self.preview(Command::Down(command)).await?;
+        let target = identify(&selected).await?;
+        let (plan, last) = self.preview(&selected, Command::Down(command)).await?;
         if target.is_none() && !plan.migrations().is_empty() {
             return Err(RunError::LedgerNotIdentified {
                 database: self.ledger_database.clone(),
@@ -161,7 +169,9 @@ impl Runner {
     /// the server does not answer, [`RunError::RequestFailed`] when the read of the ledger fails,
     /// [`RunError::Ledger`] for a ledger that the core refuses, [`RunError::Plan`] when the `up` is
     /// refused and [`RunError::StatementNotParsed`] when a statement does not pass the parse check.
-    /// It is never [`RunError::Locked`]. [`RunError::kind`] names the error.
+    /// [`RunError::DatabaseDiffers`] or [`RunError::LedgerNotBound`] means the runner could not
+    /// verify the ledger for this database. It is never [`RunError::Locked`].
+    /// [`RunError::kind`] names the error.
     pub async fn dry_run_up(&self, command: UpCommand) -> Result<Plan, RunError> {
         self.dry_run(Command::Up(command)).await
     }
@@ -180,21 +190,26 @@ impl Runner {
     /// the server does not answer, [`RunError::RequestFailed`] when the read of the ledger fails,
     /// [`RunError::Ledger`] for a ledger that the core refuses, [`RunError::Plan`] when the `down`
     /// is refused and [`RunError::StatementNotParsed`] when a statement does not pass the parse
-    /// check. It is never [`RunError::Locked`]. [`RunError::kind`] names the error.
+    /// check. The same database checks apply as for [`Runner::dry_run_up`].
+    /// It is never [`RunError::Locked`]. [`RunError::kind`] names the error.
     pub async fn dry_run_down(&self, command: DownCommand) -> Result<Plan, RunError> {
         self.dry_run(Command::Down(command)).await
     }
 
     async fn dry_run(&self, command: Command) -> Result<Plan, RunError> {
-        self.server_answers().await?;
-        let (plan, _) = self.preview(command).await?;
+        let target = self.target().await?;
+        let (plan, _) = self.preview(&target, command).await?;
         Ok(plan)
     }
 
-    async fn preview(&self, command: Command) -> Result<(Plan, u64), RunError> {
-        let (ledger, last) = ledger::read_state(self.target()).await?;
+    async fn preview(
+        &self,
+        target: &Target<'_>,
+        command: Command,
+    ) -> Result<(Plan, u64), RunError> {
+        let (ledger, last) = ledger::read_state(target).await?;
         let plan = command.plan(&self.source, &ledger)?;
-        parse_check::check(&self.client, &plan, command.section()).await?;
+        parse_check::check(&target.client, &plan, command.section()).await?;
         Ok((plan, last))
     }
 }

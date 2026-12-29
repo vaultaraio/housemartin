@@ -2,6 +2,7 @@
 //! not UTF-8 is refused, for all four variables.
 
 use std::ffi::OsString;
+use std::process::ExitCode;
 
 use housemartin::__private::{CommandLine, Environment, Terminal};
 
@@ -85,6 +86,87 @@ async fn the_database_comes_from_the_flag_and_else_from_the_variable() {
         &format!("database: {data}\nledger database"),
     );
     printed(&ran, &text);
+}
+
+#[tokio::test]
+#[ignore = "needs a ClickHouse server"]
+async fn a_ledger_cannot_follow_a_change_of_database() {
+    let target = Target::new().await;
+    let other = Target::new().await;
+    let (ledger, original, switched) = (&target.ledger, &target.data, &other.data);
+    let sql = "CREATE TABLE trades (id UInt64) ENGINE = MergeTree ORDER BY id;\n\
+               -- housemartin:down\nDROP TABLE trades;\n";
+    let folder = folder_with(
+        "database-switch",
+        ledger,
+        &[("0001_trades.sql", sql.into())],
+    );
+    let arguments = |command, options: &[&str]| typed_with_folder(&folder, command, options);
+    let up = run_apart(tool(), &arguments("up", &["--database", original])).await;
+    assert_eq!(up.status, ExitCode::SUCCESS, "{}", up.err);
+    let rows = target.rows().await;
+    let switched_up = run_apart(
+        tool(),
+        &arguments("up", &["--to", "1", "--database", switched]),
+    )
+    .await;
+    assert!(!other.has_table(switched, "trades").await);
+    other
+        .execute(&format!(
+            "CREATE TABLE {switched}.trades (id UInt64) ENGINE = Memory"
+        ))
+        .await;
+
+    let user = DatabaseUser::new(&target).await;
+    target
+        .execute(&format!("GRANT SELECT ON {ledger}.* TO {}", user.name))
+        .await;
+    target
+        .execute(&format!(
+            "ALTER USER {} DEFAULT DATABASE {switched}",
+            user.name
+        ))
+        .await;
+    let variable = tool().with_environment(environment(&[("HOUSEMARTIN_DATABASE", switched)]));
+    let url = format!("{}?database={switched}", server_url());
+    let by_url = [
+        "--source".as_ref(),
+        folder.path.as_os_str(),
+        "down".as_ref(),
+        "1".as_ref(),
+        "--yes".as_ref(),
+        "--url".as_ref(),
+        url.as_ref(),
+    ];
+    let switched_down = run_apart(tool(), &by_url).await;
+    assert!(
+        other.has_table(switched, "trades").await,
+        "{}{}",
+        switched_up.out,
+        switched_down.out
+    );
+    for ran in [
+        switched_up,
+        switched_down,
+        run_apart(variable, &arguments("up", &["--dry-run"])).await,
+        run_apart(tool(), &arguments("status", &["--user", &user.name])).await,
+    ] {
+        let message = refused(&ran, "database-differs");
+        for name in [ledger, original, switched] {
+            assert!(message.contains(&format!("{name:?}")), "{message}");
+        }
+    }
+    assert_eq!(target.rows().await, rows);
+    assert!(!target.has_lock().await);
+    assert!(target.has_table(original, "trades").await);
+    let down = run_apart(
+        tool(),
+        &arguments("down", &["1", "--yes", "--database", original]),
+    )
+    .await;
+    assert_eq!(down.status, ExitCode::SUCCESS, "{}", down.err);
+    assert!(!target.has_table(original, "trades").await);
+    assert!(other.has_table(switched, "trades").await);
 }
 
 #[tokio::test]

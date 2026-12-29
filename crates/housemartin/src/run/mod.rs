@@ -30,6 +30,12 @@ pub use status::Status;
 /// Carries out an `up` or a `down` on one target, records a person's `resolve`, clears a stale
 /// lock with `unlock` and looks at the target with `status`. A dry run shows what an `up` or a
 /// `down` would do.
+///
+/// Each command asks the server for its current database and uses that name for every subsequent
+/// request. The first run records it on the ledger. A different name gives
+/// [`RunError::DatabaseDiffers`], even when all table names in the migrations are qualified.
+/// A ledger without a recognized binding gives [`RunError::LedgerNotBound`]. Verify the original
+/// database before following the recovery steps in the README.
 #[derive(Debug, Clone)]
 pub struct Runner {
     client: Client,
@@ -39,17 +45,20 @@ pub struct Runner {
     ledger_database: String,
 }
 
-/// The server that a command works on and the database that holds its ledger.
-#[derive(Clone, Copy)]
+/// A command uses the same current database even if the user's default changes between requests.
 struct Target<'a> {
-    client: &'a Client,
-    database: &'a str,
+    client: Client,
+    current_database: String,
+    ledger_database: &'a str,
+    build: &'a str,
+    label: &'a str,
+    format: u16,
 }
 
-/// A runner and what the lock of its run says. Every row is written under that lock.
+/// Every row of this run is written under this lock.
 #[derive(Clone, Copy)]
 struct LockedRun<'a> {
-    runner: &'a Runner,
+    target: &'a Target<'a>,
     holder: &'a LockHolder,
 }
 
@@ -81,6 +90,8 @@ impl Runner {
     /// Makes a runner that works through `client`, which keeps its address, credentials and
     /// database. The source also names the database of the ledger, unless
     /// [`Runner::with_ledger_database`] gives another.
+    /// Use [`Client::with_database`] to select the current database explicitly. Otherwise a change
+    /// to a user's default can select a different database on the next command.
     ///
     /// `build` is the text that names the calling program on every row of the ledger. The macro
     /// [`runner!`](crate::runner) fills it in from the calling package.
@@ -252,8 +263,10 @@ impl Runner {
         statement: StatementToResolve,
         resolution: Resolution,
     ) -> Result<(), RunError> {
-        self.under_lock(async |run| resolve::record(run, statement, resolution).await)
-            .await
+        self.under_lock(None, async |run| {
+            resolve::record(run, statement, resolution).await
+        })
+        .await
     }
 
     /// Clears the lock that a dead run left, and writes one row `unlocked` to the ledger. The row
@@ -311,64 +324,64 @@ impl Runner {
     /// is not the one that was named, and [`RunError::UnlockNotRecorded`] when a step failed after
     /// the lock was taken over.
     pub async fn unlock(&self, holder: &LockHolder) -> Result<(), RunError> {
-        self.server_answers().await?;
-        let (own, cleared) = lock::take_over(self, holder).await?;
-        self.then_release(own, async |run| {
-            unlock::record(run, cleared)
-                .await
-                .map_err(|error| RunError::UnlockNotRecorded {
-                    database: self.target().database.to_string(),
-                    holder: Box::new(holder.clone()),
-                    error: Box::new(error),
-                })
-        })
-        .await
+        let target = self.target().await?;
+        ledger::check_before_lock(&target).await?;
+        let (own, cleared) = lock::take_over(&target, holder).await?;
+        target
+            .then_release(own, async |run| {
+                unlock::record(run, cleared)
+                    .await
+                    .map_err(|error| RunError::UnlockNotRecorded {
+                        database: self.ledger_database.clone(),
+                        holder: Box::new(holder.clone()),
+                        error: Box::new(error),
+                    })
+            })
+            .await
     }
 
-    fn target(&self) -> Target<'_> {
-        Target {
-            client: &self.client,
-            database: &self.ledger_database,
-        }
-    }
-
-    /// The steps around the work of an up, a down or a resolve: the check that the server answers,
-    /// the ledger's database, the lock, and the release of the lock.
-    async fn under_lock<T>(
-        &self,
-        work: impl AsyncFnOnce(LockedRun<'_>) -> Result<T, RunError>,
-    ) -> Result<T, RunError> {
-        self.server_answers().await?;
-        ledger::create_database(self.target()).await?;
-        let holder = lock::take(self).await?;
-        self.then_release(holder, work).await
-    }
-
-    /// Does the work of a run that holds the lock and releases the lock, also after a failure.
-    /// The first failure is the result.
-    async fn then_release<T>(
-        &self,
-        holder: LockHolder,
-        work: impl AsyncFnOnce(LockedRun<'_>) -> Result<T, RunError>,
-    ) -> Result<T, RunError> {
-        let run = LockedRun {
-            runner: self,
-            holder: &holder,
-        };
-        let outcome = work(run).await;
-        let released = lock::release(self.target(), holder).await;
-        outcome.and_then(|value| released.map(|()| value))
-    }
-
-    /// The first step of every run, of a status and of a dry run.
-    async fn server_answers(&self) -> Result<(), RunError> {
-        self.client
-            .query("SELECT 1")
-            .execute()
+    /// Only the server knows which database it selected when the client supplied no name.
+    async fn target(&self) -> Result<Target<'_>, RunError> {
+        let current_database = self
+            .client
+            .query("SELECT currentDatabase()")
+            .fetch_one::<String>()
             .await
             .map_err(|error| RunError::ServerNotAnswering {
                 error: error.into(),
-            })
+            })?;
+        // The client sends settings after the database. An empty database setting would
+        // otherwise select the user's default again on every request.
+        let client = self.client.clone();
+        let client = if client.get_setting("database").is_some() {
+            client.with_setting("database", &current_database)
+        } else {
+            client.with_database(&current_database)
+        };
+        Ok(Target {
+            client,
+            current_database,
+            ledger_database: &self.ledger_database,
+            build: &self.build,
+            label: &self.label,
+            format: self.source.settings().format() as u16,
+        })
+    }
+
+    async fn under_lock<T>(
+        &self,
+        prepared: Option<&PreparedDown<'_>>,
+        work: impl AsyncFnOnce(LockedRun<'_>) -> Result<T, RunError>,
+    ) -> Result<T, RunError> {
+        let target = self.target().await?;
+        if let Some(prepared) = prepared {
+            // A stale confirmation must give `down-changed` before a binding error can mask it.
+            prepared.check_target(&target).await?;
+        }
+        ledger::check_before_lock(&target).await?;
+        ledger::create_database(&target).await?;
+        let holder = lock::take(&target).await?;
+        target.then_release(holder, work).await
     }
 
     async fn run(
@@ -376,17 +389,34 @@ impl Runner {
         command: Command,
         prepared: Option<&PreparedDown<'_>>,
     ) -> Result<Plan, RunError> {
-        self.under_lock(async |run| {
+        self.under_lock(prepared, async |run| {
             let (mut writer, state) = LedgerWriter::open(run).await?;
             let plan = command.plan(&self.source, &state);
             if let Some(prepared) = prepared {
                 prepared.check(&writer, plan.as_ref().ok()).await?;
             }
             let plan = plan?;
-            parse_check::check(&self.client, &plan, command.section()).await?;
+            parse_check::check(&run.target.client, &plan, command.section()).await?;
             statement::carry_out(&mut writer, &plan, command.section()).await?;
             Ok(plan)
         })
         .await
+    }
+}
+
+impl Target<'_> {
+    /// Release the lock even if the work failed, and keep the first failure.
+    async fn then_release<T>(
+        &self,
+        holder: LockHolder,
+        work: impl AsyncFnOnce(LockedRun<'_>) -> Result<T, RunError>,
+    ) -> Result<T, RunError> {
+        let run = LockedRun {
+            target: self,
+            holder: &holder,
+        };
+        let outcome = work(run).await;
+        let released = lock::release(self, holder).await;
+        outcome.and_then(|value| released.map(|()| value))
     }
 }

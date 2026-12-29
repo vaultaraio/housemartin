@@ -362,6 +362,8 @@ The ledger is one table in the target where the tool records what it did to the 
 
 ### The table
 
+The table carries a [database binding](#the-database-binding) even when it has no rows. The binding has its own version and leaves the row format unchanged.
+
 | Column | Type | Meaning |
 | --- | --- | --- |
 | `seq` | `UInt64` | The sequence number of the row: 1 for the first row, and 1 more for each row after it |
@@ -662,9 +664,9 @@ A *run* is one use of `up`, of `down`, of `resolve` or of `unlock`, on one serve
 
 A run of `up` or of `down` takes these steps in this order ([record 0043](adr/0043-the-steps-of-a-run.md)).
 
-1. Check that the server answers, with `SELECT 1`.
+1. Read the current database with `SELECT currentDatabase()`. For a [prepared down](#a-prepared-down), compare the database and ledger with the confirmation. Check [the database binding](#the-database-binding) before making any change.
 2. Create [the ledger's database](#the-ledgers-database-and-table) if it is missing, take [the lock](#the-lock), and create the table `ledger` if it is missing.
-3. [Read the whole ledger](#what-is-read-and-written) and [check it](#the-checks-of-a-ledger).
+3. [Read the whole ledger](#what-is-read-and-written), check its database binding under the lock, then [check its rows](#the-checks-of-a-ledger).
 4. Make [the plan](#the-plan). For a [prepared down](#a-prepared-down), check it against the confirmation.
 5. Make [the parse check](#the-parse-check).
 6. Carry out the plan, one migration after another. For each statement, write its `started` row, [send it](#sending-a-statement) and write [its outcome](#the-outcome-of-a-statement). After the last statement of a migration, write its closing row.
@@ -676,13 +678,27 @@ A run with an empty plan takes steps 1 to 4 and 7, and succeeds.
 
 No request that changes anything is sent twice, and no row is written twice. There is no retry anywhere. The read of the lock is sent many times and changes nothing.
 
+### The database binding
+
+The *current database* is the name the server gives in answer to `SELECT currentDatabase()` at the start of a command ([record 0071](adr/0071-bind-the-ledger-to-the-current-database.md)). Every later request of that command specifies this database, even if the user's default changes. A migration can still name tables in other databases. The check compares names exactly, so it cannot detect a database recreated under the same name.
+
+The Rust client sends settings after the database on both queries and inserts (`clickhouse` 0.15.3, `src/query.rs` and `src/insert_formatted.rs`, read on 26 December 2026). If a caller supplied a `database` setting, the runner replaces it with the selected name. Otherwise an empty setting could override the name and select a new default mid-run. Checked on ClickHouse 27.1.1.785 on 26 December 2026 with the [runner tests](../crates/housemartin/tests/integration/run/ledger_database.rs).
+
+The *database binding* is the comment of the table `ledger`. It is a JSON object with exactly one member, `housemartin:database:v1`, whose value is the nonempty current database name as a string. The runner reads it from [system.tables](https://clickhouse.com/docs/reference/system-tables/tables) by the ledger's database and table name. A different name gives `database-differs`. An existing ledger without a visible, recognized binding gives `ledger-not-bound`, including for an empty, malformed or unsupported comment. See [Recovering an older ledger](../README.md#recovering-an-older-ledger).
+
+Before creating a database, taking a lock or taking one over, a run checks the binding. If the metadata shows no table it tries ``SELECT seq FROM `housemartin`.ledger LIMIT 0`` directly. Only code 60 or 81 from that read permits first use. A success requires reading the comment again, since another run may just have created the ledger. Other request errors end the run with `request-failed`.
+
+Every successful direct read of the ledger rows requires a fresh check of the binding before using those rows. This includes a read after `CREATE TABLE IF NOT EXISTS` under the lock. A status or dry run uses the direct read of the rows to establish absence, without creating anything. A failed metadata request never means an empty ledger.
+
+The runner sets the comment and a constraint in the same creation statement. The constraint stops an older tool from inserting a row with a different current database. It cannot stop that tool from reading the wrong plan or taking a lock. Checked on ClickHouse 27.1.1.785 on 26 December 2026 with the [runner tests](../crates/housemartin/tests/integration/run/ledger_database.rs) and [command line tests](../crates/housemartin/tests/integration/command_line/server/user_database_password.rs).
+
 ### The ledger's database and table
 
 The ledger's database is the one that the setting `ledger_database` names, unless the caller of the runner gives another name for it ([record 0053](adr/0053-the-caller-of-the-runner-can-name-the-ledgers-database.md)). A name that the caller gives follows [the rule of the setting](#the-settings-file). The runner checks it when it is given, before any request is sent, and refuses a name that breaks the rule with `bad-ledger-database`. A run then uses the given name for everything that it names by the ledger's database: the database that it asks for and creates, the tables `ledger` and `lock`, the query id of a statement, and the database that an error holds.
 
 A ledger of its own is a lock of its own. Two runs with different ledger databases do not see each other's lock or each other's rows, so two such runs that change the same tables are not kept apart, and neither knows what the other applied. A run with another name than an earlier run on the same data finds an empty ledger, and its `up` would apply every migration again. So a caller gives a name only to runs that work on different data, such as tests that run side by side on one server.
 
-The runner first asks whether the ledger's database exists:
+After the binding check, the runner asks whether the ledger's database exists.
 
 ```sql
 SELECT count() FROM system.databases WHERE name = 'housemartin'
@@ -690,7 +706,7 @@ SELECT count() FROM system.databases WHERE name = 'housemartin'
 
 Only when the count is 0 does it send ``CREATE DATABASE IF NOT EXISTS `housemartin` ``. The reason is that a person may create the database first, for an account with no right to create one ([record 0042](adr/0042-the-ledger-is-created-on-first-use.md)). For a user with no `CREATE DATABASE` grant, `CREATE DATABASE IF NOT EXISTS` answers with code 497 also when the database exists.
 
-The table is created with this statement, under the lock:
+The runner creates the table under the lock. This example uses `default` as the current database. The runner binds the current database and the JSON comment as string values.
 
 ```sql
 CREATE TABLE IF NOT EXISTS `housemartin`.ledger (
@@ -711,10 +727,12 @@ CREATE TABLE IF NOT EXISTS `housemartin`.ledger (
     elapsed_ms UInt32,
     user LowCardinality(String) DEFAULT currentUser(),
     build LowCardinality(String),
-    label String
+    label String,
+    CONSTRAINT housemartin_database CHECK currentDatabase() = 'default'
 )
 ENGINE = MergeTree
 ORDER BY seq
+COMMENT '{"housemartin:database:v1":"default"}'
 ```
 
 The name of the database is always in backticks, or bound by the client, because a word such as `table` is a valid name for the setting.
@@ -821,6 +839,8 @@ When the `started` row cannot be written, the statement is not sent. When the ou
 | --- | --- | --- |
 | `bad-ledger-database` | The name that the caller gave to the runner for the ledger's database breaks the rule of the setting. It comes when the name is given, before any run and before any request | the name as given |
 | `server-not-answering` | The first request failed, with or without an answer | the request's error |
+| `database-differs` | The current database differs from the name on the ledger | the ledger's database, the current database and the expected name |
+| `ledger-not-bound` | The ledger exists but its binding is missing, hidden or unrecognized | the ledger's database and the current database |
 | `request-failed` | A request that the runner sends for itself failed: one on the ledger's database, the ledger or the lock | what the request was for, and its error |
 | `locked` | The table of the lock exists | the ledger's database, and `user`, `since`, `build` and `label` of the lock |
 | `ledger-not-identified` | A down has migrations to revert but preparation found no visible, nonzero UUID for the ledger | the ledger's database |
@@ -834,7 +854,7 @@ When the `started` row cannot be written, the statement is not sent. When the ou
 | `outcome-not-written` | The row of an outcome could not be written | version, name, section, position, query id, the statement's error if it failed, and the error of the write |
 | `lock-lost` | A run read its lock before a row or before the release, and the table `lock` was gone or its comment did not hold the four values that the run wrote | the ledger's database; `user`, `since`, `build` and `label` of the run's own lock; the same four of the lock that was found, or that none was found; and, when a statement was sent and has no outcome row, its version, name, section, position, query id and the statement's error if it failed |
 
-The error of a request is an error code, read as above, and a text. When no answer came, the text is the client's message followed by each of its causes, joined with `": "`. The [kinds of a ledger, of a plan and of a resolve](#error-kinds) reach the caller unchanged, with two exceptions. An unlock gives an error of the ledger inside `unlock-not-recorded`. A prepared down whose plan is refused under the lock gives `down-changed`. A run of `resolve` can end with `server-not-answering`, `request-failed`, `locked`, `lock-not-released` or `lock-lost`. A run of `unlock` can end with `server-not-answering`, `request-failed`, `not-locked`, `lock-differs`, `unlock-not-recorded`, `lock-not-released` or `lock-lost`. A [status](#status) is not a run, and [its kinds](#the-kinds-that-a-status-can-end-with) are listed with it. A [dry run](#a-dry-run) is not a run either, and [its kinds](#the-kinds-that-a-dry-run-can-end-with) are listed with it. `bad-ledger-database` and `ledger-not-identified` come before a run starts.
+The error of a request is an error code, read as above, and a text. When no answer came, the text is the client's message followed by each of its causes, joined with `": "`. The [kinds of a ledger, of a plan and of a resolve](#error-kinds) reach the caller unchanged, with two exceptions. An unlock gives an error of the ledger inside `unlock-not-recorded`. A prepared down whose plan is refused under the lock gives `down-changed`. A run of `resolve` can end with `server-not-answering`, `request-failed`, `database-differs`, `ledger-not-bound`, `locked`, `lock-not-released` or `lock-lost`. A run of `unlock` can end with `server-not-answering`, `request-failed`, `database-differs`, `ledger-not-bound`, `not-locked`, `lock-differs`, `unlock-not-recorded`, `lock-not-released` or `lock-lost`. A [status](#status) is not a run, and [its kinds](#the-kinds-that-a-status-can-end-with) are listed with it. A [dry run](#a-dry-run) is not a run either, and [its kinds](#the-kinds-that-a-dry-run-can-end-with) are listed with it. `bad-ledger-database` and `ledger-not-identified` come before a run starts.
 
 Apart from `bad-ledger-database`, the kinds of a run have no case in the conformance suite, because a case holds no server, and each implementation tests those against a real server. The rule behind `bad-ledger-database` has its cases with the settings, in `read/`, and the check of a name that a caller gives needs no server.
 
@@ -869,9 +889,9 @@ The error holds the three values as they were given. The errors `statement-waiti
 
 A run of `resolve` takes these steps in this order. The first three are those of [the steps of a run](#the-steps-of-a-run).
 
-1. Check that the server answers, with `SELECT 1`.
+1. Read the current database with `SELECT currentDatabase()` and check [the database binding](#the-database-binding).
 2. Create [the ledger's database](#the-ledgers-database-and-table) if it is missing, take [the lock](#the-lock), and create the table `ledger` if it is missing.
-3. [Read the whole ledger](#what-is-read-and-written) and [check it](#the-checks-of-a-ledger).
+3. [Read the whole ledger](#what-is-read-and-written), check its database binding under the lock, then [check its rows](#the-checks-of-a-ledger).
 4. Ask [the rule](#which-statement-can-be-resolved) whether the statement can be resolved.
 5. Write [one row](#the-row) `resolved` with the next sequence number.
 6. Release the lock.
@@ -912,7 +932,7 @@ An implementation is given the four values of the lock to clear: `user`, `since`
 
 ### The steps of an unlock
 
-1. Check that the server answers, with `SELECT 1`.
+1. Read the current database with `SELECT currentDatabase()` and check [the database binding](#the-database-binding).
 2. Read what the lock says:
 
    ```sql
@@ -923,7 +943,7 @@ An implementation is given the four values of the lock to clear: `user`, `since`
 4. When the four values differ from those that were given, end with `lock-differs`. Nothing is changed.
 5. [Take the lock over](#the-takeover), with a comment that holds the four values of this run. The run now holds the lock.
 6. Create the table `ledger` if it is missing.
-7. [Read the whole ledger](#what-is-read-and-written) and [check it](#the-checks-of-a-ledger).
+7. [Read the whole ledger](#what-is-read-and-written), check its database binding under the lock, then [check its rows](#the-checks-of-a-ledger).
 8. Write [one row](#the-row-of-an-unlock) `unlocked` with the next sequence number.
 9. Release the lock.
 
@@ -931,7 +951,9 @@ The unlock reads [its own lock](#the-lock) before step 8 and before step 9, as e
 
 No statement of a migration is sent, and there is no parse check. The source is used for its settings only.
 
-A server shows no table `lock` to a user with no right on the ledger's database, so an unlock by such a user ends with `not-locked` although the lock is there. With `SELECT` on that database the user reads the comment (both checked on ClickHouse 27.1.1.785 on 23 December 2026).
+If the server hides the ledger from `system.tables` and denies a direct read, step 1 gives `request-failed`. If step 1 succeeds and the server hides the lock, step 3 gives `not-locked`. With `SELECT` on the ledger's database the user reads the lock comment (checked on ClickHouse 27.1.1.785 on 23 December 2026).
+
+Seeing the binding does not prove that the user can read the rows. A library caller with permission to replace the lock but no `SELECT` on the ledger can clear the lock and then get `unlock-not-recorded` at step 7. Checked on ClickHouse 27.1.1.785 on 26 December 2026 by revoking `SELECT` on the ledger's database before calling `Runner::unlock`. The command line reads [a status](#status) first, so it detects a denied read before takeover.
 
 ### The takeover
 
@@ -983,7 +1005,7 @@ A *status* is a look at a target: what is applied, what stopped partway, which s
 
 A status takes these steps in this order, on [the ledger's database](#the-ledgers-database-and-table) in use.
 
-1. Check that the server answers, with `SELECT 1`.
+1. Read the current database with `SELECT currentDatabase()` and keep it for this status.
 2. Read what the lock says, with the request of step 2 of [an unlock](#the-steps-of-an-unlock). A table `lock` that the request shows gives the holder, and its comment is read as [naming the lock](#naming-the-lock) says.
 3. Only when step 2 showed no table, read the table of the lock itself:
 
@@ -992,7 +1014,7 @@ A status takes these steps in this order, on [the ledger's database](#the-ledger
    ```
 
    A success, code 81 (no such database) and code 60 (no such table) leave the result at "no lock". The read of step 2 stands, also when a lock was taken between the two reads. Any other error ends the status with `request-failed`.
-4. Read the whole ledger with the `SELECT` of [what is read and written](#what-is-read-and-written), sent to the table directly, and [check it](#the-checks-of-a-ledger). Code 81 and code 60 read as [a ledger with no row](#a-target-with-no-ledger).
+4. Read the whole ledger with the `SELECT` of [what is read and written](#what-is-read-and-written), sent to the table directly. Code 81 and code 60 from that read mean [a ledger with no row](#a-target-with-no-ledger). On success check [the database binding](#the-database-binding), then [the rows](#the-checks-of-a-ledger).
 5. Make [the plan](#the-plan) of `up`, with no `--to`, from the source and [the state of the ledger](#the-state-of-a-ledger).
 6. Make [the listing](#the-listing) from the same two.
 
@@ -1042,7 +1064,7 @@ These checks do not cover everything. A resolve accepts a statement whose state 
 
 ### The kinds that a status can end with
 
-A status ends with `server-not-answering`, with `request-failed`, or with the kind of [a ledger](#the-checks-of-a-ledger) that the checks refuse. It never ends with a kind of a plan.
+A status ends with `server-not-answering`, `request-failed`, `database-differs`, `ledger-not-bound`, or the kind of [a ledger](#the-checks-of-a-ledger) that the checks refuse. It never ends with a kind of a plan.
 
 ## A prepared down
 
@@ -1050,7 +1072,7 @@ A caller who wants confirmation prepares a down ([record 0070](adr/0070-confirm-
 
 The caller receives the plan to show. Preparation takes no lock and changes nothing. The [errors of a dry run](#the-kinds-that-a-dry-run-can-end-with) apply. A failed extra read gives `request-failed`. When there are migrations to revert, a missing or zero UUID gives `ledger-not-identified`. An empty plan starts no run, even if another run applies migrations afterward.
 
-Confirmation is good once on the runner that prepared the down. It starts [a run](#the-steps-of-a-run). Under the lock, before the parse check, the runner compares the current database name, ledger UUID, last sequence number of the checked ledger and whole plan with those of the preparation. The plan includes every migration's version, name, statements with their positions and exact text, and closing row. Any difference, including a plan now refused, gives `down-changed`. The run sends no migration statement and writes no ledger row. The caller must prepare the down again for a new confirmation.
+Confirmation is good once on the runner that prepared the down. It starts [a run](#the-steps-of-a-run). Before any change, the runner compares the current database and ledger UUID with the preparation. A different database, a missing ledger or a different UUID gives `down-changed` before the binding check. Under the lock, before the parse check, the runner compares the current database name, ledger UUID, last sequence number of the checked ledger and whole plan with those of the preparation. The plan includes every migration's version, name, statements with their positions and exact text, and closing row. Any difference, including a plan now refused, gives `down-changed`. The run sends no migration statement and writes no ledger row. The caller must prepare the down again for a new confirmation.
 
 ## A dry run
 
@@ -1060,8 +1082,8 @@ A *dry run* shows what an `up` or a `down` would do on a target, and changes not
 
 A dry run takes these steps in this order, on [the ledger's database](#the-ledgers-database-and-table) in use, and ends at the first that fails.
 
-1. Check that the server answers, with `SELECT 1`.
-2. Read the whole ledger and check it, with the request and the rule of step 4 of [a status](#the-steps-of-a-status): code 81 (no such database) and code 60 (no such table) read as [a ledger with no row](#a-target-with-no-ledger), and every other error of the read ends the dry run with `request-failed`.
+1. Read the current database with `SELECT currentDatabase()` and keep it for this dry run.
+2. Read the whole ledger and check its binding and rows as in step 4 of [a status](#the-steps-of-a-status).
 3. Make [the plan](#the-plan) of the command: from the source and [the state of the ledger](#the-state-of-a-ledger) for an `up`, and from the state alone for a `down`.
 4. Make [the parse check](#the-parse-check) of the plan, as step 5 of [a run](#the-steps-of-a-run) makes it.
 
@@ -1083,7 +1105,7 @@ The database user needs `SELECT` on the table `ledger` of the ledger's database,
 
 ### The kinds that a dry run can end with
 
-A dry run ends with `server-not-answering`, with `request-failed` when the read of the ledger fails, with the kind of [a ledger](#the-checks-of-a-ledger) that the checks refuse, with the kind of [a plan that is refused](#the-refusals-of-a-plan), or with `statement-not-parsed`. Each holds what it holds for [a run](#the-error-kinds-of-a-run). It never ends with `locked`, `lock-not-released`, `statement-failed`, `outcome-not-written` or `lock-lost`, because it takes no lock and sends no statement of a migration. Like the kinds of a run, a dry run has no case in the conformance suite, because a case holds no server. The plan that it returns has its cases in `plan/`.
+A dry run ends with one of [the kinds of a status](#the-kinds-that-a-status-can-end-with), the kind of [a plan that is refused](#the-refusals-of-a-plan), or `statement-not-parsed`. Each holds what it holds for [a run](#the-error-kinds-of-a-run). It never ends with `locked`, `lock-not-released`, `statement-failed`, `outcome-not-written` or `lock-lost`, because it takes no lock and sends no statement of a migration. Like the kinds of a run, a dry run has no case in the conformance suite, because a case holds no server. The plan that it returns has its cases in `plan/`.
 
 ## The command line
 
@@ -1132,7 +1154,7 @@ The query of an address is everything after its first `?`, up to the next `#`, a
 
 An address is refused with `credentials-in-address` when it holds an `@` anywhere (one that belongs in a path or in a query is written `%40`), or a parameter whose name, after its percent escapes are read, is `user` or `password` in any ASCII letter case: the HTTP interface of the server reads both from the query, it reads the percent escapes of a name before it compares the name, and it takes both names in any letter case when it authenticates (checked on ClickHouse 27.1.1.785 on 23 December 2026: `?p%61ssword=wrong`, `?PASSWORD=wrong` and `?Password=wrong` were answered with code 194, the password is incorrect, and `?USER=nobody_here` and `?%55SER=nobody_here` with code 516 for the user `nobody_here`). A percent escape is a `%` with two hex digits behind it, in either letter case, and it stands for one byte. A `%` in a name with anything else behind it stays as it was typed; the server refuses such a request with code 36 (checked on the same version on the same day). This check also guards what stays in the history of a shell.
 
-The only parameter that an address may hold is `database`, and `--database` or its variable wins over it. A parameter is accepted when its name, after its percent escapes are read, is `database` in lowercase, with any value or with none, and an empty parameter is accepted too, as in a `&` at the end. An address with any other parameter is refused with `parameter-in-address`. The error names each such parameter by its name as it was typed, in the order typed, and holds no value, because a value can be a secret. The client reads the percent escapes of a name and then takes `database` in lowercase only; an empty value names no database; and of several values the client takes the last one that is not empty, where the server itself would take the last one (checked with the crate `clickhouse` 0.15.3 and on ClickHouse 27.1.1.785 on 24 December 2026). A command prints the database that it uses.
+The only parameter that an address may hold is `database`, and `--database` or its variable wins over it. A parameter is accepted when its name, after its percent escapes are read, is `database` in lowercase, with any value or with none, and an empty parameter is accepted too, as in a `&` at the end. An address with any other parameter is refused with `parameter-in-address`. The error names each such parameter by its name as it was typed, in the order typed, and holds no value, because a value can be a secret. The client reads the percent escapes of a name and then takes `database` in lowercase only; an empty value names no database; and of several values the client takes the last one that is not empty, where the server itself would take the last one (checked with the crate `clickhouse` 0.15.3 and on ClickHouse 27.1.1.785 on 24 December 2026). The command prints the database when one was named. The [binding check](#the-database-binding) always uses the name returned by the server, including a user’s default.
 
 The reason for the refusal is that the command line sends no other part of the query of an address to the server, because the client builds the query of each request anew (the crate `clickhouse` 0.15.3, its `src/query.rs` and `src/insert_formatted.rs`, read on 23 December 2026). So a setting that is typed in the address would have no effect: before this rule, on ClickHouse 27.1.1.785 on 23 December 2026, a `status` whose address held `?max_execution_time=abc` ended with status 0, where the same query sent to the server by hand was answered with code 72.
 
@@ -1223,7 +1245,7 @@ The text is for people and is not part of the format; the options, the exit stat
 
 Without `--dry-run`, `down` [prepares the down](#a-prepared-down) and prints its plan. If there is nothing to revert, it ends there. Otherwise it asks a question that names the address and what will be done. The question goes to standard error, and the answer is one line of standard input. Only the answer `yes`, in lowercase and with nothing around it, lets it go on, and any other answer ends it with `not-confirmed`. `--yes` goes on with no question. Without `--yes`, when standard input is not a terminal, it is refused with `confirmation-needed` and no question is asked. So the plan can stand on standard output of a `down` that ends with status 1. Every target counts as protected until the mark of a disposable target exists ([record 0014](adr/0014-protected-unless-marked-disposable.md)); a target that is marked disposable will then skip the question.
 
-The answer `yes` and the option `--yes` each confirm only the prepared down. No lock is held while the command waits. If the check under the lock fails with `down-changed`, the caller must preview and confirm a new plan.
+The answer `yes` and the option `--yes` each confirm only the prepared down. No lock is held while the command waits. If either check fails with `down-changed`, the caller must preview and confirm a new plan.
 
 The exit status is 0 when the command did what was asked, also when there was nothing to do and for a dry run, 1 when it was refused or failed, also for an answer that is not `yes`, and 2 when it was typed wrong. Both commands print their result after the run, so with `output-not-written` the run may have been carried out: a script must not read status 1 with that kind as "nothing was changed", and reads a `status` to find out. When the plan of a `down` cannot be printed, this comes before the question and nothing is changed.
 
