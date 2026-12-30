@@ -73,6 +73,7 @@ async fn a_statement_that_waits_for_a_person_is_shown_under_its_migration() {
     let expected = Shown {
         server: server(),
         ledger_database: ledger.clone(),
+        lock_guarded: false,
         lock: None,
         migrations: vec![
             migration(1, "first", Some("0001_first.sql"), "applied"),
@@ -161,6 +162,7 @@ async fn an_applied_migration_with_no_file_is_marked() {
     let expected = Shown {
         server: server(),
         ledger_database: ledger.clone(),
+        lock_guarded: false,
         lock: None,
         migrations: vec![
             ShownMigration {
@@ -245,6 +247,7 @@ async fn a_migration_that_a_down_left_partway_is_listed_as_partly_reverted() {
     let expected = Shown {
         server: server(),
         ledger_database: ledger.clone(),
+        lock_guarded: false,
         lock: None,
         migrations: vec![ShownMigration {
             reasons: vec![

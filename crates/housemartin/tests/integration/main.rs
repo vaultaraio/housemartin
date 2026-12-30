@@ -5,6 +5,7 @@
 mod built_in;
 mod command_line;
 mod folder;
+mod relay;
 mod run;
 mod server;
 mod stored_row;

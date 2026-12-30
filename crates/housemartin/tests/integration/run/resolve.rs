@@ -298,6 +298,7 @@ async fn a_resolve_on_a_locked_target_is_refused_and_changes_nothing() {
     assert_eq!(
         error,
         RunError::Locked {
+            guarded: false,
             database: ledger.clone(),
             holder: Box::new(holder_by_hand()),
         }

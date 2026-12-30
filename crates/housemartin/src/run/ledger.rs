@@ -153,14 +153,31 @@ struct StoredRow {
     ran: bool,
 }
 
+const READ_LEDGER: &str = "SELECT seq, kind, format, version, name, section, position, text, checksum, down, ran FROM ?.ledger";
+
+/// A visible table comment does not prove that the user can read every column a takeover needs.
+pub(super) async fn check_read_access(target: &Target<'_>) -> Result<(), RunError> {
+    let answer = target
+        .client
+        .query(&format!("{READ_LEDGER} LIMIT 0"))
+        .bind(Identifier(target.ledger_database))
+        .with_setting("use_query_cache", "0")
+        .execute()
+        .await
+        .map_err(request_failed("read the ledger"));
+    match answer {
+        Err(RunError::RequestFailed { error, .. }) if error.is_unknown_table_or_database() => {
+            Ok(())
+        }
+        result => result,
+    }
+}
+
 /// Reads the whole ledger, in no order: the core sorts the rows.
 async fn read(target: &Target<'_>) -> Result<Vec<LedgerRow>, RunError> {
     let rows: Vec<StoredRow> = target
         .client
-        .query(
-            "SELECT seq, kind, format, version, name, section, position, text, checksum, down, ran \
-             FROM ?.ledger",
-        )
+        .query(READ_LEDGER)
         .bind(Identifier(target.ledger_database))
         .fetch_all()
         .await

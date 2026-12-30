@@ -8,7 +8,11 @@ use super::request_error::RequestError;
 /// Who holds the lock: what the comment of the lock's table says.
 /// [`Runner::unlock`](crate::Runner::unlock) takes it to name the lock that it clears.
 #[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LockHolder {
+    /// This ID identifies one acquisition. It is empty for an older or unreadable lock.
+    #[serde(default)]
+    pub id: String,
     /// The database user of the run that took the lock.
     pub user: String,
     /// The server's clock in UTC when the lock was taken.
@@ -84,10 +88,12 @@ pub enum RunError {
     },
     /// Another run holds the lock of the target.
     #[error(
-        "another run holds the lock in the ledger's database `{database}`: {}; nothing was changed; if that run is alive, wait for it, and if it is dead, make sure that no run is alive, then clear the lock with `unlock`, which takes these four values",
-        four_values(.holder)
+        "another run holds the lock in the ledger's database `{database}`: {}; nothing was changed; make sure that no run is alive and all requests have ended before using `unlock`, which takes these five values. If a lock guard remains, follow the recovery steps in the README",
+        holder_text(.holder)
     )]
     Locked {
+        /// This is true if the runner saw a lock guard. Check status before acting.
+        guarded: bool,
         /// The ledger's database, which holds the table of the lock.
         database: String,
         /// What the table of the lock says about its run.
@@ -102,10 +108,26 @@ pub enum RunError {
         /// The ledger's database, where the unlock looked for the lock.
         database: String,
     },
+    /// A release or takeover is in progress or was interrupted.
+    #[error(
+        "the lock guard in {database:?} is held. Wait for the release or takeover to finish. If it was interrupted, follow the lock recovery steps in the README"
+    )]
+    LockGuarded {
+        /// The database that holds the guard.
+        database: String,
+    },
+    /// The lock has no usable ID, so an unlock cannot safely name it.
+    #[error(
+        "the lock in {database:?} has no recognized ID. Stop all writers and follow the lock recovery steps in the README"
+    )]
+    LockNotIdentified {
+        /// The database that holds the lock.
+        database: String,
+    },
     /// The lock of the target is not the one that an unlock named.
     #[error(
-        "the lock in the ledger's database `{database}` is not the one that was named, so it was not cleared and nothing was changed; it says {}; if that run is alive, wait for it, and if it is dead, make sure that no run is alive, then call `unlock` with these four values",
-        four_values(.holder)
+        "a different run holds the lock in `{database}` ({}). The lock was left in place and nothing was changed. Check `status` and verify who holds the lock",
+        holder_text(.holder)
     )]
     LockDiffers {
         /// The ledger's database, which holds the table of the lock.
@@ -115,8 +137,8 @@ pub enum RunError {
     },
     /// An unlock cleared the lock that was named, and then a step of it failed.
     #[error(
-        "the lock that was named is cleared ({}), but the unlock then failed, and the ledger may hold no row `unlocked` for it; do not unlock it again, because a second unlock would not find that lock, and that lock no longer stops an `up` or a `down`; the failure: {}",
-        four_values(.holder), .error
+        "the lock that was named is cleared ({}). The ledger may hold no row `unlocked` for it. Check `status` and follow the lock recovery steps in the README if a guard remains. The named lock is gone, so do not unlock it again. The failure was {}",
+        holder_text(.holder), .error
     )]
     UnlockNotRecorded {
         /// The ledger's database.
@@ -128,8 +150,8 @@ pub enum RunError {
     },
     /// The run did its work and could not confirm release of the lock.
     #[error(
-        "the run finished its work but could not confirm release of the lock in `{database}` ({}). Check `status`. If this lock remains, make sure that no run is alive before clearing it with `unlock`, which takes these four values. The request failed with {error}",
-        four_values(.holder)
+        "the run finished its work but could not confirm release of the lock in `{database}` ({}). Check `status` and the lock guard. If the guard remains, follow the recovery steps in the README. If this lock remains, make sure that no run is alive and all requests have ended before using `unlock`, which takes these five values. The request failed with {error}",
+        holder_text(.holder)
     )]
     LockNotReleased {
         /// The ledger's database, which holds the table of the lock.
@@ -247,7 +269,7 @@ pub enum RunError {
     /// The lock of the run was cleared or replaced while the run was alive, so the run stopped.
     #[error(
         "the lock of this run in the ledger's database `{database}` ({}) was cleared or replaced while the run was alive, most likely by an `unlock`; {}; the run stopped there: it wrote nothing more to the ledger, sent no further statement and left alone any lock that is there; {}",
-        four_values(.holder), found_lock(.found.as_deref()),
+        holder_text(.holder), found_lock(.found.as_deref()),
         left_to_resolve(.statement.as_deref())
     )]
     LockLost {
@@ -301,6 +323,8 @@ impl RunError {
             Self::DatabaseDiffers { .. } => "database-differs",
             Self::LedgerNotBound { .. } => "ledger-not-bound",
             Self::Locked { .. } => "locked",
+            Self::LockGuarded { .. } => "lock-guarded",
+            Self::LockNotIdentified { .. } => "lock-not-identified",
             Self::NotLocked { .. } => "not-locked",
             Self::LockDiffers { .. } => "lock-differs",
             Self::UnlockNotRecorded { .. } => "unlock-not-recorded",
@@ -330,15 +354,15 @@ pub(super) fn request_failed(
     }
 }
 
-/// The four values of a holder, as every message writes them.
-fn four_values(holder: &LockHolder) -> String {
+fn holder_text(holder: &LockHolder) -> String {
     let LockHolder {
+        id,
         user,
         since,
         build,
         label,
     } = holder;
-    format!("user `{user}`, since {since} UTC, build `{build}`, label `{label}`")
+    format!("user `{user}`, since {since} UTC, build `{build}`, label `{label}`, lock ID `{id}`")
 }
 
 fn second_answer(answer: Option<&RequestError>) -> String {
@@ -361,7 +385,7 @@ fn unrecorded_outcome(answer: Option<&RequestError>, error: &RequestError) -> St
 fn found_lock(found: Option<&LockHolder>) -> String {
     found.map_or_else(
         || String::from("no lock is there now"),
-        |holder| format!("the lock that is there now says {}", four_values(holder)),
+        |holder| format!("the lock that is there now says {}", holder_text(holder)),
     )
 }
 

@@ -91,9 +91,20 @@ impl Typed {
                 section,
                 position,
             }) => Some(self.hint_for_statement(*version, section.name(), *position)),
-            RunError::Locked { holder, .. }
-            | RunError::LockDiffers { holder, .. }
-            | RunError::LockNotReleased { holder, .. } => Some(self.hint_for_lock(holder)),
+            RunError::Locked {
+                holder,
+                guarded: false,
+                ..
+            } => self.hint_for_lock(holder),
+            RunError::Locked { guarded: true, .. } | RunError::LockNotReleased { .. } => {
+                Some(Hint {
+                    advice: "check the lock guard and follow the lock recovery steps in the README before proceeding",
+                    commands: vec![format!(
+                        "{} status{}{}",
+                        self.program, self.source, self.server
+                    )],
+                })
+            }
             RunError::LockLost {
                 statement: Some(statement),
                 ..
@@ -129,16 +140,22 @@ impl Typed {
         }
     }
 
-    /// The time identifies the lock that the person inspected.
-    pub(super) fn hint_for_lock(&self, holder: &LockHolder) -> Hint {
-        let since = quoted(&holder.since);
-        Hint {
-            advice: "check status and make sure no run is alive. Only clear the lock if it still matches",
-            commands: vec![format!(
-                "{} unlock --since {since}{}{}",
-                self.program, self.source, self.server
-            )],
+    /// A lock from an older runner has no ID to confirm.
+    pub(super) fn hint_for_lock(&self, holder: &LockHolder) -> Option<Hint> {
+        if holder.id.is_empty() {
+            return None;
         }
+        let since = quoted(&holder.since);
+        Some(Hint {
+            advice: "check status and make sure the run and its queries have stopped. Only clear the lock if it still matches",
+            commands: vec![format!(
+                "{} unlock --lock-id {} --since {since}{}{}",
+                self.program,
+                quoted(&holder.id),
+                self.source,
+                self.server
+            )],
+        })
     }
 
     /// The command that resolves a statement, up to the flag that gives the resolution.
@@ -245,13 +262,13 @@ mod tests {
             error_code: 0,
             message: "no answer came".into(),
         };
-        let holder = |since: &str| {
+        let holder = || {
             Box::new(LockHolder {
-                since: since.into(),
+                id: "id".into(),
+                since: "2026-01-02 03:04:05.006".into(),
                 ..LockHolder::default()
             })
         };
-        let since = "2026-01-02 03:04:05.006";
 
         let failed = RunError::StatementFailed {
             version: 3,
@@ -284,28 +301,28 @@ mod tests {
             answer_without_data: None,
         };
         let locked = RunError::Locked {
+            guarded: false,
             database: database(),
-            holder: holder(since),
+            holder: holder(),
         };
         let not_released = RunError::LockNotReleased {
             database: database(),
-            holder: holder(since),
+            holder: holder(),
             error: answer(),
         };
-        // A lock whose comment is not the JSON object has no time.
         let differs = RunError::LockDiffers {
             database: database(),
-            holder: holder(""),
+            holder: holder(),
         };
         // The lock of this error is already cleared, so there is nothing to clear.
         let not_recorded = RunError::UnlockNotRecorded {
             database: database(),
-            holder: holder(since),
+            holder: holder(),
             error: Box::new(RunError::ServerNotAnswering { error: answer() }),
         };
         let lost = |statement| RunError::LockLost {
             database: database(),
-            holder: holder(since),
+            holder: holder(),
             found: None,
             statement,
         };
@@ -325,10 +342,10 @@ mod tests {
         let resolve = "hint: check status and inspect the target. Make sure no run is active and the statement has stopped. If it still needs a resolution, record what happened:
   housemartin resolve --migration 3 --section down --statement 2 --ran
   housemartin resolve --migration 3 --section down --statement 2 --not-run";
-        let unlock = "hint: check status and make sure no run is alive. Only clear the lock if it still matches:
-  housemartin unlock --since '2026-01-02 03:04:05.006'";
-        let unlock_with_no_time = "hint: check status and make sure no run is alive. Only clear the lock if it still matches:
-  housemartin unlock --since ''";
+        let unlock = "hint: check status and make sure the run and its queries have stopped. Only clear the lock if it still matches:
+  housemartin unlock --lock-id id --since '2026-01-02 03:04:05.006'";
+        let inspect = "hint: check the lock guard and follow the lock recovery steps in the README before proceeding:
+  housemartin status";
         let new = "hint: to make the folder and its first migration, run this command with a name of your own in place of `<name>`; to read another folder, give `--source <folder>`:
   housemartin new \"<name>\"";
 
@@ -338,7 +355,7 @@ mod tests {
             (waiting.into(), Some(resolve)),
             (not_parsed.into(), None),
             (locked.into(), Some(unlock)),
-            (not_released.clone().into(), Some(unlock)),
+            (not_released.clone().into(), Some(inspect)),
             (
                 RunError::DownInterrupted {
                     version_to_keep: 0,
@@ -347,9 +364,9 @@ mod tests {
                     error: Box::new(not_released),
                 }
                 .into(),
-                Some(unlock),
+                Some(inspect),
             ),
-            (differs.into(), Some(unlock_with_no_time)),
+            (differs.into(), None),
             (not_recorded.into(), None),
             (folder.into(), Some(new)),
             (lost_with_statement.into(), Some(resolve)),

@@ -146,6 +146,7 @@ async fn every_other_command_uses_the_ledger_database_that_the_runner_was_given(
     assert_eq!(
         locked,
         RunError::Locked {
+            guarded: false,
             database: target.ledger.clone(),
             holder: Box::new(holder_by_hand()),
         }

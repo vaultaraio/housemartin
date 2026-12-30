@@ -113,8 +113,8 @@ impl Runner {
         self
     }
 
-    /// Keeps the ledger and the lock of this runner in the database `name`, in place of the one
-    /// that the source's settings name. Every command of the runner uses it.
+    /// Keeps the ledger, lock and guard in the database `name`. Every command uses this
+    /// database in place of the one named in the source's settings.
     ///
     /// It is for runs that work on different data: tests that run side by side on one server, and
     /// one source on targets that each keep their ledger under a name of their own.
@@ -123,7 +123,7 @@ impl Runner {
     /// to `z`, digits and underscores, not empty, and no digit first.
     ///
     /// **A ledger of its own is a lock of its own.** Two runs with different ledger databases do
-    /// not see each other's lock or each other's rows. So two such runs that change the same
+    /// not see each other's lock, guard or rows. So two such runs that change the same
     /// tables are not kept apart, and neither knows what the other applied. Give every runner that
     /// works on the same data the same name, because a runner with another name finds an empty
     /// ledger, and its `up` would send every migration again.
@@ -173,8 +173,8 @@ impl Runner {
     /// the lock is no longer its own, because it was cleared or replaced while the run was alive,
     /// the run stops and ends with [`RunError::LockLost`].
     ///
-    /// Dropping the future, as a timeout or a `select` can, may leave a lock or a statement
-    /// marked as started. Check [`Runner::status`] and inspect the target before proceeding.
+    /// Dropping the future, as a timeout or a `select` can, may leave a lock, a guard or a
+    /// statement marked as started. Check [`Runner::status`] and inspect the target before proceeding.
     ///
     /// # Errors
     ///
@@ -191,8 +191,8 @@ impl Runner {
     /// The run checks its lock before each write and before releasing it. If the lock was
     /// cleared or replaced, the run stops with [`RunError::LockLost`] as the cause.
     ///
-    /// Dropping the future, as a timeout or a `select` can, may leave a lock or a statement
-    /// marked as started. Check [`Runner::status`] and inspect the target before proceeding.
+    /// Dropping the future, as a timeout or a `select` can, may leave a lock, a guard or a
+    /// statement marked as started. Check [`Runner::status`] and inspect the target before proceeding.
     ///
     /// # Errors
     ///
@@ -225,7 +225,7 @@ impl Runner {
     /// lock is no longer its own, because it was cleared or replaced while the run was alive, the
     /// run stops and ends with [`RunError::LockLost`].
     ///
-    /// Dropping the future, as a timeout or a `select` can, may leave the lock in place.
+    /// Dropping the future, as a timeout or a `select` can, may leave the lock or guard in place.
     /// The row may already have been written. Check [`Runner::status`] before proceeding.
     ///
     /// ```no_run
@@ -270,71 +270,42 @@ impl Runner {
     /// holds what the cleared lock said, with the build and the label of this runner and the
     /// database user.
     ///
-    /// `holder` names the lock: the four values of the error [`RunError::Locked`],
-    /// [`RunError::LockDiffers`] or [`RunError::LockNotReleased`]. The lock is cleared only when it
-    /// says exactly these values.
+    /// Pass the whole holder from [`Runner::status`] or [`RunError::Locked`], including its
+    /// opaque ID. Two acquisitions can share the same time, user, build and label.
     ///
-    /// **Make sure first that no run is alive.** `unlock` cannot check it, so a program must never
-    /// call it by itself after `locked`. When the run of the lock is alive after all, it stops
-    /// with [`RunError::LockLost`] when it next reads its lock. That does not make it safe: between
-    /// a read of the lock and the write that follows it nothing holds the lock, so two runs can
-    /// still write to the ledger at once, both may write the same sequence number, and the next
-    /// reader refuses the ledger with `duplicate-sequence-number`.
+    /// **Verify first that the run and every outstanding request have stopped.** Never call
+    /// this automatically. Clearing a live writer's lock between its last check and a write
+    /// can still give two rows the same sequence number.
     ///
-    /// Known limit: nothing holds the lock between the moment `unlock` reads it and the moment it
-    /// takes it over. When the named lock is released in that time and a new run takes the lock,
-    /// or two people clear the same lock at once, a live run loses its lock. And when the answer
-    /// to the takeover is lost, the call can fail with `request-failed` although the named lock is
-    /// gone: the next run then reports `locked` with the values of the unlock's own lock.
+    /// On one server the runner takes an exclusive guard, reads the named lock again, checks
+    /// ledger access, then holds the guard through takeover, recording and release. The source
+    /// supplies only the settings. A different holder survives a delayed request.
     ///
-    /// The source is used for its settings only.
-    ///
-    /// The unlock reads its own lock before it writes its row and before it releases the lock. When
-    /// the lock is no longer its own, it stops with [`RunError::LockLost`]. If the row is not
-    /// written yet, that error is inside [`RunError::UnlockNotRecorded`].
-    ///
-    /// Until the lock is taken over, a failure changes nothing. After that the named lock is gone.
-    /// A failure is then [`RunError::UnlockNotRecorded`] when the row may be missing, and
-    /// [`RunError::LockNotReleased`] when the row is written but the runner could not confirm
-    /// the release of its own lock. Check [`Runner::status`] to see whether the lock remains.
-    ///
-    /// Dropping the future, as a timeout or a `select` can, ends the run as a crash does: a lock
-    /// may stay, the named one or the one of this run, the row may or may not be written, and the
-    /// next run says how to clear the lock.
+    /// Known limit: a crash, cancellation or lost reply may leave the guard, either lock or
+    /// an unconfirmed row. Stop writers, inspect the target and follow the lock recovery
+    /// steps in the README. Never repeat an unconfirmed change automatically.
     ///
     /// ```no_run
-    /// use housemartin::{RunError, Runner, UpCommand};
+    /// use housemartin::{LockHolder, RunError, Runner};
     ///
-    /// # async fn example(runner: Runner) -> Result<(), Box<dyn std::error::Error>> {
-    /// if let Err(RunError::Locked { holder, .. }) = runner.up(UpCommand::All).await {
-    ///     // A person makes sure that no run is alive. A program must not decide this.
-    ///     runner.unlock(&holder).await?;
+    /// // The operator supplies the holder after verifying that the run and its requests have ended.
+    /// async fn clear_verified_lock(runner: &Runner, holder: &LockHolder) -> Result<(), RunError> {
+    ///     runner.unlock(holder).await
     /// }
-    /// # Ok(())
-    /// # }
     /// ```
     ///
     /// # Errors
     ///
-    /// The first thing that ended the run, and [`RunError::kind`] names it. It is
-    /// [`RunError::NotLocked`] when `unlock` finds no lock, [`RunError::LockDiffers`] when the lock
-    /// is not the one that was named, and [`RunError::UnlockNotRecorded`] when a step failed after
-    /// the lock was taken over.
+    /// [`RunError::NotLocked`] for no visible lock, [`RunError::LockDiffers`] for a different
+    /// holder, [`RunError::LockNotIdentified`] for an older or unreadable lock and
+    /// [`RunError::LockGuarded`] for an existing guard. A failed request gives
+    /// [`RunError::RequestFailed`]. After takeover, [`RunError::UnlockNotRecorded`] means
+    /// the row may be missing. [`RunError::LockNotReleased`] means the row was written but
+    /// release was unconfirmed. Losing the lock before release gives [`RunError::LockLost`].
     pub async fn unlock(&self, holder: &LockHolder) -> Result<(), RunError> {
         let target = self.target().await?;
         ledger::check_before_lock(&target).await?;
-        let (own, cleared) = lock::take_over(&target, holder).await?;
-        target
-            .then_release(own, async |run| {
-                unlock::record(run, cleared)
-                    .await
-                    .map_err(|error| RunError::UnlockNotRecorded {
-                        database: self.ledger_database.clone(),
-                        holder: Box::new(holder.clone()),
-                        error: Box::new(error),
-                    })
-            })
-            .await
+        unlock::clear(&target, holder).await
     }
 
     /// Only the server knows which database it selected when the client supplied no name.
@@ -428,6 +399,11 @@ impl Runner {
 }
 
 impl Target<'_> {
+    async fn check_ledger_before_takeover(&self) -> Result<(), RunError> {
+        ledger::check_before_lock(self).await?;
+        ledger::check_read_access(self).await
+    }
+
     /// Release the lock even if the work failed, and keep the first failure.
     async fn then_release<T>(
         &self,

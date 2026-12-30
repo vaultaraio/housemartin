@@ -1,14 +1,12 @@
 //! The parse check against a real server: nothing is sent when the server cannot parse a statement,
 //! a resolve gets past one in a stored down, and a long `INSERT` is checked without its data.
 
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io;
 use std::net::{TcpListener, TcpStream};
 use std::num::NonZeroU64;
-use std::time::Duration;
 
 use housemartin::{DownCommand, Resolution, RunError, Section, StatementToResolve, UpCommand};
 
-use crate::server;
 use crate::stored_row::row;
 use crate::target::Target;
 
@@ -235,52 +233,29 @@ async fn an_insert_refused_with_and_without_its_data_shows_both_answers() {
     );
 }
 
-// With one request per connection, the relay can drop a real reply or just its body.
 fn relay(listener: TcpListener, lose: usize, keep_headers: bool) -> io::Result<Vec<String>> {
     let mut checks = Vec::new();
-    let timeout = Some(Duration::from_secs(10));
-    loop {
-        let (mut client, _) = listener.accept()?;
-        client.set_read_timeout(timeout)?;
-        let mut reader = BufReader::new(&client);
-        let mut headers = String::new();
-        while !headers.ends_with("\r\n\r\n") {
-            if reader.read_line(&mut headers)? == 0 {
-                return Ok(checks);
-            }
-        }
-        let size = headers
-            .lines()
-            .find_map(|line| {
-                line.to_ascii_lowercase()
-                    .strip_prefix("content-length: ")?
-                    .parse()
-                    .ok()
-            })
-            .ok_or_else(|| io::Error::other("missing request length"))?;
-        let mut body = vec![0; size];
-        reader.read_exact(&mut body)?;
-        let mut upstream = TcpStream::connect(server::address())?;
-        upstream.set_read_timeout(timeout)?;
-        upstream.write_all(headers.as_bytes())?;
-        upstream.write_all(&body)?;
-        let mut reply = Vec::new();
-        upstream.read_to_end(&mut reply)?;
-        if body.starts_with(b"EXPLAIN AST ") {
-            checks.push(String::from_utf8(body).map_err(io::Error::other)?);
+    crate::relay::serve(listener, |body, reply| {
+        if let Some(reply) = reply
+            && body.starts_with(b"EXPLAIN AST ")
+        {
+            checks.push(String::from_utf8(body.to_vec()).map_err(io::Error::other)?);
             if checks.len() == lose {
-                if keep_headers {
-                    let end = reply
+                let end = if keep_headers {
+                    reply
                         .windows(4)
                         .position(|part| part == b"\r\n\r\n")
-                        .ok_or_else(|| io::Error::other("missing response headers"))?;
-                    client.write_all(&reply[..end + 4])?;
-                }
-                continue;
+                        .ok_or_else(|| io::Error::other("missing response headers"))?
+                        + 4
+                } else {
+                    0
+                };
+                reply.truncate(end);
             }
         }
-        client.write_all(&reply)?;
-    }
+        Ok(())
+    })?;
+    Ok(checks)
 }
 
 #[tokio::test]

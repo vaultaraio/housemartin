@@ -18,12 +18,15 @@ pub(super) fn server_text(server: &Server) -> String {
 /// words of its own.
 pub(super) fn lock_text(holder: &LockHolder) -> String {
     let LockHolder {
+        id,
         user,
         since,
         build,
         label,
     } = holder;
-    format!("lock: held by user `{user}` since {since} UTC, build `{build}`, label `{label}`")
+    format!(
+        "lock: held by user `{user}` since {since} UTC, build `{build}`, label `{label}`, lock ID `{id}`"
+    )
 }
 
 /// The text of a plan that nothing has carried out yet. It ends with the words that nothing was

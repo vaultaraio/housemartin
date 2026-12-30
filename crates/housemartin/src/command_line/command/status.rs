@@ -48,6 +48,7 @@ struct Report<'a> {
     server: &'a Server,
     ledger_database: &'a str,
     lock: Option<&'a LockHolder>,
+    lock_guarded: bool,
     migrations: Vec<Entry<'a>>,
     up: Up<'a>,
 }
@@ -127,6 +128,7 @@ impl<'a> Report<'a> {
             server,
             ledger_database: status.ledger_database(),
             lock: status.lock_holder(),
+            lock_guarded: status.is_guarded(),
             migrations: status
                 .listing()
                 .migrations()
@@ -147,9 +149,16 @@ impl<'a> Report<'a> {
                 lock_text(holder)
             ),
         });
-        if let Some(holder) = self.lock {
-            let hint = typed.hint_for_lock(holder).lines();
-            lines.extend(hint.iter().map(|line| format!("  {line}")));
+        if self.lock_guarded {
+            lines.push("lock guard: held. Wait for the release or takeover. If interrupted, follow the lock recovery steps in the README.".to_owned());
+        } else if let Some(holder) = self.lock {
+            if let Some(hint) = typed.hint_for_lock(holder) {
+                lines.extend(hint.lines().iter().map(|line| format!("  {line}")));
+            } else {
+                lines.push(
+                    "  Unidentified lock. Follow the lock recovery steps in the README.".to_owned(),
+                );
+            }
         }
         lines.push("migrations:".to_owned());
         let version_width = self.widest(|entry| entry.version.to_string());
