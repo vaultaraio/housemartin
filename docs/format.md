@@ -2,9 +2,9 @@
 
 Format version 1, a draft that may change until the first release.
 
-This document says what a source is and how an implementation reads it, what the ledger holds and how it is read, what an `up` or a `down` sends, how every migration is listed with its state, how a run carries that out on a server, how a person resolves a statement, how a person clears a stale lock, how a status reads a target, what a prepared down confirms, what a dry run returns, and what the command line takes and prints. A source is the set of migrations and the settings that the tool is given. The ledger is the table in the target where the tool records what it did. Every implementation, in Rust or in another language, follows these rules, and the cases in [the conformance suite](../conformance/README.md) check them. A change to a rule changes this document and its cases in the same pull request.
+This document says what a source is and how an implementation reads it, what the ledger holds and how it is read, what an `up` or a `down` sends, how every migration is listed with its state, how a run carries that out on a server, how a person resolves a statement, how a person clears a stale lock, how a status and a history read a target, what a prepared down confirms, what a dry run returns, and what the command line takes and prints. A source is the set of migrations and the settings that the tool is given. The ledger is the table in the target where the tool records what it did. Every implementation, in Rust or in another language, follows these rules, and the cases in [the conformance suite](../conformance/README.md) check them. A change to a rule changes this document and its cases in the same pull request.
 
-This version covers reading a source and its settings, [building a source into a binary](#a-source-that-is-built-into-a-binary), the text, the checksum, the sections and the statements of each migration, the [session statements](#session-statements) that are refused, reading the rows of [the ledger](#the-ledger), [the plan](#the-plan) of an `up` and of a `down`, [the listing](#the-listing) of every migration, [a run](#a-run) on one server, [a resolve](#resolve), [an unlock](#unlock), [a status](#status), [a prepared down](#a-prepared-down), [a dry run](#a-dry-run) and [the command line](#the-command-line) with `check`, `new`, `status`, `up`, `down`, `resolve` and `unlock`. Not built yet: a run on a cluster.
+This version covers reading a source and its settings, [building a source into a binary](#a-source-that-is-built-into-a-binary), the text, the checksum, the sections and the statements of each migration, the [session statements](#session-statements) that are refused, reading the rows of [the ledger](#the-ledger), [the plan](#the-plan) of an `up` and of a `down`, [the listing](#the-listing) of every migration, [a run](#a-run) on one server, [a resolve](#resolve), [an unlock](#unlock), [a status](#status), [a history](#history), [a prepared down](#a-prepared-down), [a dry run](#a-dry-run) and [the command line](#the-command-line) with `check`, `new`, `status`, `history`, `up`, `down`, `resolve` and `unlock`. Not built yet: a run on a cluster.
 
 ## What an implementation is given
 
@@ -387,7 +387,7 @@ The table carries a [database binding](#the-database-binding) even when it has n
 
 The engine is `MergeTree`. The table is sorted by `seq` alone and has no partition key ([record 0039](adr/0039-the-ledger-is-a-mergetree-table-written-one-row-at-a-time.md), [record 0041](adr/0041-the-columns-and-the-sort-order-of-the-ledger.md)). The format fixes the columns, the sort order and the meaning of each row, and not the variant of the engine, which follows the kind of target. A column that a kind does not use holds the default of its type: 0, an empty string, an empty list or `false`. No column is `Nullable`.
 
-The columns `at`, `error_code`, `message`, `elapsed_ms`, `user`, `build` and `label` are for people. No rule of the format reads them, and an implementation that reads a ledger need not take them.
+The columns `at`, `error_code`, `message`, `elapsed_ms`, `user`, `build` and `label` are for people. No rule of the format decides anything by them, and only [a history](#history) reads them, to show them.
 
 ### The kinds of row
 
@@ -660,7 +660,7 @@ An `up` is refused with that reason. The case `conformance/listing/a-statement-w
 
 A *run* is one use of `up`, of `down`, of `resolve` or of `unlock`, on one server. This part covers a run of `up` or of `down`, the part [Resolve](#resolve) says what a run of `resolve` does, and the part [Unlock](#unlock) what a run of `unlock` does. The facts about a server in this part were checked against ClickHouse 27.1.1.785 on 22 December 2026.
 
-The runner sends `use_query_cache=0` with every request, starting with `SELECT currentDatabase()` ([record 0074](adr/0074-the-runner-bypasses-the-query-cache.md)). This includes status, dry runs and both preparing and executing a down. A cached ledger can hide a completed migration even under the lock. The runner overrides the setting on a copy of the caller's client and leaves the caller's own requests alone.
+The runner sends `use_query_cache=0` with every request, starting with `SELECT currentDatabase()` ([record 0074](adr/0074-the-runner-bypasses-the-query-cache.md)). This includes status, history, dry runs and both preparing and executing a down. A cached ledger can hide a completed migration even under the lock. The runner overrides the setting on a copy of the caller's client and leaves the caller's own requests alone.
 
 ### The steps of a run
 
@@ -692,7 +692,7 @@ The *database binding* is the comment of the table `ledger`. It is a JSON object
 
 Before creating a database, taking a lock or taking one over, a run checks the binding. If the metadata shows no table it tries ``SELECT seq FROM `housemartin`.ledger LIMIT 0`` directly. Only code 60 or 81 from that read permits first use. A success requires reading the comment again, since another run may just have created the ledger. Other request errors end the run with `request-failed`.
 
-Every successful direct read of the ledger rows requires a fresh check of the binding before using those rows. This includes a read after `CREATE TABLE IF NOT EXISTS` under the lock. A status or dry run uses the direct read of the rows to establish absence, without creating anything. A failed metadata request never means an empty ledger.
+Every successful direct read of the ledger rows requires a fresh check of the binding before using those rows. This includes a read after `CREATE TABLE IF NOT EXISTS` under the lock. A status, history or dry run uses the direct read of the rows to establish absence, without creating anything. A failed metadata request never means an empty ledger.
 
 The runner sets the comment and a constraint in the same creation statement. The constraint stops an older tool from inserting a row with a different current database. It cannot stop that tool from reading the wrong plan or taking a lock. Checked on ClickHouse 27.1.1.785 on 26 December 2026 with the [runner tests](../crates/housemartin/tests/integration/run/ledger_database.rs) and [command line tests](../crates/housemartin/tests/integration/command_line/server/user_database_password.rs).
 
@@ -868,7 +868,7 @@ When the write of `started` is unconfirmed, the runner does not send the stateme
 | `outcome-not-written` | The runner could not confirm the write of an outcome | version, name, section, position, query id, the statement's error if it failed, and the error of the write |
 | `lock-lost` | A run read its lock before a row or before the release, and the table `lock` was gone or its comment did not hold the five values that the run wrote | the ledger's database; `id`, `user`, `since`, `build` and `label` of the run's own lock; the same five of the lock that was found, or that none was found; and, when a statement was sent and has no outcome row, its version, name, section, position, query id and the statement's error if it failed |
 
-The error of a request is an error code, read as above, and a text. When no answer came, the text includes the client's message followed by each of its causes, joined with `": "`. The [kinds of a ledger, of a plan and of a resolve](#error-kinds) reach the caller unchanged, with two exceptions. An unlock gives an error of the ledger inside `unlock-not-recorded`. A prepared down whose plan is refused under the lock gives `down-changed`. A run of `resolve` can end with `ledger-changed`, `server-not-answering`, `request-failed`, `database-differs`, `ledger-not-bound`, `locked`, `lock-guarded`, `lock-not-identified`, `lock-not-released` or `lock-lost`. A run of `unlock` can end with `server-not-answering`, `request-failed`, `database-differs`, `ledger-not-bound`, `not-locked`, `lock-guarded`, `lock-not-identified`, `lock-differs`, `unlock-not-recorded`, `lock-not-released` or `lock-lost`. A [status](#status) is not a run, and [its kinds](#the-kinds-that-a-status-can-end-with) are listed with it. A [dry run](#a-dry-run) is not a run either, and [its kinds](#the-kinds-that-a-dry-run-can-end-with) are listed with it. `bad-ledger-database` and `ledger-not-identified` come before a run starts.
+The error of a request is an error code, read as above, and a text. When no answer came, the text includes the client's message followed by each of its causes, joined with `": "`. The [kinds of a ledger, of a plan and of a resolve](#error-kinds) reach the caller unchanged, with two exceptions. An unlock gives an error of the ledger inside `unlock-not-recorded`. A prepared down whose plan is refused under the lock gives `down-changed`. A run of `resolve` can end with `ledger-changed`, `server-not-answering`, `request-failed`, `database-differs`, `ledger-not-bound`, `locked`, `lock-guarded`, `lock-not-identified`, `lock-not-released` or `lock-lost`. A run of `unlock` can end with `server-not-answering`, `request-failed`, `database-differs`, `ledger-not-bound`, `not-locked`, `lock-guarded`, `lock-not-identified`, `lock-differs`, `unlock-not-recorded`, `lock-not-released` or `lock-lost`. A [status](#status) is not a run, and [its kinds](#the-kinds-that-a-status-can-end-with) are listed with it. A [history](#history) is not a run either, and it ends with the kinds of a status. A [dry run](#a-dry-run) is not a run either, and [its kinds](#the-kinds-that-a-dry-run-can-end-with) are listed with it. `bad-ledger-database` and `ledger-not-identified` come before a run starts.
 
 Apart from `bad-ledger-database`, the kinds of a run have no case in the conformance suite, because a case holds no server, and each implementation tests those against a real server. The rule behind `bad-ledger-database` has its cases with the settings, in `read/`, and the check of a name that a caller gives needs no server.
 
@@ -1087,6 +1087,18 @@ The revision assumes an append-only ledger and writers that respect the lock on 
 
 A status ends with `server-not-answering`, `request-failed`, `database-differs`, `ledger-not-bound`, or the kind of [a ledger](#the-checks-of-a-ledger) that the checks refuse. It never ends with a kind of a plan.
 
+## History
+
+A *history* is a look at every row of the ledger in the order of the sequence numbers ([record 0076](adr/0076-read-the-recorded-attempts.md)). It takes steps 1 to 6 of [a status](#the-steps-of-a-status): the current database, the lock, the guard, the identity of the ledger and its rows, then the check of the binding and of the rows, then the identity again for the revision. Its read in step 5 takes every column, sorted by `seq`, and it makes no plan and no listing. The query cache is off, as for every command.
+
+A history creates nothing, takes no lock, makes no plan and sends no statement of a migration, not even for the parse check. A target with no ledger gives no rows.
+
+A history returns the current database, the name of the ledger's database, the holder of the lock or that no lock was seen, whether the guard was held, [the revision](#the-ledger-revision) as in a status, and every row.
+
+It needs [the grants of a status](#what-a-status-needs-and-what-it-cannot-see) and `SELECT` on every column of `ledger`. With the eleven rule columns alone the read ends with `request-failed`, code 497 (checked on ClickHouse 27.1.1.785 on 30 December 2026 in the [history tests of the command line](../crates/housemartin/tests/integration/command_line/history.rs)). A history ends with [the kinds that a status can end with](#the-kinds-that-a-status-can-end-with).
+
+Each `started` row has the [query id](#sending-a-statement) of its statement, `<ledger database>-<seq>`, made from the sequence number of that row. The outcome of a start is missing unless the very next row is `finished`, `refused` or `unknown` at the same version, section and position. An `unknown` is an outcome. A start with no outcome says nothing about whether the statement took effect.
+
 ## A prepared down
 
 A caller who wants confirmation prepares a down ([record 0070](adr/0070-confirm-only-the-prepared-down.md)). Preparation follows [the steps of a dry run](#the-steps-of-a-dry-run), with one extra read after the server answers and before reading the ledger. It reads `currentDatabase()` and the `uuid` of the table named `ledger` in the ledger's database from [system.tables](https://clickhouse.com/docs/reference/system-tables/tables). Checked on ClickHouse 27.1.1.785 on 26 December 2026 with the [runner tests](../crates/housemartin/tests/integration/run/down.rs).
@@ -1142,6 +1154,7 @@ The *command line* is the commands that a person types, with their options, what
 | `new "<name>"` | yes | no | no |
 | `check` | yes | yes | no |
 | `status` | yes | yes | yes |
+| `history` | yes | yes | yes |
 | `up` | yes | yes | yes |
 | `down` | yes | yes | yes |
 | `resolve` | yes | yes | yes |
@@ -1211,6 +1224,37 @@ With `--json`, `status` prints one JSON object and a line end, and nothing else 
 | `up` | object with `outcome`: `apply` with `count`, `nothing-to-do`, or `refused` with `reason`, a reason |
 
 `up` compares the source with the ledger only. An `up` is still refused with `locked` while the lock is held, so a program must also read `lock` and `lock_guarded`. A status that cannot be read prints no object: it gives its error as [every error](#output-and-exit-status) does.
+
+### `history`
+
+`history` takes [a history](#history) of the target, prints it and changes nothing. It reads the source as every command does. The exit status is 0 whenever the history was read, also when it holds no row, when the lock or the guard is held and when the revision is not available. A history that cannot be read prints nothing on standard output: it gives its error as [every error](#output-and-exit-status) does.
+
+Neither the text nor the JSON shows the text of a statement, a stored down or a message, unless `--details` is given. **Treat the output with `--details` as sensitive**: a statement, a message of the server and what a cleared lock said can hold data. Both forms always show the name of each migration and the user, the build and the label of each row.
+
+The text is for people and is not part of the format. It holds, in this order: the address; the database, when one is named; the current database; the name of the ledger's database; its revision or `unavailable`; who holds the lock, or that no lock was seen; whether the guard is held; a caution; and one line for each row. Every value that is free text is quoted and its control characters are escaped, so that a row is always one line.
+
+With `--json`, `history` prints one JSON object and a line end, and nothing else on standard output. Its keys are part of the format. A reader must ignore a key that it does not know, so that a later version can add one. These keys are always there, and a value that is absent is `null`.
+
+| Key | Value |
+| --- | --- |
+| `server` | as in [the JSON of a status](#the-json) |
+| `current_database` | text: the current database, as the server named it |
+| `ledger_database`, `revision`, `lock`, `lock_guarded` | as in the JSON of a status |
+| `rows` | array with one object for each row, in ascending order of `seq`. It is empty when the ledger has no row or does not exist |
+
+Each row holds `seq`, `format` and `version` as numbers, and `at`, `kind`, `user`, `build` and `label` as texts. `version` is 0 on an `unlocked` row, and `at` is the server's time in UTC, as `YYYY-MM-DD HH:MM:SS.sss`. The other keys of a row depend on its kind, and a key that its kind does not use is absent. `position`, `elapsed_ms` and `error_code` are numbers, and `ran` and `missing_outcome` are `true` or `false`.
+
+| Kind | Other keys | Keys that `--details` adds |
+| --- | --- | --- |
+| `started` | `name`, `section`, `position`, `query_id`, `missing_outcome` | `text` |
+| `finished` | `name`, `section`, `position`, `elapsed_ms` | |
+| `refused`, `unknown` | `name`, `section`, `position`, `elapsed_ms`, `error_code` | `message` |
+| `resolved` | `name`, `section`, `position`, `ran` | |
+| `applied`, `adopted` | `name`, `checksum` | `down` |
+| `reverted` | `name` | |
+| `unlocked` | | `message` |
+
+`down` is the array of the statements of the stored down, in their order. It is empty when the migration is irreversible.
 
 ### `check`
 
@@ -1352,7 +1396,7 @@ A hint is for people and its text is not part of the format. A program reads the
 
 ### The error kinds of the command line
 
-A command ends with a kind of a source, of a folder that is read, of [a status](#the-kinds-that-a-status-can-end-with), of [a run](#the-error-kinds-of-a-run) (`up` and `down`), of [a dry run](#the-kinds-that-a-dry-run-can-end-with) (`up` and `down`), with one of the kinds that the part on `resolve` or the part on `unlock` names, or with one of these.
+A command ends with a kind of a source, of a folder that is read, of [a status](#the-kinds-that-a-status-can-end-with) or [a history](#history), of [a run](#the-error-kinds-of-a-run) (`up` and `down`), of [a dry run](#the-kinds-that-a-dry-run-can-end-with) (`up` and `down`), with one of the kinds that the part on `resolve` or the part on `unlock` names, or with one of these.
 
 | Kind | When | The error holds |
 | --- | --- | --- |

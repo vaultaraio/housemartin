@@ -4,6 +4,7 @@
 mod check;
 mod confirm;
 mod down;
+mod history;
 mod new;
 mod resolve;
 mod server;
@@ -41,6 +42,7 @@ impl CommandLine {
                 };
                 status::status(self, asked, out)
             }
+            SharedCommand::History(arguments) => history::history(self, arguments, source, out),
             SharedCommand::Up(arguments) => up::up(self, arguments, source, out),
             SharedCommand::Down(arguments) => down::down(self, arguments, source, out),
             SharedCommand::Resolve(arguments) => resolve::resolve(self, arguments, source, out),

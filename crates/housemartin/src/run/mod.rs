@@ -1,7 +1,9 @@
-//! The runner takes a lock before writing to the ledger. A status or a dry run only reads.
+//! The runner takes a lock before writing to the ledger. A status, a history or a dry run only
+//! reads.
 
 mod dry_run;
 mod error;
+mod history;
 mod ledger;
 mod lock;
 mod parse_check;
@@ -21,13 +23,14 @@ use ledger::LedgerWriter;
 
 pub use dry_run::PreparedDown;
 pub use error::{LockHolder, RunError, StatementWithNoOutcome};
+pub use history::{History, HistoryRow};
 pub use request_error::RequestError;
 pub use resolve::{InvalidLedgerRevision, LedgerRevision, Resolution};
 pub use status::Status;
 
 /// Carries out an `up` or a `down` on one target, records a person's `resolve`, clears a stale
-/// lock with `unlock` and looks at the target with `status`. A dry run shows what an `up` or a
-/// `down` would do.
+/// lock with `unlock` and looks at the target with `status` and `history`. A dry run shows what
+/// an `up` or a `down` would do.
 ///
 /// Each command asks the server for its current database and uses that name for every subsequent
 /// request. The first run records it on the ledger. A different name gives

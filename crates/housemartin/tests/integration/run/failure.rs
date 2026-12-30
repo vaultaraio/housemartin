@@ -12,12 +12,12 @@ use crate::target::{Target, macro_build};
 
 /// A statement that passes the parse check and fails when it runs, with code 60: it names a table
 /// that does not exist.
-pub(super) fn into_a_missing_table(target: &Target) -> String {
+pub(crate) fn into_a_missing_table(target: &Target) -> String {
     format!("INSERT INTO {}.missing SELECT 1", target.data)
 }
 
 /// The table that a failed statement names, as a person would create it.
-pub(super) async fn create_the_missing_table(target: &Target) {
+pub(crate) async fn create_the_missing_table(target: &Target) {
     target
         .execute(&format!(
             "CREATE TABLE {}.missing (x UInt64) ENGINE = MergeTree ORDER BY x",

@@ -47,7 +47,7 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 ## What the tool records
 
 **Ledger** — the table in the target where the tool records everything it did to the target: every attempt to apply or revert a migration, and each act on the target as a whole, such as clearing a lock. _Avoid_: bookkeeping table, history table, schema_migrations.
-**Ledger revision** — the ledger table's nonzero UUID and the last sequence number checked together in a status.
+**Ledger revision** — the ledger table's nonzero UUID and the last sequence number checked together in a status or a history.
 **Row** (of the ledger) — one event. A row is never changed and never deleted.
 **Kind** — what a row records: `started`, `finished`, `refused`, `unknown` or `resolved` for a statement, `applied`, `reverted` or `adopted` for a migration, and `unlocked` for the target.
 **Closing row** — the `applied` or `reverted` row that the runner writes after the last statement of a migration of a plan.
@@ -95,7 +95,7 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 **Core** — the part that holds the rules: reading the source, ordering, checksums, reading a ledger, planning, listing every migration and which statement a resolve may name. It does no input or output.
 **Splitter** — the part of the core that cuts the text of a migration into its up and its down, and each into statements. It refuses a text it cannot cut with certainty, and a text that holds a session statement.
 **Lexer** — the part of the splitter that reads the text one token at a time. A server has a lexer of its own, which the captures compare with it.
-**Runner** — the part that carries out a plan against a target, records a resolve, clears a stale lock, takes a status and makes a dry run. _Avoid_: executor, driver.
+**Runner** — the part that carries out a plan against a target, records a resolve, clears a stale lock, takes a status or a history and makes a dry run. _Avoid_: executor, driver.
 **Run** — one use of `up`, `down`, `resolve` or `unlock` on a target, from the check that the server answers to the release of the lock.
 **Parse check** — the step of a run, and of a dry run, in which the server parses every statement of the plan and runs none of them.
 **Dry run** — a look at what an `up` or a `down` would do on a target, which changes nothing: the plan that the command would carry out, after the parse check of every statement of it, or the error that would end the command before its first statement. Not a run: it takes no lock and does not look at the lock, so the command itself can still be refused with `locked`.
@@ -108,6 +108,7 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 **Stale** (of a lock) — said of a lock whose run is no longer alive. Nothing on the target shows it: a person finds it out.
 **Unlock** — clearing a stale lock by a person's word. Also the command that does it: it takes the lock over, writes one row `unlocked` and releases the lock.
 **Status** — a look at a target that changes nothing: the name of the ledger's database in use, its revision when available, the holder of the lock if there is one, whether the guard is held, the state of the ledger, the plan of an up of every pending migration, or the error that refuses that plan, and the listing. Also the command that takes it. Not a run: it takes no lock.
+**History** — a look at a target that changes nothing: every row of the ledger in sequence order, each with every column. Each `started` row also has its query id, and a mark when no outcome is directly after it. A history also holds the current database, the name of the ledger's database in use, its revision when available, the holder of the lock if there is one and whether the guard is held. Also the command that takes it. Not a run: it takes no lock.
 **Takeover** — the step of an unlock that replaces the lock that was named with the lock of the unlock's own run, in one statement.
 **Lost** (of a lock) — said of the lock of a run that is still alive, when the table `lock` is gone or its comment no longer holds the values that the run wrote.
 **Text without its data** (of a statement) — the statement up to and including its first word `VALUES` that follows a word `INSERT`. The parse check sends it when a server refuses the whole statement.

@@ -1,8 +1,8 @@
 //! Schema migrations for ClickHouse. This crate builds a source into a program with [`source!`] or
 //! reads one from a folder with [`read_folder`], carries out an `up` or a `down` on one server,
-//! records a person's resolve, clears a stale lock, reads the status of a target and makes a dry
-//! run of an `up` or of a `down`: it reads the files and talks to the server, and the rules for a
-//! source, a ledger, a plan and a resolve come from the core, which it re-exports.
+//! records a person's resolve, clears a stale lock, reads the status and the history of a target
+//! and makes a dry run of an `up` or of a `down`: it reads the files and talks to the server, and
+//! the rules for a source, a ledger, a plan and a resolve come from the core, which it re-exports.
 //!
 //! A whole program, with Tokio as its async runtime (the features `macros` and `rt-multi-thread`
 //! of `tokio`, checked with version 1.55.0 on 23 December 2026):
@@ -88,8 +88,8 @@ pub use clickhouse;
 pub use folder::{FolderError, read_folder};
 pub use housemartin_core::*;
 pub use run::{
-    InvalidLedgerRevision, LedgerRevision, LockHolder, PreparedDown, RequestError, Resolution,
-    RunError, Runner, StatementWithNoOutcome, Status,
+    History, HistoryRow, InvalidLedgerRevision, LedgerRevision, LockHolder, PreparedDown,
+    RequestError, Resolution, RunError, Runner, StatementWithNoOutcome, Status,
 };
 
 /// `housemartin::runner!(client, source)` makes a [`Runner`] whose build names the calling
@@ -180,6 +180,9 @@ macro_rules! source {
 /// - `check` says that the source is sound and how many migrations it holds. It needs no server.
 /// - `status` shows what is applied, what is pending and who holds the lock, as text or, with
 ///   `--json`, as one JSON object. It changes nothing.
+/// - `history` shows every row of the ledger in order, as text or, with `--json`, as one JSON
+///   object. Both leave out the statement text, the stored downs and the messages, and
+///   `--details` adds them. It changes nothing.
 /// - `up` applies the pending migrations, with `--to <version>` only up to that version.
 /// - `down <count>` reverts that many migrations, and `down --to <version>` every one above that
 ///   version. It prints its plan and asks before it reverts, and only the answer `yes` goes on.
