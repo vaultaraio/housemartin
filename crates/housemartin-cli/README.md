@@ -17,12 +17,16 @@ reverted 1 create_trades
 reverted 1 migration
 ```
 
-After a statement failed, the error is followed by a hint with the two commands that record what happened, one with `--ran` and one with `--not-run`. Check the target first. `resolve` takes the statement as `--migration <version>`, `--section <up|down>` and `--statement <position>`, and `--label <text>` puts a text of your own on the row of the ledger. It sends no statement of a migration. Here the second statement of a migration inserts into a table that does not exist (captured with ClickHouse 27.1.1.785 on 23 December 2026):
+**Do not repeat a count after an interrupted down.** Suppose versions 1, 2 and 3 are applied. If `down 2` reverts version 3 and stops before starting version 2, another `down 2` could also revert version 1. Check `status` with the same source and server options, make sure the run and its last query have stopped, and inspect the target and ledger for unconfirmed changes. If the original goal still holds, review `down --to 1 --dry-run`. Compare the preview with the original plan. Only version 2 should remain. If all closing rows were confirmed and only the lock release failed, check the lock. The down is complete.
+
+A failed parse check sends no migration statement for execution. If the server refuses the final parse request with a nonzero error code, the error is `statement-not-parsed`. Check the SQL and the database user's limits, including `max_query_size`. A failed request without a code, including a missing reply, gives `request-failed`. Neither failure calls for a manual revert or `resolve`, including when previewing a stored down.
+
+After a statement sent for execution fails, the error is followed by a hint with the two commands that record what happened, one with `--ran` and one with `--not-run`. Check the target first. `resolve` takes the statement as `--migration <version>`, `--section <up|down>` and `--statement <position>`, and `--label <text>` puts a text of your own on the row of the ledger. It sends no statement of a migration. Here the second statement of a migration inserts into a table that does not exist (server answer captured with ClickHouse 27.1.1.785 on 23 December 2026, shown with the current message).
 
 ```text
 $ housemartin up --url http://localhost:8123
-error (statement-failed): statement 2 of the up of migration 1 (`create_trades`) failed, with query id `housemartin-3`; the ledger records it as unknown, and no up or down runs until a person checks on the target whether the statement ran and records that with resolve, which takes version 1, section up and position 2; the server's answer: Code: 60. DB::Exception: Table market.quotes does not exist. Maybe you meant system.quotas?. (UNKNOWN_TABLE) (version 27.1.1.785 (official build))
-hint: check on the target whether the statement ran, then record it with one of these commands:
+error (statement-failed): statement 2 of the up of migration 1 (`create_trades`) has query id `housemartin-3`. The ledger records its outcome as unknown. Check `status` and inspect the target. Once the query has stopped, record what happened with `resolve` using version 1, section up and position 2. The request failed with Code: 60. DB::Exception: Table market.quotes does not exist. Maybe you meant system.quotas?. (UNKNOWN_TABLE) (version 27.1.1.785 (official build))
+hint: check status and inspect the target. Make sure no run is active and the statement has stopped. If it still needs a resolution, record what happened:
   housemartin resolve --migration 1 --section up --statement 2 --url http://localhost:8123 --ran
   housemartin resolve --migration 1 --section up --statement 2 --url http://localhost:8123 --not-run
 ```

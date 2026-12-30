@@ -1,6 +1,5 @@
-//! Why a run, a status or a dry run ended before its end, or why a runner refused a name. Each
-//! message says what happened and then what to do next, and ends with the server's text where there
-//! is one, because that text can be many lines long.
+//! Errors explain what stopped the runner and what to check next.
+//! The server's answer comes last because it can span many lines.
 
 use housemartin_core::{LedgerError, PlanError, ResolveError, Section};
 
@@ -26,10 +25,10 @@ pub struct LockHolder {
 /// The text of a message is for people and may change. [`RunError::kind`] is the error's stable
 /// name in the format.
 ///
-/// Some fields are in a `Box`: each holder of a lock, the `answer` of
-/// [`RunError::OutcomeNotWritten`], the `error` of [`RunError::UnlockNotRecorded`] and the
-/// `statement` of [`RunError::LockLost`]. A pattern cannot go into a `Box` (checked with Rust
-/// 1.99.1 on 23 December 2026), so bind the field and then read what it holds.
+/// A `Box` holds each lock holder, the `answer` of [`RunError::OutcomeNotWritten`], the `error`
+/// of [`RunError::UnlockNotRecorded`] or [`RunError::DownInterrupted`] and the `statement` of
+/// [`RunError::LockLost`]. Bind the box first, then match its contents (checked with Rust
+/// 1.99.1 on 23 December 2026).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum RunError {
@@ -53,7 +52,7 @@ pub enum RunError {
     },
     /// A request that a run, a status or a dry run sends for itself failed.
     #[error(
-        "could not {purpose}; the command ended there and sent no statement after it, so correct the cause and run the command again: {error}"
+        "could not {purpose}. Check `status` and the target before proceeding. The request failed with {error}"
     )]
     RequestFailed {
         /// What the request was for. It completes the words "could not".
@@ -117,7 +116,7 @@ pub enum RunError {
     /// An unlock cleared the lock that was named, and then a step of it failed.
     #[error(
         "the lock that was named is cleared ({}), but the unlock then failed, and the ledger may hold no row `unlocked` for it; do not unlock it again, because a second unlock would not find that lock, and that lock no longer stops an `up` or a `down`; the failure: {}",
-        four_values(.holder), failure_text(.error)
+        four_values(.holder), .error
     )]
     UnlockNotRecorded {
         /// The ledger's database.
@@ -127,9 +126,9 @@ pub enum RunError {
         /// The failure of the step.
         error: Box<RunError>,
     },
-    /// The run did its work and then could not release the lock.
+    /// The run did its work and could not confirm release of the lock.
     #[error(
-        "the run did its work, but its lock in the ledger's database `{database}` ({}) could not be released; make sure that no run is alive, then clear it with `unlock`, which takes these four values; the server's answer: {error}",
+        "the run finished its work but could not confirm release of the lock in `{database}` ({}). Check `status`. If this lock remains, make sure that no run is alive before clearing it with `unlock`, which takes these four values. The request failed with {error}",
         four_values(.holder)
     )]
     LockNotReleased {
@@ -151,6 +150,28 @@ pub enum RunError {
         "the target or the plan for the down changed after the preview. This run reverted nothing. Check the target and preview the down again before confirming it"
     )]
     DownChanged,
+    /// The down failed after the runner accepted its plan under the lock.
+    /// The original error keeps its kind even when only the lock release failed.
+    #[error(
+        "planned down to version {version_to_keep}, confirmed reverted versions {reverted:?} ({} of {planned}). {}\n{error}",
+        .reverted.len(), if .reverted.len() == *.planned {
+            "The planned down is complete. Check `status` and inspect the lock."
+        } else {
+            "Repeating a count can revert more migrations. Check `status` and inspect the target for unconfirmed changes first."
+        }
+    )]
+    DownInterrupted {
+        /// This is the highest applied version the plan would keep, or zero if none would remain.
+        version_to_keep: u64,
+        /// This lists only versions whose closing rows this run confirmed, in order.
+        /// A write may have succeeded even if its answer was lost.
+        reverted: Vec<u64>,
+        /// The original plan called for this many reversions.
+        planned: usize,
+        /// Match this error to inspect the original failure.
+        #[source]
+        error: Box<RunError>,
+    },
     /// A down cannot be prepared because the ledger's table has no visible, nonzero UUID.
     #[error(
         "cannot identify the ledger in database `{database}` for confirmation. Check that the ledger has a nonzero UUID visible in system.tables and preview the down again"
@@ -162,10 +183,10 @@ pub enum RunError {
     /// The statement cannot be resolved.
     #[error(transparent)]
     Resolve(#[from] ResolveError),
-    /// A statement of the plan did not pass the parse check, so nothing was sent.
+    /// The server refused the final parse request. The runner sent no statement for execution.
     #[error(
-        "statement {position} of the {} of migration {version} (`{name}`) did not pass the parse check; nothing was sent and no row was written, so correct the statement in its file and run the command again{}; the server's answer: {answer}{}",
-        .section.name(), stored_down_advice(*.section, *.version, *.position),
+        "statement {position} of the {} of migration {version} (`{name}`) failed the parse check, so no migration statement was sent for execution and no ledger row was written. Check the SQL and the database user's limits, including `max_query_size`. The server answered {answer}{}",
+        .section.name(),
         second_answer(.answer_without_data.as_ref())
     )]
     StatementNotParsed {
@@ -184,7 +205,7 @@ pub enum RunError {
     },
     /// A statement was sent and failed. The ledger records it as unknown.
     #[error(
-        "statement {position} of the {} of migration {version} (`{name}`) failed, with query id `{query_id}`; the ledger records it as unknown, and no up or down runs until a person checks on the target whether the statement ran and records that with resolve, which takes version {version}, section {} and position {position}; the server's answer: {answer}",
+        "statement {position} of the {} of migration {version} (`{name}`) has query id `{query_id}`. The ledger records its outcome as unknown. Check `status` and inspect the target. Once the query has stopped, record what happened with `resolve` using version {version}, section {} and position {position}. The request failed with {answer}",
         .section.name(), .section.name()
     )]
     StatementFailed {
@@ -196,14 +217,14 @@ pub enum RunError {
         section: Section,
         /// The place of the statement in its section.
         position: u32,
-        /// The query id under which the server ran the statement.
+        /// The runner assigned this query id to this attempt.
         query_id: String,
         /// What the request gave.
         answer: RequestError,
     },
-    /// A statement was sent, and the row of its outcome could not be written.
+    /// A statement was sent, and the runner could not confirm the write of its outcome.
     #[error(
-        "statement {position} of the {} of migration {version} (`{name}`) was sent with query id `{query_id}`, and the ledger shows it as started; no up or down runs until a person checks on the target whether it ran and records that with resolve, which takes version {version}, section {} and position {position}; {}",
+        "statement {position} of the {} of migration {version} (`{name}`) was sent with query id `{query_id}`. The runner could not confirm the outcome row. Check `status`, make sure the query has stopped and inspect the target. If the statement still needs a resolution, use `resolve` with version {version}, section {} and position {position}. {}",
         .section.name(), .section.name(), unrecorded_outcome(.answer.as_deref(), .error)
     )]
     OutcomeNotWritten {
@@ -215,12 +236,12 @@ pub enum RunError {
         section: Section,
         /// The place of the statement in its section.
         position: u32,
-        /// The query id under which the server ran the statement.
+        /// The runner assigned this query id to this attempt.
         query_id: String,
         /// What the statement gave when it failed. `None` when the server answered it with no
         /// error.
         answer: Option<Box<RequestError>>,
-        /// Why the row could not be written.
+        /// This error prevented the runner from confirming the outcome row.
         error: RequestError,
     },
     /// The lock of the run was cleared or replaced while the run was alive, so the run stopped.
@@ -253,7 +274,7 @@ pub struct StatementWithNoOutcome {
     pub section: Section,
     /// The place of the statement in its section.
     pub position: u32,
-    /// The query id under which the server ran the statement.
+    /// The runner assigned this query id to this attempt.
     pub query_id: String,
     /// What the statement gave when it failed. `None` when the server answered it with no error.
     pub answer: Option<RequestError>,
@@ -287,6 +308,7 @@ impl RunError {
             Self::Ledger(error) => error.kind(),
             Self::Plan(error) => error.kind(),
             Self::DownChanged => "down-changed",
+            Self::DownInterrupted { error, .. } => error.kind(),
             Self::LedgerNotIdentified { .. } => "ledger-not-identified",
             Self::Resolve(error) => error.kind(),
             Self::StatementNotParsed { .. } => "statement-not-parsed",
@@ -319,27 +341,6 @@ fn four_values(holder: &LockHolder) -> String {
     format!("user `{user}`, since {since} UTC, build `{build}`, label `{label}`")
 }
 
-/// A failure inside another message. A failed request is told without its own advice to run the
-/// command again, which would be wrong there.
-fn failure_text(failure: &RunError) -> String {
-    match failure {
-        RunError::RequestFailed { purpose, error } => format!("could not {purpose}: {error}"),
-        other => other.to_string(),
-    }
-}
-
-/// Only a down can be a stored one, and the error does not know whether an `up` or a `down`
-/// checked it, so for every down the message gives the way out for a stored one too.
-fn stored_down_advice(section: Section, version: u64, position: u32) -> String {
-    match section {
-        Section::Up => String::new(),
-        Section::Down => format!(
-            ", or, if it is a statement of a stored down, which cannot be corrected, revert it by hand and record it with resolve as ran, which takes version {version}, section {} and position {position}",
-            section.name()
-        ),
-    }
-}
-
 fn second_answer(answer: Option<&RequestError>) -> String {
     answer.map_or_else(String::new, |answer| {
         format!("\nits answer for the statement without its data: {answer}")
@@ -349,10 +350,10 @@ fn second_answer(answer: Option<&RequestError>) -> String {
 fn unrecorded_outcome(answer: Option<&RequestError>, error: &RequestError) -> String {
     match answer {
         None => format!(
-            "the server answered it with no error, but that could not be written to the ledger: {error}"
+            "The server answered it with no error. The attempt to record that failed with {error}"
         ),
         Some(answer) => format!(
-            "the server answered it with an error, and that could not be written to the ledger; the server's answer to the statement: {answer}\nwhy the row was not written: {error}"
+            "The statement request failed with {answer}\nThe attempt to record that failed with {error}"
         ),
     }
 }
@@ -383,9 +384,9 @@ fn left_to_resolve(statement: Option<&StatementWithNoOutcome>) -> String {
     let section = section.name();
     let answer = answer.as_ref().map_or_else(
         || String::from("the server answered it with no error"),
-        |answer| format!("the server's answer to the statement: {answer}"),
+        |answer| format!("the statement request failed with {answer}"),
     );
     format!(
-        "statement {position} of the {section} of migration {version} (`{name}`) was sent with query id `{query_id}`, and the ledger shows it as started; no up or down runs until a person checks on the target whether it ran and records that with resolve, which takes version {version}, section {section} and position {position}; {answer}"
+        "statement {position} of the {section} of migration {version} (`{name}`) was sent with query id `{query_id}`. This run left it as started. Check `status`, make sure the query has stopped and inspect the target. If it still needs a resolution, record what happened with `resolve`, which takes version {version}, section {section} and position {position}. For this attempt, {answer}"
     )
 }

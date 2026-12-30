@@ -253,7 +253,17 @@ async fn a_dry_run_of_a_down_ends_with_the_stored_statement_that_the_server_cann
         .await
         .expect_err("the server cannot parse the stored down");
 
-    assert_eq!(dry, down);
+    let RunError::DownInterrupted {
+        version_to_keep: 0,
+        reverted,
+        planned: 1,
+        error,
+    } = down
+    else {
+        panic!("expected an interrupted down, got {down}");
+    };
+    assert!(reverted.is_empty());
+    assert_eq!(dry, *error);
 }
 
 #[tokio::test]

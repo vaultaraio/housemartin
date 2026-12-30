@@ -38,6 +38,85 @@ fn dry_run_plan(target: &Target, migrations: &[(u64, &str)]) -> String {
 
 #[tokio::test]
 #[ignore = "needs a ClickHouse server"]
+async fn an_interrupted_count_advises_a_preview_to_the_original_version() {
+    let target = Target::new().await;
+    let (data, ledger) = (&target.data, &target.ledger);
+    let folder = folder_with("interrupted down", ledger, &[]);
+    let source = "../../conformance/plan/up-some-applied/source";
+    for entry in std::fs::read_dir(source).expect("the three migrations") {
+        let entry = entry.expect("a migration file");
+        std::fs::copy(entry.path(), folder.path.join(entry.file_name()))
+            .expect("a copy for this ledger");
+    }
+    let typed = |command: &str, options: &[&str]| {
+        let server = ["--database", data, "--user", "default"];
+        typed_with_folder(&folder, command, &[&server[..], options].concat())
+    };
+    let up = run_apart(tool(), &typed("up", &[])).await;
+    assert_eq!(up.status, ExitCode::SUCCESS, "{}", up.err);
+    let table = format!("{ledger}.ledger");
+    target
+        .execute(&format!(
+            "ALTER TABLE {table} ADD CONSTRAINT interrupted CHECK seq != 13"
+        ))
+        .await;
+
+    let failed = run_apart(tool(), &typed("down", &["2", "--yes"])).await;
+
+    assert_eq!(failed.status, ExitCode::FAILURE);
+    let options = format!(
+        "{} --user default --database {data}",
+        source_and_url(&folder)
+    );
+    for part in [
+        "error (request-failed)",
+        "Code: 469.",
+        "confirmed reverted versions [3] (1 of 2)",
+        &format!("housemartin status{options}"),
+        &format!("housemartin down --to 1 --dry-run{options}"),
+    ] {
+        assert!(failed.err.contains(part), "{}", failed.err);
+    }
+    for unsafe_command in ["run the command again", "down 2", "--yes", "resolve"] {
+        assert!(!failed.err.contains(unsafe_command), "{}", failed.err);
+    }
+    let rows = target.rows().await;
+    assert_eq!(rows.len(), 12);
+    assert_eq!((rows[11].version, rows[11].kind.as_str()), (3, "reverted"));
+    let status = run_apart(tool(), &typed("status", &[])).await;
+    assert_eq!(status.status, ExitCode::SUCCESS);
+    assert!(status.out.contains("lock: none"));
+    assert!(status.out.contains("1  create_trades  applied"));
+    assert!(target.has_table(data, "trades").await);
+
+    target
+        .execute(&format!("ALTER TABLE {table} DROP CONSTRAINT interrupted"))
+        .await;
+    let preview = run_apart(tool(), &typed("down", &["--to", "1", "--dry-run"])).await;
+    assert_eq!(preview.status, ExitCode::SUCCESS, "{}", preview.err);
+    assert!(preview.out.contains("would revert 2 add_note"));
+    assert!(
+        preview
+            .out
+            .contains("would revert 1 migration; nothing was changed")
+    );
+    assert!(!preview.out.contains("DROP TABLE"));
+    assert_eq!(target.rows().await, rows);
+
+    let finished = run_apart(tool(), &typed("down", &["--to", "1", "--yes"])).await;
+    assert_eq!(finished.status, ExitCode::SUCCESS, "{}", finished.err);
+    assert!(target.has_table(data, "trades").await);
+    let state = target.state().await;
+    let applied: Vec<_> = state
+        .migrations()
+        .iter()
+        .filter_map(|(version, migration)| migration.applied().map(|_| version.get()))
+        .collect();
+    assert_eq!(applied, [1]);
+}
+
+#[tokio::test]
+#[ignore = "needs a ClickHouse server"]
 async fn down_with_a_count_and_yes_reverts_that_many_asks_nothing_and_records_its_label() {
     let target = Target::new().await;
     let data = &target.data;

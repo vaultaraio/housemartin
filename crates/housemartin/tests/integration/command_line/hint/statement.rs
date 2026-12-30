@@ -20,14 +20,6 @@ use crate::target::{DatabaseUser, Target};
 /// The password of the database users of these tests, on a throwaway server.
 const PASSWORD: &str = "a-hint-password";
 
-/// The hint for a statement of a stored down that the server cannot parse.
-fn stored_down_hint(program: &str, version: u64, position: u32, options: &str) -> String {
-    format!(
-        "hint: a statement of a stored down cannot be corrected, so revert it by hand on the target, then record that it ran:\n\
-         \x20 {program} resolve --migration {version} --section down --statement {position}{options} --ran\n"
-    )
-}
-
 /// One migration whose second statement passes the parse check and fails when it runs.
 fn second_statement_fails(target: &Target) -> [(&'static str, String); 1] {
     let data = &target.data;
@@ -100,8 +92,7 @@ async fn a_failed_statement_gives_the_two_resolve_commands_and_the_second_one_re
 
 #[tokio::test]
 #[ignore = "needs a ClickHouse server"]
-async fn only_a_stored_down_that_the_server_cannot_parse_gives_the_command_that_records_it_as_ran()
-{
+async fn neither_a_file_nor_a_stored_down_that_fails_the_parse_check_needs_a_resolution() {
     let target = Target::new().await;
     let url = server_url();
     // The down of a file, which an up checks before anything is stored.
@@ -140,10 +131,112 @@ async fn only_a_stored_down_that_the_server_cannot_parse_gives_the_command_that_
     let arguments = ["down", "1", "--url", &url];
     let ran = run_apart(program_of(target.source(&[])), &arguments).await;
 
-    let hint = stored_down_hint("housemartin", 1, 2, &url_option());
-    let err = format!("error (statement-not-parsed): {error}\n{hint}");
+    let err = format!("error (statement-not-parsed): {error}\n");
     ran_as(&ran, ExitCode::FAILURE, "", &err);
     assert_eq!(target.rows().await.len(), 1);
+}
+
+#[tokio::test]
+#[ignore = "needs a ClickHouse server"]
+async fn a_size_limit_on_a_stored_down_does_not_suggest_resolving_it() {
+    let target = Target::new().await;
+    let data = &target.data;
+    let text = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../conformance/plan/up-some-applied/source/0001_create_trades.sql"
+    ));
+    let down = format!("DROP TABLE /*{}*/ trades", "0".repeat(4096));
+    let source = target.source(&[(
+        "0001_create_trades.sql",
+        text.replace("DROP TABLE trades", &down),
+    )]);
+    housemartin::runner!(target.client.clone().with_database(data), source)
+        .up(UpCommand::All)
+        .await
+        .expect("the server accepts the whole down");
+    let rows = target.rows().await;
+    assert_eq!(rows.len(), 3);
+    let reader = DatabaseUser::new(&target).await;
+    for database in [data, &target.ledger] {
+        target
+            .execute(&format!("GRANT SELECT ON {database}.* TO {}", reader.name))
+            .await;
+    }
+    target
+        .execute(&format!(
+            "ALTER USER {} SETTINGS max_query_size = 1024",
+            reader.name
+        ))
+        .await;
+    let url = server_url();
+    let mut arguments = vec!["down", "1", "--dry-run", "--url", &url, "--database", data];
+    let preview = run_apart(program_of(target.source(&[])), &arguments).await;
+    assert_eq!(preview.status, ExitCode::SUCCESS, "{}", preview.err);
+    assert!(preview.out.contains(&down));
+
+    arguments.extend(["--user", &reader.name]);
+    let refused = run_apart(program_of(target.source(&[])), &arguments).await;
+    assert_eq!(refused.status, ExitCode::FAILURE);
+    assert_eq!(refused.out, "");
+    for part in [
+        "statement-not-parsed",
+        "Code: 62.",
+        "Max query size exceeded",
+        "max_query_size",
+    ] {
+        assert!(refused.err.contains(part), "{}", refused.err);
+    }
+    for advice in [
+        "resolve",
+        "--ran",
+        "by hand",
+        "correct the statement in its file",
+    ] {
+        assert!(!refused.err.contains(advice), "{}", refused.err);
+    }
+    assert_eq!(target.rows().await, rows);
+    assert!(target.has_table(data, "trades").await);
+    assert!(!target.has_lock().await);
+}
+
+#[tokio::test]
+#[ignore = "needs a ClickHouse server"]
+async fn an_interrupted_down_preserves_both_resolution_choices() {
+    let target = Target::new().await;
+    let data = &target.data;
+    target
+        .up(&[
+            (
+                "0001_first.sql",
+                format!("SELECT 1;\n-- housemartin:down\nSELECT 2; DROP TABLE {data}.missing;"),
+            ),
+            (
+                "0002_second.sql",
+                String::from("SELECT 1;\n-- housemartin:down\nSELECT 2;"),
+            ),
+        ])
+        .await;
+    let url = server_url();
+    let arguments = ["down", "2", "--yes", "--url", &url];
+    let failed = run_apart(program_of(target.source(&[])), &arguments).await;
+    assert_eq!(failed.status, ExitCode::FAILURE);
+    let hint = resolve_hint("housemartin", (1, "down", 2), &url_option());
+    for part in [
+        "error (statement-failed)",
+        "confirmed reverted versions [2] (1 of 2)",
+        &format!("{}-12", target.ledger),
+        "Code: 60.",
+        "unknown",
+        "no run",
+        &hint,
+    ] {
+        assert!(failed.err.contains(part), "{}", failed.err);
+    }
+    assert!(!failed.err.contains("--dry-run"));
+    assert_eq!(
+        target.kinds().await.last().map(String::as_str),
+        Some("unknown")
+    );
 }
 
 /// A target on which the second statement of the first migration waits for a person, and a

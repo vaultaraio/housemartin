@@ -298,3 +298,136 @@ async fn a_down_sends_the_stored_down_and_records_every_row() {
     assert_eq!(applied, [true, false]);
     assert!(!target.has_lock().await);
 }
+
+async fn runner_with_refused_row(target: &Target, seq: usize) -> Runner {
+    let settings = format!(
+        "numbering = \"timestamp\"\nledger_database = \"{}\"\n",
+        target.ledger
+    );
+    let migration = || String::from("SELECT 1;\n-- housemartin:down\nSELECT 2;\n");
+    target
+        .up(&[
+            ("housemartin.toml", settings),
+            ("0010_first.sql", migration()),
+            ("0020_second.sql", migration()),
+            ("0040_third.sql", migration()),
+            ("0060_fourth.sql", migration()),
+        ])
+        .await;
+    // Version 60 stays in the ledger as pending. No file is needed to revert the others.
+    let runner = housemartin::runner!(target.client.clone(), target.source(&[]));
+    runner
+        .down(LAST)
+        .await
+        .unwrap_or_else(|error| panic!("cannot revert the highest version: {error}"));
+    target
+        .execute(&format!(
+            "ALTER TABLE {}.ledger ADD CONSTRAINT interrupted CHECK seq != {seq}",
+            target.ledger
+        ))
+        .await;
+    runner
+}
+
+#[tokio::test]
+#[ignore = "needs a ClickHouse server"]
+async fn a_down_reports_only_confirmed_reversions_and_the_version_to_keep() {
+    let two = DownCommand::Count(NonZeroU64::new(2).expect("a positive count"));
+    let all = DownCommand::To(0);
+    for (seq, command, keep, confirmed) in [
+        (16, two, 10, vec![]),
+        (19, two, 10, vec![40]),
+        (20, two, 10, vec![40]),
+        (21, two, 10, vec![40]),
+        (22, all, 0, vec![40, 20]),
+    ] {
+        let target = Target::new().await;
+        let runner = runner_with_refused_row(&target, seq).await;
+        let error = runner
+            .down(command)
+            .await
+            .expect_err("the ledger refuses a row");
+        let message = error.to_string();
+        for part in [
+            &format!("down to version {keep}"),
+            &format!("confirmed reverted versions {confirmed:?}"),
+            "status",
+            "target",
+        ] {
+            assert!(message.contains(part), "{message} lacks {part}");
+        }
+        assert!(!message.contains("run the command again"), "{message}");
+        let RunError::DownInterrupted {
+            version_to_keep,
+            reverted,
+            planned,
+            error: cause,
+        } = &error
+        else {
+            panic!("expected an interrupted down, got {error}");
+        };
+        assert_eq!(*version_to_keep, keep);
+        assert_eq!(reverted, &confirmed);
+        assert_eq!(*planned, if command == two { 2 } else { 3 });
+        assert_eq!(
+            std::error::Error::source(&error)
+                .expect("the original failure stays available")
+                .to_string(),
+            cause.to_string()
+        );
+        assert_eq!(error.kind(), cause.kind());
+        let request = match (seq, cause.as_ref()) {
+            (
+                20,
+                RunError::OutcomeNotWritten {
+                    version: 20,
+                    section: Section::Down,
+                    position: 1,
+                    query_id,
+                    answer: None,
+                    error,
+                    ..
+                },
+            ) => {
+                assert_eq!(query_id, &format!("{}-19", target.ledger));
+                assert!(
+                    message.contains("could not confirm the outcome row")
+                        && message.contains("query has stopped")
+                        && message.contains("still needs a resolution"),
+                    "{message}"
+                );
+                assert!(
+                    !message.contains("the ledger shows it as started"),
+                    "{message}"
+                );
+                error
+            }
+            (
+                21,
+                RunError::RequestFailed {
+                    purpose: "write the closing row of a migration",
+                    error,
+                },
+            )
+            | (
+                16 | 19 | 22,
+                RunError::RequestFailed {
+                    purpose: "write that a statement is started",
+                    error,
+                },
+            ) => error,
+            _ => panic!("wrong cause at sequence {seq}: {error}"),
+        };
+        assert_eq!(request.error_code, 469);
+        assert!(message.ends_with(&request.message));
+        let rows = target.rows().await;
+        assert_eq!(rows.len(), seq - 1);
+        let closed: Vec<_> = rows[15..]
+            .iter()
+            .filter(|row| row.kind == "reverted")
+            .map(|row| row.version)
+            .collect();
+        assert_eq!(closed, confirmed);
+        assert!(!target.has_lock().await);
+    }
+}

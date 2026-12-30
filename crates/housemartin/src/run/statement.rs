@@ -1,9 +1,9 @@
-//! Carries out a plan: each statement between its two rows, and the closing row of each migration.
+//! A migration is complete only after the runner writes its closing row.
 
 use std::time::Instant;
 
 use clickhouse::Client;
-use housemartin_core::{ClosingRow, Plan, PlannedMigration, PlannedStatement, RowKind, Section};
+use housemartin_core::{ClosingRow, PlannedMigration, PlannedStatement, RowKind, Section};
 
 use super::error::{RunError, StatementWithNoOutcome};
 use super::ledger::{LedgerWriter, NewRow, row_not_written};
@@ -12,16 +12,13 @@ use super::request_error::RequestError;
 
 pub(super) async fn carry_out(
     writer: &mut LedgerWriter<'_>,
-    plan: &Plan,
+    migration: &PlannedMigration,
     section: Section,
 ) -> Result<(), RunError> {
-    for migration in plan.migrations() {
-        for statement in migration.statements() {
-            carry_out_statement(writer, migration, section, statement).await?;
-        }
-        close(writer, migration).await?;
+    for statement in migration.statements() {
+        carry_out_statement(writer, migration, section, statement).await?;
     }
-    Ok(())
+    close(writer, migration).await
 }
 
 /// Writes the `started` row, sends the statement once and writes its outcome. A statement is never

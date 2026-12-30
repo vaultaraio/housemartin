@@ -34,7 +34,7 @@ pub(super) fn resolve_hint(
         "  {program} resolve --migration {version} --section {section} --statement {position}{options}"
     );
     format!(
-        "hint: check on the target whether the statement ran, then record it with one of these commands:\n\
+        "hint: check status and inspect the target. Make sure no run is active and the statement has stopped. If it still needs a resolution, record what happened:\n\
          {command} --ran\n\
          {command} --not-run\n"
     )
@@ -43,7 +43,7 @@ pub(super) fn resolve_hint(
 /// The hint that gives the command which clears the lock that was taken at `since`.
 pub(super) fn unlock_hint(program: &str, since: &str, options: &str) -> String {
     format!(
-        "hint: make sure first that no run is alive, then clear the lock:\n\
+        "hint: check status and make sure no run is alive. Only clear the lock if it still matches:\n\
          \x20 {program} unlock --since {}{options}\n",
         as_written(since)
     )

@@ -672,11 +672,13 @@ A run of `up` or of `down` takes these steps in this order ([record 0043](adr/00
 6. Carry out the plan, one migration after another. For each statement, write its `started` row, [send it](#sending-a-statement) and write [its outcome](#the-outcome-of-a-statement). After the last statement of a migration, write its closing row.
 7. Release the lock.
 
-The run ends at the first step that fails, and that failure is the error of the run. A run that took the lock releases it in every case that it lives through, also after an error, when the lock is still its own. Before each row that it writes and before the release, a run reads [its lock](#the-lock), and it stops when the lock is no longer its own. When the release fails too, the error is still the first one, the lock stays, and the next run reports `locked`. A run that does not live to step 7, because its process ends or the caller drops it, leaves the lock, and may leave a statement with a `started` row and no outcome.
+The run ends at the first step that fails, and that failure is the error of the run. A run that took the lock attempts to release it even after an error, provided the lock is still its own. Before each row that it writes and before the release, a run reads [its lock](#the-lock), and it stops when the lock is no longer its own. If release also fails, the first error stands. A failed release request may still have removed the lock. Check `status` before considering an `unlock`. A run that does not live to step 7, because its process ends or the caller drops it, leaves the lock, and may leave a statement with a `started` row and no outcome.
 
-A run with an empty plan takes steps 1 to 4 and 7, and succeeds.
+A down that fails after step 4 reports the original error kind and details, the number of migrations planned, the versions whose `reverted` rows this run confirmed in order, and the original stopping version ([record 0072](adr/0072-recovery-after-an-interrupted-down.md)). The stopping version is the highest applied version the plan would keep in the ledger read at step 3, or 0 when none would remain. Unconfirmed writes may still have reached the ledger. When only step 7 fails, every planned reversion is confirmed.
 
-No request that changes anything is sent twice, and no row is written twice. There is no retry anywhere. The read of the lock is sent many times and changes nothing.
+A run with an empty plan takes steps 1 to 4 and 7.
+
+The runner does not retry a write or a migration statement within a run. The read of the lock is sent many times and changes nothing.
 
 ### The database binding
 
@@ -797,9 +799,11 @@ Every row that a run writes holds `seq`, `kind`, `format`, `build` and `label`. 
 
 Before the first statement is sent, the server parses every statement of the plan and runs none of them ([record 0047](adr/0047-the-server-parses-every-statement-of-the-plan-before-a-run.md), [record 0051](adr/0051-the-runner-never-changes-the-query-size-limit.md)). The runner goes through the migrations in the order of the plan. For each one it checks the statements to send, in their order, and then, for an `up`, every statement of the down that its `applied` row will store.
 
-The request is `EXPLAIN AST`, one space, and the text of the statement, whole. An answer with no error passes. When the request fails and the statement has a [text without its data](#data-after-values), the runner sends `EXPLAIN AST`, one space and that text, and the statement passes if the server accepts it. The whole text goes first, because the cut can break a statement that only uses `VALUES` as a name: a server accepts `EXPLAIN AST GRANT INSERT ON values TO default` and refuses it when it is cut after `values`. A server accepts `EXPLAIN AST INSERT INTO t VALUES` and `EXPLAIN AST INSERT INTO t (id, s) VALUES`, and writes nothing.
+The request is `EXPLAIN AST`, one space, and the text of the statement, whole. An answer with no error passes. When the server refuses the whole text with a nonzero [error code](#the-outcome-of-a-statement) and the statement has a [text without its data](#data-after-values), the runner sends `EXPLAIN AST`, one space and that text, and the statement passes if the server accepts it. The whole text goes first, because the cut can break a statement that only uses `VALUES` as a name: a server accepts `EXPLAIN AST GRANT INSERT ON values TO default` and refuses it when it is cut after `values`. A server accepts `EXPLAIN AST INSERT INTO t VALUES` and `EXPLAIN AST INSERT INTO t (id, s) VALUES`, and writes nothing.
 
-Any failure of the request counts, a lost connection included. When the check fails, the run ends with `statement-not-parsed`, nothing has been sent and no row has been written. The error holds the server's answer to the whole text, and its answer to the cut text when there was a second request. A statement of a file is then corrected in its file, and the command is run again. A statement of a stored down, which a `down` checks, cannot be corrected ([record 0037](adr/0037-a-migration-that-stopped-partway.md)): a person reverts it by hand and [resolves it](#which-statement-can-be-resolved) as ran, by rule (b).
+If the final parse request receives a refusal with a nonzero error code, the run ends with `statement-not-parsed`. The error holds both answers when the check made two requests. A failure without an error code, including a lost connection or a missing response body, ends the check immediately with `request-failed`. Its text identifies the statement and includes the first refusal if the second request failed. Neither failure sends any migration statement for execution or writes a ledger row. The same holds for a dry run.
+
+The server can refuse valid SQL because of the database user's limits. A stored down accepted by one user was refused with code 62 under `max_query_size=1024` ([preview test](../crates/housemartin/tests/integration/command_line/hint/statement.rs), ClickHouse 27.1.1.785, 29 December 2026). Check the SQL, limits and connection. A failed parse check alone gives no reason to change the target or record a resolution.
 
 The runner sends `max_query_size` with no request, so the limit on the length of a statement is the server's own, 262144 bytes by default. Settings that the caller's client already holds go with every request of the run.
 
@@ -815,7 +819,7 @@ Each statement is sent in a request of its own, byte for byte as the plan holds 
 
 The server lists the first one in `system.processes` under the name `http_wait_end_of_query`.
 
-The request also carries the query id `<ledger database>-<seq>`, where `<seq>` is the sequence number of the `started` row of the statement, so that a person can find the statement on the server ([record 0048](adr/0048-the-runner-sets-no-time-limit-and-gives-each-statement-a-query-id.md)). The runner sets no time limit of its own and asks for no progress headers.
+The request also carries the query id `<ledger database>-<seq>`, where `<seq>` is the sequence number of the `started` row of the statement, so that a person can find the statement on the server ([record 0048](adr/0048-the-runner-sets-no-time-limit-and-gives-each-statement-a-query-id.md)). A later attempt gets a new `started` row and a different id. The id lets a person check the original query but cannot prevent a second attempt while it runs ([record 0072](adr/0072-recovery-after-an-interrupted-down.md)). The runner sets no time limit of its own and asks for no progress headers.
 
 ### The outcome of a statement
 
@@ -831,7 +835,7 @@ The `message` of an error from the server is its text, without the line feed at 
 
 This version never writes `refused`, because [the refused list has no entry](adr/0046-the-refused-list-starts-empty.md). After an `unknown` row the run ends, no closing row is written, and the next `up` or `down` is refused with `statement-waiting-for-a-person` until a person [resolves](#resolve) the statement.
 
-When the `started` row cannot be written, the statement is not sent. When the outcome row cannot be written, the run ends with `outcome-not-written`, whose error holds what the server answered to the statement, and the ledger shows the statement as started. When [the lock](#the-lock) is no longer the run's own at that point, the run ends with `lock-lost`, whose error holds the same about the statement, and the ledger shows it as started too.
+When the write of `started` is unconfirmed, the runner does not send the statement. When it cannot confirm the outcome row, it ends with `outcome-not-written` and reports what the statement request returned. Either row might have been written before the connection failed. Check the ledger and inspect the target. When [the lock](#the-lock) is no longer the run's own before the outcome write, the run ends with `lock-lost`, reports the statement and its answer, and leaves the `started` row without an outcome.
 
 ### The error kinds of a run
 
@@ -841,20 +845,20 @@ When the `started` row cannot be written, the statement is not sent. When the ou
 | `server-not-answering` | The first request failed, with or without an answer | the request's error |
 | `database-differs` | The current database differs from the name on the ledger | the ledger's database, the current database and the expected name |
 | `ledger-not-bound` | The ledger exists but its binding is missing, hidden or unrecognized | the ledger's database and the current database |
-| `request-failed` | A request that the runner sends for itself failed: one on the ledger's database, the ledger or the lock | what the request was for, and its error |
+| `request-failed` | A request on the ledger's database, ledger or lock failed, or a parse request failed without an error code | what the request was for, and its error |
 | `locked` | The table of the lock exists | the ledger's database, and `user`, `since`, `build` and `label` of the lock |
 | `ledger-not-identified` | A down has migrations to revert but preparation found no visible, nonzero UUID for the ledger | the ledger's database |
 | `down-changed` | A prepared down finds a different current database, ledger table, last sequence number or plan, including a plan now refused | no details |
-| `lock-not-released` | The run succeeded, and then the lock could not be released | the ledger's database, `user`, `since`, `build` and `label` of the run's own lock, and the request's error |
+| `lock-not-released` | The run finished its work but could not confirm release of the lock | the ledger's database, `user`, `since`, `build` and `label` of the run's own lock, and the request's error |
 | `not-locked` | An unlock found no table of a lock that its user can see | the ledger's database |
 | `lock-differs` | The lock is not the one that an unlock named | the ledger's database, and `user`, `since`, `build` and `label` of the lock |
 | `unlock-not-recorded` | A step of an unlock failed after the takeover | the ledger's database, `user`, `since`, `build` and `label` of the cleared lock, and the error of the step |
-| `statement-not-parsed` | A statement failed the parse check | version, name, section, position, and the answers |
+| `statement-not-parsed` | The server refused the parse check with an error code | version, name, section, position, and the answers |
 | `statement-failed` | A statement was sent and failed | version, name, section, position, query id, and the request's error |
-| `outcome-not-written` | The row of an outcome could not be written | version, name, section, position, query id, the statement's error if it failed, and the error of the write |
+| `outcome-not-written` | The runner could not confirm the write of an outcome | version, name, section, position, query id, the statement's error if it failed, and the error of the write |
 | `lock-lost` | A run read its lock before a row or before the release, and the table `lock` was gone or its comment did not hold the four values that the run wrote | the ledger's database; `user`, `since`, `build` and `label` of the run's own lock; the same four of the lock that was found, or that none was found; and, when a statement was sent and has no outcome row, its version, name, section, position, query id and the statement's error if it failed |
 
-The error of a request is an error code, read as above, and a text. When no answer came, the text is the client's message followed by each of its causes, joined with `": "`. The [kinds of a ledger, of a plan and of a resolve](#error-kinds) reach the caller unchanged, with two exceptions. An unlock gives an error of the ledger inside `unlock-not-recorded`. A prepared down whose plan is refused under the lock gives `down-changed`. A run of `resolve` can end with `server-not-answering`, `request-failed`, `database-differs`, `ledger-not-bound`, `locked`, `lock-not-released` or `lock-lost`. A run of `unlock` can end with `server-not-answering`, `request-failed`, `database-differs`, `ledger-not-bound`, `not-locked`, `lock-differs`, `unlock-not-recorded`, `lock-not-released` or `lock-lost`. A [status](#status) is not a run, and [its kinds](#the-kinds-that-a-status-can-end-with) are listed with it. A [dry run](#a-dry-run) is not a run either, and [its kinds](#the-kinds-that-a-dry-run-can-end-with) are listed with it. `bad-ledger-database` and `ledger-not-identified` come before a run starts.
+The error of a request is an error code, read as above, and a text. When no answer came, the text includes the client's message followed by each of its causes, joined with `": "`. The [kinds of a ledger, of a plan and of a resolve](#error-kinds) reach the caller unchanged, with two exceptions. An unlock gives an error of the ledger inside `unlock-not-recorded`. A prepared down whose plan is refused under the lock gives `down-changed`. A run of `resolve` can end with `server-not-answering`, `request-failed`, `database-differs`, `ledger-not-bound`, `locked`, `lock-not-released` or `lock-lost`. A run of `unlock` can end with `server-not-answering`, `request-failed`, `database-differs`, `ledger-not-bound`, `not-locked`, `lock-differs`, `unlock-not-recorded`, `lock-not-released` or `lock-lost`. A [status](#status) is not a run, and [its kinds](#the-kinds-that-a-status-can-end-with) are listed with it. A [dry run](#a-dry-run) is not a run either, and [its kinds](#the-kinds-that-a-dry-run-can-end-with) are listed with it. `bad-ledger-database` and `ledger-not-identified` come before a run starts.
 
 Apart from `bad-ledger-database`, the kinds of a run have no case in the conformance suite, because a case holds no server, and each implementation tests those against a real server. The rule behind `bad-ledger-database` has its cases with the settings, in `read/`, and the check of a name that a caller gives needs no server.
 
@@ -883,7 +887,7 @@ A resolve is not refused because a statement waits for a person or because a mig
 
 The rule checks nothing else. Rule (a) does not ask whether the migration is applied or pending and does not look at the state of the statement. A row from before the attempt does not count. Rule (b) is the only way this tool writes a `resolved` row with no `started` row before it.
 
-The error holds the three values as they were given. The errors `statement-waiting-for-a-person`, `statement-failed` and `outcome-not-written`, and `lock-lost` when it holds a statement, each give the version, the section and the position of their statement, which are the three values that a resolve takes. `statement-not-parsed` gives them too. For a statement of an up, its message says one way out, to correct the statement in its file: nothing was sent, so there is nothing to resolve. For a statement of a down, its message says both ways out, because the error does not know which command ran. An `up` checks the down that a file holds, and that statement is corrected there. A `down` checks the stored down of an applied migration: rule (b) holds, and a person who reverted the statement by hand resolves it as ran.
+The error holds the three values as they were given. The errors `statement-waiting-for-a-person`, `statement-failed` and `outcome-not-written`, and `lock-lost` when it holds a statement, each give the version, the section and the position of their statement, which are the three values that a resolve takes. `statement-not-parsed` identifies the statement too, but a parse check creates no attempt. Rule (b) remains available to record work already done independently of the check.
 
 ### The steps of a resolve
 
@@ -922,7 +926,7 @@ The next `up` or `down` reads the row as the latest one of its statement ([the s
 
 ## Unlock
 
-A run that does not live to release the lock, because its process ends or the caller drops it, leaves the lock, and every later run is refused with `locked`. An *unlock* clears such a lock on a person's word and records that it did ([record 0016](adr/0016-the-lock-is-a-table.md), [record 0040](adr/0040-the-ledger-also-records-what-was-done-to-the-target.md)).
+A run that dies or is dropped can leave its lock. While the lock remains, later runs are refused with `locked`. An *unlock* clears such a lock on a person's word and records that it did ([record 0016](adr/0016-the-lock-is-a-table.md), [record 0040](adr/0040-the-ledger-also-records-what-was-done-to-the-target.md)).
 
 **A person makes sure first that no run is alive.** An unlock cannot check it, so a program never runs one by itself after `locked`. When the run of the lock is alive after all, it ends with `lock-lost` at its next read of [the lock](#the-lock) ([record 0068](adr/0068-a-run-stops-when-its-lock-is-no-longer-its-own.md)), and a statement that it had sent goes on on the server. That does not make it safe to clear the lock of a live run: between its last read and the write that follows it nothing holds the lock, so the two runs can still write to the ledger at once. Both may then write the same sequence number, and the next reader refuses the ledger with `duplicate-sequence-number` ([record 0038](adr/0038-the-rows-of-the-ledger-are-numbered-in-sequence.md)).
 
@@ -989,9 +993,9 @@ Every other column holds the default of its type. The server fills in `at` and `
 
 A failure in steps 1 to 4 changes nothing. A failure of the takeover is `request-failed`, and the known limit above says what it can leave.
 
-A failure in steps 6 to 8 ends the unlock with `unlock-not-recorded`, which holds that failure. The run releases its own lock, when that lock is still its own. When the read of the lock before the row finds another lock or none, the failure that the error holds is `lock-lost`, and nothing is dropped. The lock that was named is gone, and the row may be missing. A second unlock would not find that lock, and it no longer stops an `up` or a `down`. When the release fails too, the error is still the first one, the lock of the unlock stays, and the next run reports `locked` with its four values.
+A failure in steps 6 to 8 ends the unlock with `unlock-not-recorded`, which holds that failure. The run tries to release its own lock if it still holds it. When the read of the lock before the row finds another lock or none, the failure that the error holds is `lock-lost`, and nothing is dropped. The lock that was named is gone, and the row may be missing. A second unlock would not find that lock, and it no longer stops an `up` or a `down`. If release also fails, the first error stands. A lost answer can hide a successful release. Check `status` to see whether the lock remains.
 
-When the row is written and only the release fails, the error is `lock-not-released`. When the row is written and the read of the lock before the release finds another lock or none, the error is `lock-lost`.
+When the row is written but the runner cannot confirm the release, the error is `lock-not-released`. When the row is written and the read of the lock before the release finds another lock or none, the error is `lock-lost`.
 
 ### After an unlock
 
@@ -1095,7 +1099,7 @@ A dry run does not look at the lock. A lock that is held does not refuse it, and
 
 The plan that the command would carry out, as [what a plan holds](#what-a-plan-holds) says, and no text. A plan with no migration means that the command has nothing to do.
 
-A dry run is a look, and it can be out of date. The command takes the lock, reads the ledger again and makes the plan and the parse check again. While a run is alive, the ledger can hold a `started` row with no outcome, and a dry run then ends with `statement-waiting-for-a-person` while that statement is running. A dry run shows no holder of the lock. So before a [resolve](#resolve), a person looks with a status for a holder of the lock, makes sure that no run is alive, and checks the target. [What a status cannot see](#what-a-status-needs-and-what-it-cannot-see) says more.
+A dry run is a look, and it can be out of date. The command takes the lock, reads the ledger again and makes the plan and the parse check again. While a run is alive, the ledger can hold a `started` row with no outcome, and a dry run then ends with `statement-waiting-for-a-person` while that statement is running. A dry run shows no holder of the lock. So before a [resolve](#resolve), a person looks with a status for a holder of the lock, makes sure that no run is alive and the query has stopped, and checks the target. [What a status cannot see](#what-a-status-needs-and-what-it-cannot-see) says more.
 
 A plan from a dry run does not promise that the command succeeds. A statement that passes [the parse check](#the-parse-check) can still fail when it runs, for example one that names a table that does not exist. And a dry run does not check that the database user has the rights that the command needs, for [the ledger and the lock](#the-ledgers-database-and-table) or for the statements of the migrations. So the command can still end with `request-failed` or with `statement-failed`.
 
@@ -1105,7 +1109,7 @@ The database user needs `SELECT` on the table `ledger` of the ledger's database,
 
 ### The kinds that a dry run can end with
 
-A dry run ends with one of [the kinds of a status](#the-kinds-that-a-status-can-end-with), the kind of [a plan that is refused](#the-refusals-of-a-plan), or `statement-not-parsed`. Each holds what it holds for [a run](#the-error-kinds-of-a-run). It never ends with `locked`, `lock-not-released`, `statement-failed`, `outcome-not-written` or `lock-lost`, because it takes no lock and sends no statement of a migration. Like the kinds of a run, a dry run has no case in the conformance suite, because a case holds no server. The plan that it returns has its cases in `plan/`.
+A dry run ends with one of [the kinds of a status](#the-kinds-that-a-status-can-end-with), the kind of [a plan that is refused](#the-refusals-of-a-plan), or `statement-not-parsed`. A parse request that fails without a server error code gives `request-failed`, as it does in a run. Each holds what it holds for [a run](#the-error-kinds-of-a-run). It never ends with `locked`, `lock-not-released`, `statement-failed`, `outcome-not-written` or `lock-lost`, because it takes no lock and sends no statement of a migration. Like the kinds of a run, a dry run has no case in the conformance suite, because a case holds no server. The plan that it returns has its cases in `plan/`.
 
 ## The command line
 
@@ -1241,7 +1245,7 @@ When the file is written and its path cannot be printed, `new` ends with `output
 
 `down` takes exactly one of the count and `--to`. With neither or with both it is wrong usage. Both take [the options that name the server](#the-options-that-name-the-server).
 
-The text is for people and is not part of the format; the options, the exit statuses and the kinds are. It starts with the address, and the database when one is named. A run lists each migration that it applied or reverted, then, for an `up` of a target that is ahead of the source, the versions that have no file, then how many there were or that there was nothing to do. A dry run lists each migration with the text of every statement that would be sent, then says how many there are, or that there is nothing to do, and that nothing was changed. A prepared down prints the same plan. It leaves out the words that nothing was changed when there are migrations to revert. When an `up` or its dry run fails, standard output stays empty and only the error is printed, with its [hint](#the-hint) if it has one. A `down` that fails after it printed its plan leaves the plan there. Neither lists the migrations that a run applied or reverted before it failed: a `status` shows what the target holds.
+The text is for people and is not part of the format; the options, the exit statuses and the kinds are. It starts with the address, and the database when one is named. A run lists each migration that it applied or reverted, then, for an `up` of a target that is ahead of the source, the versions that have no file, then how many there were or that there was nothing to do. A dry run lists each migration with the text of every statement that would be sent, then says how many there are, or that there is nothing to do, and that nothing was changed. A prepared down prints the same plan. It leaves out the words that nothing was changed when there are migrations to revert. When an `up` or its dry run fails, standard output stays empty and only the error is printed, with its [hint](#the-hint) if it has one. A `down` that fails after it printed its plan leaves the plan there. After a down accepts its plan under the lock, its error on standard error includes the [confirmed reversions and stopping version](#a-run). An `up` that fails gives no list of applied migrations.
 
 Without `--dry-run`, `down` [prepares the down](#a-prepared-down) and prints its plan. If there is nothing to revert, it ends there. Otherwise it asks a question that names the address and what will be done. The question goes to standard error, and the answer is one line of standard input. Only the answer `yes`, in lowercase and with nothing around it, lets it go on, and any other answer ends it with `not-confirmed`. `--yes` goes on with no question. Without `--yes`, when standard input is not a terminal, it is refused with `confirmation-needed` and no question is asked. So the plan can stand on standard output of a `down` that ends with status 1. Every target counts as protected until the mark of a disposable target exists ([record 0014](adr/0014-protected-unless-marked-disposable.md)); a target that is marked disposable will then skip the question.
 
@@ -1311,12 +1315,12 @@ After the line of some errors, a command writes a *hint* to standard error: a li
 | Error | The hint gives |
 | --- | --- |
 | `statement-failed`, `outcome-not-written`, `statement-waiting-for-a-person` | `resolve` for that statement, once with `--ran` and once with `--not-run` |
-| `statement-not-parsed` from `down` or its dry run, for a statement of a down | `resolve` with `--ran`, after the person has reverted the statement by hand |
+| `request-failed` after `down` accepted its plan under the lock | `status` and a fresh `down --to N --dry-run` using the original stopping version, to review only after inspecting the target |
 | `locked`, `lock-differs`, `lock-not-released` | `unlock --since` with the time of the lock |
 | `folder-not-read` | `new`, to make the folder and its first migration |
 | `lock-lost` that holds a statement | `resolve` for that statement, once with `--ran` and once with `--not-run` |
 
-No other error has one. `lock-lost` with no statement has none, because it leaves no statement of this run to resolve, and a lock that is there is not one that this run may clear. `unlock-not-recorded` has none, because its lock is already cleared, and `statement-not-parsed` from an `up` or its dry run has none, because the statement is in a file, which the message says to correct.
+No other error has one. `lock-lost` with no statement has none, because it leaves no statement of this run to resolve, and a lock that is there is not one that this run may clear. `unlock-not-recorded` has none because its lock is already cleared. `statement-not-parsed` never has a hint. A failure of a parse request or a preview never creates a statement to resolve. A preview can still see a statement waiting from a different run. Before resolving, check `status`, make sure the run and query have stopped, and verify the outcome on the target.
 
 A command in a hint starts with the file name of the program that was started. It repeats `--source`, `--url`, `--user`, `--database` and `--ask-password` as they were typed, and the command `new` repeats `--source` alone. A `--source` that names the default folder is not repeated. A value that a POSIX shell would split or change is in single quotes. An address is repeated only after the command accepted it, by the rules of [the options that name the server](#the-options-that-name-the-server). A hint never holds the password that was typed at the terminal, or anything that came from a variable.
 

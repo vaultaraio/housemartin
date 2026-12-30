@@ -85,7 +85,11 @@ To see what an `up` or a `down` would send before anything changes, call `dry_ru
 
 When a person will confirm a down, call `let prepared = runner.prepare_down(command).await?`, show the migrations and statements in `prepared.plan()`, and call `prepared.execute().await?` only after confirmation. The runner holds no lock while the person decides. Under the lock it checks the current database, the ledger table and its last sequence number, and the full plan. If any changed, `down-changed` means this run reverted nothing. Prepare the down again and ask for fresh confirmation. A direct `runner.down(command)` runs without confirmation.
 
-A statement that fails stops every later `up` and `down` on its target. A person checks the target and then says with `Runner::resolve` whether the statement ran.
+After a down accepts its plan under the lock, `Runner::down` and `PreparedDown::execute` report a failure as `RunError::DownInterrupted`. Match its boxed `error` for the original cause. `kind()` still gives that cause’s kind. `reverted` lists the versions whose closing rows this run confirmed, `planned` counts the original migrations, and `version_to_keep` is the highest applied version the plan would leave, or 0 for none. A lost reply can hide a successful write or lock release. Check `Runner::status` and inspect the target. If every planned reversion was confirmed, the down is complete. Check the lock. If work remains, review a fresh plan with `DownCommand::To(version_to_keep)` against the original plan before confirming it.
+
+A failed parse check sends no migration statement for execution. If the server refuses the final parse request with a nonzero error code, the error is `statement-not-parsed`. Check the SQL and the database user's limits, including `max_query_size`. A failed request without a code, including a missing reply, gives `request-failed`. Neither failure calls for a manual revert or `resolve`, including when previewing a stored down.
+
+After a statement sent for execution fails, check `Runner::status`. An unconfirmed outcome row may have reached the ledger. Make sure the run and its query have stopped and inspect the target. If the outcome is still unknown, use `Runner::resolve` to record whether the statement ran.
 
 A run that died can leave its lock, and every later run is then refused. A person makes sure that no run is alive and then clears the lock with `Runner::unlock`, which takes the four values that the error `locked` gives and records in the ledger that it cleared the lock.
 
@@ -152,12 +156,12 @@ applied 1 create_trades
 applied 1 migration
 ```
 
-When a statement fails, the error is followed by a hint with the commands that record what happened, in the standalone tool and in a program with a built-in source. Here the second statement of a migration inserts into a table that does not exist (captured with ClickHouse 27.1.1.785 on 23 December 2026):
+When a statement sent for execution fails, the error is followed by a hint with the commands that record what happened, in the standalone tool and in a program with a built-in source. Here the second statement of a migration inserts into a table that does not exist (server answer captured with ClickHouse 27.1.1.785 on 23 December 2026, shown with the current message).
 
 ```text
 $ housemartin up --url http://localhost:8123
-error (statement-failed): statement 2 of the up of migration 1 (`create_trades`) failed, with query id `housemartin-3`; the ledger records it as unknown, and no up or down runs until a person checks on the target whether the statement ran and records that with resolve, which takes version 1, section up and position 2; the server's answer: Code: 60. DB::Exception: Table market.quotes does not exist. Maybe you meant system.quotas?. (UNKNOWN_TABLE) (version 27.1.1.785 (official build))
-hint: check on the target whether the statement ran, then record it with one of these commands:
+error (statement-failed): statement 2 of the up of migration 1 (`create_trades`) has query id `housemartin-3`. The ledger records its outcome as unknown. Check `status` and inspect the target. Once the query has stopped, record what happened with `resolve` using version 1, section up and position 2. The request failed with Code: 60. DB::Exception: Table market.quotes does not exist. Maybe you meant system.quotas?. (UNKNOWN_TABLE) (version 27.1.1.785 (official build))
+hint: check status and inspect the target. Make sure no run is active and the statement has stopped. If it still needs a resolution, record what happened:
   housemartin resolve --migration 1 --section up --statement 2 --url http://localhost:8123 --ran
   housemartin resolve --migration 1 --section up --statement 2 --url http://localhost:8123 --not-run
 ```

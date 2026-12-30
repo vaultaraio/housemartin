@@ -9,8 +9,9 @@ pub struct RequestError {
     /// The server's error code, read from the start of its text. It is 0 when the text does not
     /// start with `Code: N.`, which is also the case when no answer came.
     pub error_code: u32,
-    /// The server's error text. When no answer came it is the client's error, followed by each of
-    /// its causes, joined with `": "`.
+    /// This includes the server's text or the client's error and its causes, joined with `": "`.
+    /// A parse failure without an error code also names the statement and includes any earlier
+    /// refusal of the whole text.
     pub message: String,
 }
 

@@ -1,6 +1,4 @@
-//! What a runner does on a target. A run of an `up`, of a `down`, of a `resolve` or of an
-//! `unlock` takes its steps from the check that the server answers to the release of the lock. A
-//! `status` only reads, and so does a dry run of an `up` or of a `down`.
+//! The runner takes a lock before writing to the ledger. A status or a dry run only reads.
 
 mod dry_run;
 mod error;
@@ -175,9 +173,8 @@ impl Runner {
     /// the lock is no longer its own, because it was cleared or replaced while the run was alive,
     /// the run stops and ends with [`RunError::LockLost`].
     ///
-    /// Dropping the future, as a timeout or a `select` can, ends the run as a crash does: the
-    /// lock stays, a statement may be left as started, and the next run says how to clear the
-    /// lock.
+    /// Dropping the future, as a timeout or a `select` can, may leave a lock or a statement
+    /// marked as started. Check [`Runner::status`] and inspect the target before proceeding.
     ///
     /// # Errors
     ///
@@ -191,18 +188,20 @@ impl Runner {
     /// it carried out. The source is used for its settings only. For a down that needs
     /// confirmation, use [`Runner::prepare_down`] instead.
     ///
-    /// The run reads its lock before each row that it writes and before it releases the lock. When
-    /// the lock is no longer its own, because it was cleared or replaced while the run was alive,
-    /// the run stops and ends with [`RunError::LockLost`].
+    /// The run checks its lock before each write and before releasing it. If the lock was
+    /// cleared or replaced, the run stops with [`RunError::LockLost`] as the cause.
     ///
-    /// Dropping the future, as a timeout or a `select` can, ends the run as a crash does: the
-    /// lock stays, a statement may be left as started, and the next run says how to clear the
-    /// lock.
+    /// Dropping the future, as a timeout or a `select` can, may leave a lock or a statement
+    /// marked as started. Check [`Runner::status`] and inspect the target before proceeding.
     ///
     /// # Errors
     ///
-    /// The first thing that ended the run. [`RunError::kind`] names it, and its message says what
-    /// to do next.
+    /// Once the runner accepts the plan under the lock, a failure gives [`RunError::DownInterrupted`].
+    /// Match its `error` for the original cause and use [`RunError::kind`] for that cause's kind.
+    ///
+    /// Check [`Runner::status`] and inspect the target and lock. If all planned reversions were
+    /// confirmed, the down is complete. If work remains, review a fresh plan with
+    /// `DownCommand::To(version_to_keep)` because repeating a count can revert more migrations.
     pub async fn down(&self, command: DownCommand) -> Result<Plan, RunError> {
         self.run(Command::Down(command), None).await
     }
@@ -215,21 +214,19 @@ impl Runner {
     ///
     /// A statement that waits is not the only one that can be resolved. So can a finished
     /// statement of a migration that stopped partway, when a person undid it by hand and resolves
-    /// it as not run. So can a statement of the stored down of an applied migration, also before
-    /// a `down` has sent it: when the server will not run it, a person reverts it by hand and
-    /// resolves it as ran.
+    /// it as not run. A resolution can also record work already done on a stored down, even
+    /// before a `down` has sent it. A failed parse check alone calls for no resolution.
     ///
-    /// It only records the resolution and sends no statement of a migration, so check the target
-    /// first.
+    /// This only records the resolution. Check the target first and make sure that no run or
+    /// query for the statement is still active.
     /// The source is used for its settings only.
     ///
     /// The run reads its lock before it writes the row and before it releases the lock. When the
     /// lock is no longer its own, because it was cleared or replaced while the run was alive, the
     /// run stops and ends with [`RunError::LockLost`].
     ///
-    /// Dropping the future, as a timeout or a `select` can, ends the run as a crash does: the
-    /// lock stays, the row may or may not be written, and the next run says how to clear the
-    /// lock.
+    /// Dropping the future, as a timeout or a `select` can, may leave the lock in place.
+    /// The row may already have been written. Check [`Runner::status`] before proceeding.
     ///
     /// ```no_run
     /// use housemartin::{Resolution, RunError, Runner, StatementToResolve, UpCommand};
@@ -298,8 +295,8 @@ impl Runner {
     ///
     /// Until the lock is taken over, a failure changes nothing. After that the named lock is gone.
     /// A failure is then [`RunError::UnlockNotRecorded`] when the row may be missing, and
-    /// [`RunError::LockNotReleased`] when the row is written and only the release of the unlock's
-    /// own lock failed.
+    /// [`RunError::LockNotReleased`] when the row is written but the runner could not confirm
+    /// the release of its own lock. Check [`Runner::status`] to see whether the lock remains.
     ///
     /// Dropping the future, as a timeout or a `select` can, ends the run as a crash does: a lock
     /// may stay, the named one or the one of this run, the row may or may not be written, and the
@@ -389,6 +386,8 @@ impl Runner {
         command: Command,
         prepared: Option<&PreparedDown<'_>>,
     ) -> Result<Plan, RunError> {
+        let mut down = None;
+        let mut reverted = Vec::new();
         self.under_lock(prepared, async |run| {
             let (mut writer, state) = LedgerWriter::open(run).await?;
             let plan = command.plan(&self.source, &state);
@@ -396,11 +395,35 @@ impl Runner {
                 prepared.check(&writer, plan.as_ref().ok()).await?;
             }
             let plan = plan?;
+            if let Command::Down(_) = command {
+                let planned = plan.migrations().len();
+                let mut applied = state
+                    .migrations()
+                    .iter()
+                    .rev()
+                    .filter(|(_, migration)| migration.applied().is_some());
+                let version_to_keep = applied.nth(planned).map_or(0, |(version, _)| version.get());
+                down = Some((version_to_keep, planned));
+            }
             parse_check::check(&run.target.client, &plan, command.section()).await?;
-            statement::carry_out(&mut writer, &plan, command.section()).await?;
+            for migration in plan.migrations() {
+                statement::carry_out(&mut writer, migration, command.section()).await?;
+                if down.is_some() {
+                    reverted.push(migration.version().get());
+                }
+            }
             Ok(plan)
         })
         .await
+        .map_err(|error| match down {
+            Some((version_to_keep, planned)) => RunError::DownInterrupted {
+                version_to_keep,
+                reverted,
+                planned,
+                error: Box::new(error),
+            },
+            None => error,
+        })
     }
 }
 

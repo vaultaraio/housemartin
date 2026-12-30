@@ -1,7 +1,7 @@
 //! The lock against a real server: a run that finds it changes nothing, and a run that took it
 //! releases it or says that it could not.
 
-use housemartin::{RunError, UpCommand};
+use housemartin::{DownCommand, RunError, UpCommand};
 
 use crate::target::{DatabaseUser, LOCK_BY_HAND, Target, holder_by_hand, macro_build};
 
@@ -113,7 +113,8 @@ async fn a_lock_that_cannot_be_taken_for_another_reason_gives_the_servers_answer
     let message = error.to_string();
     assert!(
         message.starts_with("could not take the lock")
-            && message.contains("run the command again")
+            && !message.contains("run the command again")
+            && message.contains("status")
             && message.ends_with(&request.message),
         "{message}"
     );
@@ -185,4 +186,63 @@ async fn a_lock_that_cannot_be_released_fails_the_run() {
         ["started", "finished", "applied", "unlocked"]
     );
     assert!(!target.has_lock().await);
+}
+
+#[tokio::test]
+#[ignore = "needs a ClickHouse server"]
+async fn a_down_that_cannot_release_its_lock_reports_every_reversion() {
+    let target = Target::new().await;
+    let migration = || String::from("SELECT 1;\n-- housemartin:down\nSELECT 2;\n");
+    target
+        .up(&[
+            ("0001_first.sql", migration()),
+            ("0002_second.sql", migration()),
+        ])
+        .await;
+    let user = DatabaseUser::of_a_run(&target).await;
+    let runner = housemartin::runner!(
+        target.client.clone().with_user(&user.name),
+        target.source(&[])
+    );
+
+    let error = runner
+        .down(DownCommand::To(0))
+        .await
+        .expect_err("the user cannot drop the lock");
+
+    assert_eq!(error.kind(), "lock-not-released");
+    let message = error.to_string();
+    assert!(
+        message.contains("confirmed reverted versions [2, 1] (2 of 2)"),
+        "{message}"
+    );
+    assert!(
+        message.contains("down is complete") && message.contains("status"),
+        "{message}"
+    );
+    assert!(!message.contains("--dry-run") && !message.contains("run the command again"));
+    let RunError::DownInterrupted {
+        version_to_keep: 0,
+        error,
+        ..
+    } = error
+    else {
+        panic!("expected the completed down, got {message}");
+    };
+    let RunError::LockNotReleased {
+        holder,
+        error: request,
+        ..
+    } = *error
+    else {
+        panic!("expected a failed release, got {message}");
+    };
+    assert_eq!(request.error_code, 497);
+    assert_eq!(target.lock_holder().await, *holder);
+    assert_eq!(
+        &target.kinds().await[6..],
+        [
+            "started", "finished", "reverted", "started", "finished", "reverted"
+        ]
+    );
 }
