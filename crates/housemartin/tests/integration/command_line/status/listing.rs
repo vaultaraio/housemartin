@@ -6,7 +6,9 @@ use std::ffi::OsString;
 use super::shown::{Shown, ShownLock, ShownServer, ShownUp, assert_shows, migration, server};
 use super::{irreversible, timestamp_source, two_files, up};
 use crate::command_line::hint::{indented, source_and_url, unlock_hint};
-use crate::command_line::{folder_with, program_of, server_url, tool, typed_with_folder};
+use crate::command_line::{
+    folder_with, program_of, run_apart, server_url, tool, typed_with_folder,
+};
 use crate::target::{LOCK_BY_HAND, Target};
 
 #[tokio::test]
@@ -29,6 +31,7 @@ async fn a_target_with_no_ledger_lists_every_migration_as_pending() {
     let expected = Shown {
         server: server(),
         ledger_database: ledger.clone(),
+        lock_guarded: false,
         lock: None,
         migrations: vec![
             migration(1, "first", Some("0001_first.sql"), "pending"),
@@ -79,6 +82,7 @@ async fn applied_and_pending_migrations_are_listed_with_their_states() {
             database: Some(data.clone()),
         },
         ledger_database: ledger.clone(),
+        lock_guarded: false,
         lock: None,
         migrations: vec![
             migration(9, "first", Some("9_first.sql"), "applied"),
@@ -92,7 +96,7 @@ async fn applied_and_pending_migrations_are_listed_with_their_states() {
 
 #[tokio::test]
 #[ignore = "needs a ClickHouse server"]
-async fn a_lock_that_is_held_is_shown_with_its_four_values() {
+async fn a_lock_that_is_held_is_shown_with_its_id_and_other_values() {
     let target = Target::new().await;
     let ledger = &target.ledger;
     target.up(&two_files()).await;
@@ -107,7 +111,7 @@ async fn a_lock_that_is_held_is_shown_with_its_four_values() {
         "server: {url}\n\
          ledger database: {ledger}\n\
          lock: held by user `someone` since 2026-01-02 03:04:05.006 UTC, build `another 1.0`, \
-         label `by hand`; `up`, `down` and `resolve` are refused while it is held\n\
+         label `by hand`, lock ID `384ca1404d5246e9a18782f086a65b34`; `up`, `down` and `resolve` are refused while it is held\n\
          {hint}\
          migrations:\n\
          \x20 1  first   applied\n\
@@ -117,7 +121,9 @@ async fn a_lock_that_is_held_is_shown_with_its_four_values() {
     let expected = Shown {
         server: server(),
         ledger_database: ledger.clone(),
+        lock_guarded: false,
         lock: Some(ShownLock {
+            id: "384ca1404d5246e9a18782f086a65b34".into(),
             user: "someone".into(),
             since: "2026-01-02 03:04:05.006".into(),
             build: "another 1.0".into(),
@@ -137,4 +143,54 @@ async fn a_lock_that_is_held_is_shown_with_its_four_values() {
         &expected,
     )
     .await;
+}
+
+#[tokio::test]
+#[ignore = "needs a ClickHouse server"]
+async fn guarded_status_requires_inspection() {
+    let target = Target::new().await;
+    let ledger = &target.ledger;
+    target.up(&[]).await;
+    target
+        .execute(&format!(
+            "CREATE TABLE {ledger}.lock_guard (held UInt8) ENGINE = Null"
+        ))
+        .await;
+    let source = target.source(&[]);
+    let url = server_url();
+    let arguments = ["status", "--url", &url].map(OsString::from);
+    for held in [false, true] {
+        let mut expected = Shown {
+            server: server(),
+            ledger_database: ledger.clone(),
+            lock: None,
+            lock_guarded: true,
+            migrations: Vec::new(),
+            up: ShownUp::NothingToDo,
+        };
+        let lock = if held {
+            target.lock_by_hand(LOCK_BY_HAND).await;
+            expected.lock =
+                Some(serde_json::from_str(LOCK_BY_HAND).expect("the lock this test took"));
+            "lock: held by user `someone` since 2026-01-02 03:04:05.006 UTC, build `another 1.0`, \
+             label `by hand`, lock ID `384ca1404d5246e9a18782f086a65b34`; `up`, `down` and `resolve` are refused while it is held"
+        } else {
+            "lock: none"
+        };
+        let text = format!(
+            "server: {url}\nledger database: {ledger}\n{lock}\n\
+             lock guard: held. Wait for the release or takeover. If interrupted, follow the lock recovery steps in the README.\n\
+             migrations:\nan up has nothing to do\n"
+        );
+        assert_shows(|| program_of(source.clone()), &arguments, &text, &expected).await;
+        for command in ["up", "unlock"] {
+            let ran = run_apart(program_of(source.clone()), &[command, "--url", &url]).await;
+            assert_eq!(ran.status, std::process::ExitCode::FAILURE);
+            assert!(ran.err.contains("lock guard"), "{}", ran.err);
+            assert!(!ran.err.contains("unlock --"), "{}", ran.err);
+            if held && command == "up" {
+                assert!(ran.err.contains("housemartin status --url"), "{}", ran.err);
+            }
+        }
+    }
 }

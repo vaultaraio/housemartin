@@ -120,8 +120,8 @@ impl Runner {
     /// and sends no statement of a migration. A target with no ledger reads as an empty ledger, as
     /// [`Runner::status`] reads it.
     ///
-    /// **It does not look at the lock.** A lock that is held does not refuse it, so the `up` itself
-    /// can still be refused with `locked`. [`Runner::status`] shows who holds the lock.
+    /// **A dry run checks neither the lock nor the guard.** The `up` can still fail with
+    /// `locked` or `lock-guarded`. [`Runner::status`] shows the holder and whether the guard is held.
     ///
     /// **It is a look, and it can be out of date.** The `up` reads the ledger again under the lock,
     /// and makes the plan and the parse check again. While another run is alive, the ledger can
@@ -134,9 +134,8 @@ impl Runner {
     ///
     /// - The server parses a statement and does not run it, so a statement that it can parse can
     ///   still fail when it runs, for example when it names a table that does not exist.
-    /// - A dry run does not check that the database user has the rights that the `up` needs: the
-    ///   rights on the ledger's database for the ledger and the lock, and the rights that each
-    ///   statement needs. So the `up` can still end with `request-failed` or with
+    /// - A dry run does not check all the rights an `up` needs on the ledger, lock and guard
+    ///   or the rights each statement needs. Missing rights can cause `request-failed` or
     ///   `statement-failed`.
     ///
     /// # What it needs

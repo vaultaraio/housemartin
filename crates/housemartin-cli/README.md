@@ -40,15 +40,9 @@ recorded statement 2 of the up of migration 1 as not run
 the next up sends the statement again
 ```
 
-A run that was killed leaves its lock. Make sure first that no run is alive, because `unlock` cannot check it. `unlock` shows the lock and asks, and only the answer `yes` goes on. The error `locked` and `status` print the whole `unlock` command, with the time of the lock, as a hint. `--since "<time>"` names the lock by its time, and then nothing is asked. A script needs it: the person who made sure that no run is alive gives the script the time, and a script must not read the time and pass it on by itself. Here that person gave the time:
+Before using `housemartin unlock`, check `status`. A held guard (`lock_guarded` in JSON) can outlive the lock. A status reader needs `SELECT` on each of `ledger`, `lock` and `lock_guard` that exists. Stop all older writers before upgrading. For an interrupted release or takeover, or a lock without an ID, follow the [lock recovery steps](https://github.com/vaultaraio/housemartin#lock-recovery).
 
-```text
-$ housemartin unlock --since "2026-12-23 21:44:04.497" --url http://localhost:8123
-server: http://localhost:8123
-lock: held by user `default` since 2026-12-23 21:44:04.497 UTC, build `housemartin 0.0.0`, label ``
-make sure that no run is alive: unlock cannot check it, and clearing the lock of a live run can leave a ledger that every later run refuses
-cleared the lock; the ledger holds a row `unlocked` for it
-```
+Verify that the holder and its outstanding requests have stopped. Inspect the lock ID (`lock.id` in JSON). Confirm the displayed lock with `yes`, or pass the inspected ID to a script as `--lock-id <ID>`. Two runs can start in the same millisecond. The optional `--since "<time>"` checks the time too and is refused by itself. Never have a script fetch an ID and clear a lock automatically.
 
 A command that needs a server is told its server with `--url` (or the variable `HOUSEMARTIN_URL`, else `http://localhost:8123`), `--user` (`HOUSEMARTIN_USER`) and `--database` (`HOUSEMARTIN_DATABASE`). A flag wins over its variable. The password is never a flag: it is `HOUSEMARTIN_PASSWORD`, or with `--ask-password` a hidden question on the terminal. An `https://` address uses the root certificates of the system. An address whose query holds anything but a database is refused, because the command line sends no other part of a query to the server.
 

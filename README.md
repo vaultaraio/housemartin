@@ -91,10 +91,13 @@ To look at a target before you act, call `status`. It shows who holds the lock a
 let status = runner.status().await?;
 
 println!("ledger database: {}", status.ledger_database());
+if status.is_guarded() {
+    println!("A lock release or takeover may be in progress.");
+}
 if let Some(holder) = status.lock_holder() {
     println!(
-        "locked by user {} since {} UTC, build {}, label {}",
-        holder.user, holder.since, holder.build, holder.label
+        "locked by user {} since {} UTC, build {}, label {}, lock ID {}",
+        holder.user, holder.since, holder.build, holder.label, holder.id
     );
 }
 for migration in status.listing().migrations() {
@@ -128,20 +131,7 @@ runner.resolve(statement, Resolution::NotRun).await?;
 
 After `Resolution::NotRun` the next `up` sends the statement again, and after `Resolution::Ran` it goes on after it. If a new file with an earlier version arrives while a migration is partly applied, `status` shows `pending-below-applied` for the earlier file. To run that file first, undo the effects of the interrupted attempt on the target and resolve each undone statement as not run.
 
-A killed run can leave its lock. While it remains, later runs are refused with `locked`. The error gives four values that name the lock. **Make sure first that no run is alive**: `unlock` cannot check it, and clearing the lock of a live run can leave a ledger that every later run refuses. A program must not call it by itself. Then give the four values to `unlock`, which clears the lock and records in the ledger that it did:
-
-```rust
-use housemartin::LockHolder;
-
-// The four values of the error `locked`. A person made sure that no run is alive.
-let holder = LockHolder {
-    user: "default".into(),
-    since: "2026-12-22 19:23:22.153".into(),
-    build: "myapp 1.4.2".into(),
-    label: String::new(),
-};
-runner.unlock(&holder).await?;
-```
+A killed run can leave its lock. Keep the entire `LockHolder` you inspected, including `id`, from `Runner::status` or `RunError::Locked`. When matching `RunError::Locked`, check the new `guarded` field. If it or `Status::is_guarded()` is true, wait for the release or takeover to finish. If interrupted, follow the [lock recovery steps](#lock-recovery). Only after a person verifies that the run and all its requests have stopped should the caller use `runner.unlock(&holder).await?`. Never clear a lock automatically.
 
 Tests that run side by side on one server each need a ledger of their own, because one ledger has one lock. `with_ledger_database` gives a runner the name of its ledger's database, in place of the one that the source's settings name. In the example each test also has a database of its own for its tables, and the migrations name their tables without a database, so that a table is made in the database of the test's client (checked with ClickHouse 27.1.1.785 and version 0.15.3 of `clickhouse` on 23 December 2026). The sample migration above is different: it names the database `market`, so with that file two tests would work on the same tables.
 
@@ -248,7 +238,7 @@ The text is for people and may change. With `--json` it prints one JSON object w
 
 ```text
 $ housemartin status --url http://localhost:8123 --json
-{"server":{"url":"http://localhost:8123","database":null},"ledger_database":"housemartin","lock":null,"migrations":[{"version":1,"name":"create_trades","file":"0001_create_trades.sql","state":"pending","reasons":[],"ahead":false}],"up":{"outcome":"apply","count":1}}
+{"server":{"url":"http://localhost:8123","database":null},"ledger_database":"housemartin","lock":null,"lock_guarded":false,"migrations":[{"version":1,"name":"create_trades","file":"0001_create_trades.sql","state":"pending","reasons":[],"ahead":false}],"up":{"outcome":"apply","count":1}}
 ```
 
 The exit status is 0 whenever the status was read, also when an `up` would be refused.
@@ -321,18 +311,7 @@ the next up sends the statement again
 
 `resolve` only records: it sends no statement of a migration. `--label <text>` puts a text of your own on the row of the ledger. The text that `resolve` prints is for people and may change.
 
-A killed run can leave its lock. While it remains, `up`, `down` and `resolve` are refused with `locked`. **Make sure first that no run is alive**: `unlock` cannot check it, and clearing the lock of a live run can leave a ledger that every later run refuses. `unlock` shows the lock that it found and asks, and only the answer `yes` goes on:
-
-```text
-$ housemartin unlock --url http://localhost:8123
-server: http://localhost:8123
-lock: held by user `default` since 2026-12-23 21:43:51.430 UTC, build `housemartin 0.0.0`, label ``
-make sure that no run is alive: unlock cannot check it, and clearing the lock of a live run can leave a ledger that every later run refuses
-This will clear the lock held since 2026-12-23 21:43:51.430 UTC on the server at http://localhost:8123. Type yes to go on, or anything else to stop: yes
-cleared the lock; the ledger holds a row `unlocked` for it
-```
-
-A script has no one to answer. A person who made sure that no run is alive gives it the time of the lock with `--since "<time>"`, which names the lock and asks nothing. The error `locked` and `status` show that time. Both also print the whole `unlock` command, with that time, as a hint. A script must not read the time and pass it on by itself, because a program never unlocks by itself. There is no `--yes`. `unlock` takes `--label <text>` too, and the text that it prints is for people and may change.
+Use `housemartin unlock` only after checking the [lock and outstanding requests](#lock-recovery). It shows the lock before asking for `yes`. A script needs `--lock-id <ID>` supplied by the person who inspected the lock. Find the ID in `status`, `status --json` at `lock.id`, or the `locked` error. Two runs can have the same time. The optional `--since "<time>"` checks the time as well and is refused on its own. There is no `--yes`. Use `--label <text>` to label the row.
 
 A command that needs a server is told it in the same way in the tool and in a program with a built-in source. A flag wins over its variable:
 
@@ -351,6 +330,21 @@ An address starts with `http://` or `https://`. An `https://` address is spoken 
 No test covers a run over HTTPS that succeeds, because the test server has no certificate. A test shows that an `https://` address is spoken to over TLS, by the error of a server that speaks plain HTTP. One `status` over HTTPS that succeeded was made by hand on 23 December 2026, on macOS 27.2.1 with ClickHouse 27.1.1.785, `clickhouse` 0.15.3 and `rustls` 0.23.49: the certificate of the server was signed by a throwaway authority, and `SSL_CERT_FILE` named the certificate of that authority. Without `SSL_CERT_FILE` the same command was refused with `invalid peer certificate: UnknownIssuer`.
 
 A program that turns `cli` on gets the client with TLS also for its own code. `Client::default()` of `clickhouse` 0.15.3 then panics on a machine with no root certificate that can be used, also for an `http://` address (checked on 23 December 2026). The command line itself never does.
+
+### Lock recovery
+
+**Stop all writers before upgrading**, including scheduled jobs, recovery commands and programs with built-in migrations. Wait for all requests to finish and replace every older writer before resuming. Older writers can ignore the guard. Give writers `CREATE TABLE`, `DROP TABLE` and `SELECT` for both `lock` and `lock_guard` in the ledger database, in addition to the [ledger permissions](docs/format.md#the-ledgers-database-and-table).
+
+On one server, a guard prevents two operators from replacing or releasing the same lock at once. It never expires. A missing reply can hide a completed change or a request still in flight. **Never retry an uncertain change or remove a guard just because the lock looks old.** Clearing a live writer's lock can still let it write the same sequence number as another run.
+
+1. Verify the server, ledger database and current database. Check `status`. Stop new runs and prove that every earlier run, operator and query has stopped, including requests queued in clients or proxies. Check deployment records and [system.processes](https://clickhouse.com/docs/operations/system-tables/processes). An empty list alone cannot rule out a delayed request. If there is any uncertainty, leave the tables alone.
+2. With an account that sees both tables, inspect their definitions and comments, the ledger's last rows and the target. For the default ledger database, use `SHOW TABLES FROM housemartin` and `SHOW CREATE TABLE housemartin.lock` or `SHOW CREATE TABLE housemartin.lock_guard` for each present table. Check the guard even when there is no lock. A held guard appears in the text of `status` and as `lock_guarded: true` in its JSON. A status reader needs `SELECT` on each of `ledger`, `lock` and `lock_guard` that exists. Save this evidence. An `unlocked` row records the original lock comment and ID. An interrupted takeover may have replaced the lock without writing that row.
+3. If `lock_guard` is present, verify that it is the tool's guard and the change is no longer in progress. Restore any missing permissions. With writers still stopped, have **one** operator remove only that guard using `DROP TABLE housemartin.lock_guard` in this example. If the reply is lost, return to step 1. A delayed acquisition may have left a new lock without applying any migration.
+4. Read `status` again. With no lock, there is nothing to unlock. For a verified stale lock with an ID, run `unlock` and confirm the inspected ID. If it changed, stop and investigate the new holder. A new unlock records the lock it actually clears. It cannot reconstruct a missing earlier row.
+5. For `lock-not-identified`, investigate malformed or unfamiliar metadata first. Only for a verified pre-upgrade `lock` with no ID, while all writers and requests are still stopped, archive the comment and have one operator remove that table with `DROP TABLE housemartin.lock`. This manual step writes no ledger row. Never invent an ID or use a time to clear it.
+6. Verify the tables, target and ledger again. Resolve any unfinished statement only after checking what ran. Resume with updated writers.
+
+Use the actual ledger database in place of `housemartin`. The [lock tests](crates/housemartin/tests/integration/run/lock.rs) and [unlock tests](crates/housemartin/tests/integration/run/unlock.rs) exercise these failure and recovery paths on ClickHouse 27.1.1.785 (30 December 2026).
 
 ### Recovering an older ledger
 

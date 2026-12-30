@@ -16,7 +16,7 @@ use super::server::{address, client};
 use super::stored_row::{StoredRow, Written};
 
 /// The comment of a lock that a test takes by hand, as another run would have written it.
-pub(super) const LOCK_BY_HAND: &str = r#"{"user":"someone","since":"2026-01-02 03:04:05.006","build":"another 1.0","label":"by hand"}"#;
+pub(super) const LOCK_BY_HAND: &str = r#"{"user":"someone","since":"2026-01-02 03:04:05.006","build":"another 1.0","label":"by hand","id":"384ca1404d5246e9a18782f086a65b34"}"#;
 
 /// Who [`LOCK_BY_HAND`] says holds the lock.
 pub(super) fn holder_by_hand() -> LockHolder {
@@ -25,6 +25,7 @@ pub(super) fn holder_by_hand() -> LockHolder {
         since: "2026-01-02 03:04:05.006".into(),
         build: "another 1.0".into(),
         label: "by hand".into(),
+        id: "384ca1404d5246e9a18782f086a65b34".into(),
     }
 }
 

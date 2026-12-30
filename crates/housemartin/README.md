@@ -62,10 +62,13 @@ To look at a target before you act, call `status`. It shows who holds the lock a
 let status = runner.status().await?;
 
 println!("ledger database: {}", status.ledger_database());
+if status.is_guarded() {
+    println!("A lock release or takeover may be in progress.");
+}
 if let Some(holder) = status.lock_holder() {
     println!(
-        "locked by user {} since {} UTC, build {}, label {}",
-        holder.user, holder.since, holder.build, holder.label
+        "locked by user {} since {} UTC, build {}, label {}, lock ID {}",
+        holder.user, holder.since, holder.build, holder.label, holder.id
     );
 }
 for migration in status.listing().migrations() {
@@ -91,7 +94,7 @@ A failed parse check sends no migration statement for execution. If the server r
 
 After a statement sent for execution fails, check `Runner::status`. An unconfirmed outcome row may have reached the ledger. Make sure the run and its query have stopped and inspect the target. If the outcome is still unknown, use `Runner::resolve` to record whether the statement ran.
 
-A run that died can leave its lock, and every later run is then refused. A person makes sure that no run is alive and then clears the lock with `Runner::unlock`, which takes the four values that the error `locked` gives and records in the ledger that it cleared the lock.
+A killed run can leave its lock. Keep the entire `LockHolder` you inspected, including `id`, from `Runner::status` or `RunError::Locked`. When matching `RunError::Locked`, check the new `guarded` field. If it or `Status::is_guarded()` is true, wait for the release or takeover to finish. If interrupted, follow the [lock recovery steps](https://github.com/vaultaraio/housemartin#lock-recovery). Only after a person verifies that the run and all its requests have stopped should the caller use `runner.unlock(&holder).await?`. Never clear a lock automatically.
 
 Tests that run side by side on one server each need a ledger of their own, because one ledger has one lock. `with_ledger_database` gives a runner the name of its ledger's database, in place of the one that the source's settings name. In the example each test also has a database of its own for its tables, and the migrations name their tables without a database, so that a table is made in the database of the test's client (checked with ClickHouse 27.1.1.785 and version 0.15.3 of `clickhouse` on 23 December 2026).
 
@@ -145,7 +148,7 @@ fn main() -> std::process::ExitCode {
 }
 ```
 
-Such a program has the commands `check`, which says whether the source is sound and needs no server, `status`, which shows what is applied, what is pending and who holds the lock, as text or with `--json` as one JSON object, `up`, which applies the pending migrations, `down`, which reverts applied ones, `resolve`, which records whether a failed statement ran, and `unlock`, which clears the lock that a dead run left. `down` prints its plan and asks before it reverts, or with `--yes` goes on with no question. `up` and `down` also take `--dry-run` and `--label <text>`. `resolve` takes the statement as `--migration <version>`, `--section <up|down>` and `--statement <position>`, what you found as `--ran` or `--not-run` and, if you like, a label for the row of the ledger as `--label <text>`. It sends no statement of a migration. `unlock` takes `--since "<time>"` and `--label <text>`. It shows the lock and asks. `--since "<time>"` names the lock by its time, and then nothing is asked: a person makes sure first that no run is alive, and the time for `--since` comes from that person, never from a program that read it by itself. A command that needs a server is told its server with `--url` (or `HOUSEMARTIN_URL`, else `http://localhost:8123`), `--user` (`HOUSEMARTIN_USER`) and `--database` (`HOUSEMARTIN_DATABASE`). A flag wins over its variable. An address whose query holds anything but a database is refused, because the command line sends no other part of a query to the server. The password comes from `HOUSEMARTIN_PASSWORD` or, with `--ask-password`, a hidden question. The feature brings TLS with the root certificates of the system for an `https://` address. The TLS library compiles C code, so the build uses the C compiler that the Rust toolchain needs to link. With the feature on, `Client::default()` of `clickhouse` 0.15.3 panics in the program's own code on a machine with no root certificate that can be used (checked on 23 December 2026). No test covers a run over HTTPS that succeeds, because the test server has no certificate; a test covers the error of a server that speaks no TLS, and one `status` over HTTPS that succeeded was made by hand on 23 December 2026, with ClickHouse 27.1.1.785, `rustls` 0.23.49 and a certificate named in `SSL_CERT_FILE`. The standalone tool `housemartin` is the same code with the source read from a folder, and it also has `new`, which writes the next migration file. Clusters are not built yet.
+Such a program has the commands `check`, which says whether the source is sound and needs no server, `status`, which shows what is applied, what is pending and who holds the lock, as text or with `--json` as one JSON object, `up`, which applies the pending migrations, `down`, which reverts applied ones, `resolve`, which records whether a failed statement ran, and `unlock`, which clears the lock that a dead run left. `down` prints its plan and asks before it reverts, or with `--yes` goes on with no question. `up` and `down` also take `--dry-run` and `--label <text>`. `resolve` takes the statement as `--migration <version>`, `--section <up|down>` and `--statement <position>`, what you found as `--ran` or `--not-run` and, if you like, a label for the row of the ledger as `--label <text>`. It sends no statement of a migration. `unlock` asks for confirmation or takes `--lock-id <ID>`. It also accepts `--label <text>`. A command that needs a server is told its server with `--url` (or `HOUSEMARTIN_URL`, else `http://localhost:8123`), `--user` (`HOUSEMARTIN_USER`) and `--database` (`HOUSEMARTIN_DATABASE`). A flag wins over its variable. An address whose query holds anything but a database is refused, because the command line sends no other part of a query to the server. The password comes from `HOUSEMARTIN_PASSWORD` or, with `--ask-password`, a hidden question. The feature brings TLS with the root certificates of the system for an `https://` address. The TLS library compiles C code, so the build uses the C compiler that the Rust toolchain needs to link. With the feature on, `Client::default()` of `clickhouse` 0.15.3 panics in the program's own code on a machine with no root certificate that can be used (checked on 23 December 2026). No test covers a run over HTTPS that succeeds, because the test server has no certificate; a test covers the error of a server that speaks no TLS, and one `status` over HTTPS that succeeded was made by hand on 23 December 2026, with ClickHouse 27.1.1.785, `rustls` 0.23.49 and a certificate named in `SSL_CERT_FILE`. The standalone tool `housemartin` is the same code with the source read from a folder, and it also has `new`, which writes the next migration file. Clusters are not built yet.
 
 `up` and `down` print what the standalone tool prints. With one migration that creates a database and a table, on a server with no ledger yet, the tool printed:
 
@@ -175,15 +178,9 @@ recorded statement 2 of the up of migration 1 as not run
 the next up sends the statement again
 ```
 
-A run that was killed left its lock. The error `locked` and `status` print the whole `unlock` command, with the time of the lock, as a hint. A person made sure that no run is alive and gave the time of the lock, so the tool cleared it with no question:
+Before using `housemartin unlock`, check `status`. A held guard (`lock_guarded` in JSON) can outlive the lock. A status reader needs `SELECT` on each of `ledger`, `lock` and `lock_guard` that exists. Stop all older writers before upgrading. For an interrupted release or takeover, or a lock without an ID, follow the [lock recovery steps](https://github.com/vaultaraio/housemartin#lock-recovery).
 
-```text
-$ housemartin unlock --since "2026-12-23 21:44:04.497" --url http://localhost:8123
-server: http://localhost:8123
-lock: held by user `default` since 2026-12-23 21:44:04.497 UTC, build `housemartin 0.0.0`, label ``
-make sure that no run is alive: unlock cannot check it, and clearing the lock of a live run can leave a ledger that every later run refuses
-cleared the lock; the ledger holds a row `unlocked` for it
-```
+Verify that the holder and its outstanding requests have stopped. Inspect the lock ID (`lock.id` in JSON). Confirm the displayed lock with `yes`, or pass the inspected ID to a script as `--lock-id <ID>`. Two runs can start in the same millisecond. The optional `--since "<time>"` checks the time too and is refused by itself. Never have a script fetch an ID and clear a lock automatically.
 
 **Not released yet: the 0.0.0 release is a placeholder** that holds the name and has no functionality.
 

@@ -4,10 +4,158 @@
 use housemartin::{
     PlanError, Resolution, RunError, Section, Source, StatementToResolve, UpCommand,
 };
+use tokio::sync::Notify;
 
 use super::failure::one_table;
+use crate::relay::Pause;
 use crate::stored_row::row;
 use crate::target::{DatabaseUser, LOCK_BY_HAND, Target, holder_by_hand, macro_build};
+
+fn creates_guard(sql: &str) -> bool {
+    sql.starts_with("CREATE TABLE") && sql.contains(".lock_guard ")
+}
+
+#[tokio::test]
+#[ignore = "needs a ClickHouse server"]
+async fn delayed_unlock_leaves_the_successor() {
+    let target = Target::new().await;
+    target.lock_by_hand(LOCK_BY_HAND).await;
+    let runner = housemartin::runner!(target.client.clone(), target.source(&[]));
+    let cleared = Notify::new();
+    let acquired = Notify::new();
+    let checked = Notify::new();
+    let delayed = async {
+        let error = Pause::Before(creates_guard)
+            .during(
+                async |client| {
+                    housemartin::runner!(client, target.source(&[]))
+                        .unlock(&holder_by_hand())
+                        .await
+                },
+                async || {
+                    runner
+                        .unlock(&holder_by_hand())
+                        .await
+                        .expect("the first unlock finishes");
+                    cleared.notify_one();
+                    acquired.notified().await;
+                },
+            )
+            .await
+            .expect_err("another run took the lock");
+        assert_eq!(
+            error,
+            RunError::LockDiffers {
+                database: target.ledger.clone(),
+                holder: Box::new(target.lock_holder().await),
+            }
+        );
+        checked.notify_one();
+    };
+    let successor = async {
+        cleared.notified().await;
+        let (_, files) = one_table(&target);
+        Pause::Before(|sql| {
+            sql.starts_with("CREATE TABLE IF NOT EXISTS") && sql.contains(".ledger ")
+        })
+        .during(
+            async |client| {
+                housemartin::runner!(client, target.source(&files))
+                    .up(UpCommand::All)
+                    .await
+            },
+            async || {
+                let own = target.lock_holder().await;
+                acquired.notify_one();
+                checked.notified().await;
+                assert_eq!(target.lock_holder().await, own);
+                assert!(!target.has_table(&target.ledger, "lock_guard").await);
+            },
+        )
+        .await
+        .expect("the successor completes");
+    };
+    tokio::join!(delayed, successor);
+    assert_eq!(
+        target.kinds().await,
+        ["unlocked", "started", "finished", "applied"]
+    );
+    assert!(!target.has_lock().await);
+}
+
+#[tokio::test]
+#[ignore = "needs a ClickHouse server"]
+async fn delayed_release_leaves_the_successor() {
+    let target = Target::new().await;
+    let runner = housemartin::runner!(target.client.clone(), target.source(&[]));
+    let error = Pause::Before(creates_guard)
+        .during(
+            async |client| {
+                housemartin::runner!(client, target.source(&[]))
+                    .up(UpCommand::All)
+                    .await
+            },
+            async || {
+                let mut held = target.lock_holder().await;
+                runner
+                    .unlock(&held)
+                    .await
+                    .expect("the first lock is cleared");
+                held.id = target.value("SELECT lower(hex(generateUUIDv4()))").await;
+                target
+                    .lock_by_hand(&serde_json::to_string(&held).expect("holder JSON"))
+                    .await;
+            },
+        )
+        .await
+        .expect_err("the resumed run must leave the successor alone");
+    let RunError::LockLost {
+        holder,
+        found: Some(found),
+        ..
+    } = error
+    else {
+        panic!("expected a lost lock, got {error}");
+    };
+    assert_eq!(target.lock_holder().await, *found);
+    assert_ne!(found.id, holder.id);
+    assert_eq!(
+        *found,
+        housemartin::LockHolder {
+            id: found.id.clone(),
+            ..*holder
+        }
+    );
+    assert_eq!(target.kinds().await, ["unlocked"]);
+    assert!(!target.has_table(&target.ledger, "lock_guard").await);
+
+    // A stale operator can briefly hold the guard when the successor wants to release.
+    target.drop_lock().await;
+    let ledger = &target.ledger;
+    let files = [(
+        "0001_guard.sql",
+        format!(
+            "CREATE TABLE {ledger}.lock_guard (held UInt8) ENGINE = Null;\n-- housemartin:irreversible\n"
+        ),
+    )];
+    Pause::After(|sql| creates_guard(sql) && sql.contains('`'))
+        .during(
+            async |client| {
+                housemartin::runner!(client, target.source(&files))
+                    .up(UpCommand::All)
+                    .await
+            },
+            async || {
+                assert!(target.has_lock().await);
+                target
+                    .execute(&format!("DROP TABLE {ledger}.lock_guard"))
+                    .await;
+            },
+        )
+        .await
+        .expect("the guard was released after one confirmed conflict");
+    assert!(!target.has_lock().await);
+}
 
 #[tokio::test]
 #[ignore = "needs a ClickHouse server"]

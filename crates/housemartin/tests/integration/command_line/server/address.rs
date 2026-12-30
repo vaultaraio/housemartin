@@ -189,7 +189,13 @@ fn every_command_that_needs_a_server_refuses_an_address_whose_query_holds_more_t
             "1",
             "--not-run",
         ],
-        &["unlock", "--since", "2026-12-24 00:00:00.000"],
+        &[
+            "unlock",
+            "--lock-id",
+            "a",
+            "--since",
+            "2026-12-24 00:00:00.000",
+        ],
     ];
 
     for command in commands {
