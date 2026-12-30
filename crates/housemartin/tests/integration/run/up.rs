@@ -1,7 +1,8 @@
 //! An `up` against a real server: what it creates, what it records and what it sends.
 
-use housemartin::{UpCommand, Version};
+use housemartin::{ListedState, UpCommand, Version};
 
+use super::failure::one_table;
 use crate::stored_row::StoredRow;
 use crate::target::{Target, macro_build};
 
@@ -153,6 +154,52 @@ async fn an_up_records_every_row_and_a_second_up_has_nothing_to_do() {
     assert_eq!(second.ahead(), [] as [Version; 0]);
     assert_eq!(target.rows_without_times().await, expected);
     assert!(!target.has_lock().await);
+}
+
+#[tokio::test]
+#[ignore = "needs a ClickHouse server"]
+async fn a_cached_ledger_cannot_repeat_an_insert() {
+    let target = Target::new().await;
+    let (_, [create]) = one_table(&target);
+    let insert = format!(
+        "INSERT INTO {}.t SELECT 1;\n-- housemartin:irreversible\n",
+        target.data
+    );
+    let files = [create, ("0002_insert.sql", insert)];
+    target.up(&files[..1]).await;
+
+    let caller = target.client_with_query_cache();
+    let count = format!("SELECT count() FROM {}.t", target.data);
+    let cached_count = || caller.query_raw(&count).fetch_one::<u64>();
+    assert_eq!(cached_count().await.expect("the table exists"), 0);
+    let runner = housemartin::runner!(caller.clone(), target.source(&files));
+    let before = runner.status().await.expect("status before the insert");
+    assert_eq!(
+        before.listing().migrations()[1].state(),
+        ListedState::Pending
+    );
+
+    let applied = runner
+        .up(UpCommand::All)
+        .await
+        .expect("the insert succeeds");
+    let after = runner.status().await.expect("status after the insert");
+    let repeat = runner
+        .up(UpCommand::All)
+        .await
+        .expect("the next up succeeds");
+
+    assert_eq!(target.value::<u64>(&count).await, 1);
+    assert_eq!(cached_count().await.expect("the caller still caches"), 0);
+    assert_eq!(before.up_plan(), Ok(&applied));
+    assert_eq!(
+        after.listing().migrations()[1].state(),
+        ListedState::Applied
+    );
+    assert!(repeat.migrations().is_empty());
+    assert_eq!(after.up_plan(), Ok(&repeat));
+    let sequences: Vec<_> = target.rows().await.iter().map(|row| row.seq).collect();
+    assert_eq!(sequences, [1, 2, 3, 4, 5, 6]);
 }
 
 #[tokio::test]

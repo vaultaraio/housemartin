@@ -72,6 +72,15 @@ impl Target {
         target
     }
 
+    /// Allow the server to cache ledger reads while still answering requests for metadata.
+    pub(super) fn client_with_query_cache(&self) -> Client {
+        self.client
+            .clone()
+            .with_setting("use_query_cache", "1")
+            .with_setting("query_cache_system_table_handling", "ignore")
+            .with_setting("query_cache_nondeterministic_function_handling", "ignore")
+    }
+
     /// A source whose settings name this target's ledger database, with these migration files.
     pub(super) fn source(&self, files: &[(&str, String)]) -> Source {
         let settings = format!("ledger_database = \"{}\"\n", self.ledger);

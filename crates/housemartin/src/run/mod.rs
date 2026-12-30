@@ -34,6 +34,10 @@ pub use status::Status;
 /// [`RunError::DatabaseDiffers`], even when all table names in the migrations are qualified.
 /// A ledger without a recognized binding gives [`RunError::LedgerNotBound`]. Verify the original
 /// database before following the recovery steps in the README.
+///
+/// A cached ledger can make an applied migration look pending, so the runner sends
+/// `use_query_cache=0` with every request. It leaves the caller's client and any
+/// `SETTINGS` clause in a migration unchanged.
 #[derive(Debug, Clone)]
 pub struct Runner {
     client: Client,
@@ -310,8 +314,8 @@ impl Runner {
 
     /// Only the server knows which database it selected when the client supplied no name.
     async fn target(&self) -> Result<Target<'_>, RunError> {
-        let current_database = self
-            .client
+        let client = self.client.clone().with_setting("use_query_cache", "0");
+        let current_database = client
             .query("SELECT currentDatabase()")
             .fetch_one::<String>()
             .await
@@ -320,7 +324,6 @@ impl Runner {
             })?;
         // The client sends settings after the database. An empty database setting would
         // otherwise select the user's default again on every request.
-        let client = self.client.clone();
         let client = if client.get_setting("database").is_some() {
             client.with_setting("database", &current_database)
         } else {

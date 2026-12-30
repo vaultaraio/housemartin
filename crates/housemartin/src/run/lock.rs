@@ -13,7 +13,6 @@ pub(super) async fn is_guarded(target: &Target<'_>) -> Result<bool, RunError> {
         .client
         .query("SELECT held FROM ?.lock_guard LIMIT 0")
         .bind(Identifier(target.ledger_database))
-        .with_setting("use_query_cache", "0")
         .execute()
         .await
         .map_err(RequestError::from);
@@ -248,7 +247,6 @@ async fn this_run(target: &Target<'_>) -> Result<LockHolder, RunError> {
     let (user, since, id) = target
         .client
         .query("SELECT currentUser(), toString(now64(3, 'UTC')), lower(hex(generateUUIDv4()))")
-        .with_setting("use_query_cache", "0")
         .fetch_one::<(String, String, String)>()
         .await
         .map_err(request_failed("read the user and the time for the lock"))?;
@@ -267,7 +265,6 @@ async fn read_comment(target: &Target<'_>) -> Result<Option<String>, clickhouse:
         .client
         .query("SELECT comment FROM system.tables WHERE database = ? AND name = 'lock'")
         .bind(target.ledger_database)
-        .with_setting("use_query_cache", "0")
         .fetch_optional::<String>()
         .await
 }
