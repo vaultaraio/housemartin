@@ -47,6 +47,7 @@ pub(super) fn status(
 struct Report<'a> {
     server: &'a Server,
     ledger_database: &'a str,
+    revision: Option<String>,
     lock: Option<&'a LockHolder>,
     lock_guarded: bool,
     migrations: Vec<Entry<'a>>,
@@ -127,6 +128,7 @@ impl<'a> Report<'a> {
         Self {
             server,
             ledger_database: status.ledger_database(),
+            revision: status.revision().map(|revision| revision.to_string()),
             lock: status.lock_holder(),
             lock_guarded: status.is_guarded(),
             migrations: status
@@ -141,7 +143,11 @@ impl<'a> Report<'a> {
 
     /// The text for people. It may change, and is not part of the format.
     fn text(&self, typed: &Typed) -> String {
-        let mut lines = vec![format!("ledger database: {}", self.ledger_database)];
+        let revision = self.revision.as_deref().unwrap_or("unavailable");
+        let mut lines = vec![
+            format!("ledger database: {}", self.ledger_database),
+            format!("ledger revision: {revision}"),
+        ];
         lines.push(match self.lock {
             None => "lock: none".to_owned(),
             Some(holder) => format!(
@@ -180,7 +186,7 @@ impl<'a> Report<'a> {
             for reason in reasons {
                 // A reason and its hint start under the name.
                 let indent = format!("  {:version_width$}  ", "");
-                let reason_lines = reason.lines(typed);
+                let reason_lines = reason.lines(typed, self);
                 lines.extend(reason_lines.iter().map(|line| format!("{indent}{line}")));
             }
         }
@@ -278,7 +284,7 @@ impl<'a> Reason<'a> {
     }
 
     /// The lines of the message, and then of the hint when a person must resolve a statement.
-    fn lines(&self, typed: &Typed) -> Vec<String> {
+    fn lines(&self, typed: &Typed, report: &Report<'_>) -> Vec<String> {
         let mut lines = vec![self.message.clone()];
         if let Details::Statement {
             version,
@@ -286,7 +292,18 @@ impl<'a> Reason<'a> {
             position,
         } = self.details
         {
-            lines.extend(typed.hint_for_statement(version, section, position).lines());
+            if report.lock.is_some() || report.lock_guarded {
+                lines.push("Wait for the lock and guard to clear, then check status again before resolving.".into());
+            } else if let Some(revision) = report.revision.as_deref() {
+                lines.extend(
+                    typed
+                        .hint_for_statement((version, section, position), revision)
+                        .lines(),
+                );
+            } else {
+                lines
+                    .push("Verify the ledger UUID and check status again before resolving.".into());
+            }
         }
         lines
     }

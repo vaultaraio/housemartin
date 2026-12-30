@@ -22,7 +22,7 @@ use ledger::LedgerWriter;
 pub use dry_run::PreparedDown;
 pub use error::{LockHolder, RunError, StatementWithNoOutcome};
 pub use request_error::RequestError;
-pub use resolve::Resolution;
+pub use resolve::{InvalidLedgerRevision, LedgerRevision, Resolution};
 pub use status::Status;
 
 /// Carries out an `up` or a `down` on one target, records a person's `resolve`, clears a stale
@@ -223,6 +223,9 @@ impl Runner {
     ///
     /// This only records the resolution. Check the target first and make sure that no run or
     /// query for the statement is still active.
+    /// Keep the revision from [`Status::revision`] with the statement that was reviewed.
+    /// If the ledger changes or the runner cannot verify the revision, review status and
+    /// the target again before deciding what happened. Never refresh a revision automatically.
     /// The source is used for its settings only.
     ///
     /// The run reads its lock before it writes the row and before it releases the lock. When the
@@ -233,41 +236,39 @@ impl Runner {
     /// The row may already have been written. Check [`Runner::status`] before proceeding.
     ///
     /// ```no_run
-    /// use housemartin::{Resolution, RunError, Runner, StatementToResolve, UpCommand};
+    /// use housemartin::{LedgerRevision, Resolution, RunError, Runner, StatementToResolve};
     ///
-    /// # async fn example(runner: Runner) -> Result<(), Box<dyn std::error::Error>> {
-    /// if let Err(RunError::StatementFailed {
-    ///     version,
-    ///     section,
-    ///     position,
-    ///     ..
-    /// }) = runner.up(UpCommand::All).await
-    /// {
-    ///     // A person checks on the target whether the statement ran. Here it did not.
-    ///     let statement = StatementToResolve {
-    ///         version,
-    ///         section,
-    ///         position,
-    ///     };
-    ///     runner.resolve(statement, Resolution::NotRun).await?;
+    /// // The operator reviews one status, checks the target and submits all three together.
+    /// async fn record_review(
+    ///     runner: &Runner,
+    ///     statement: StatementToResolve,
+    ///     answer: Resolution,
+    ///     reviewed: LedgerRevision,
+    /// ) -> Result<(), RunError> {
+    ///     runner.resolve(statement, answer, reviewed).await
     /// }
-    /// # Ok(())
-    /// # }
     /// ```
     ///
     /// # Errors
     ///
-    /// The first thing that ended the run. It is [`RunError::Resolve`] when the statement cannot
-    /// be resolved. [`RunError::kind`] names it, and its message says what to do next.
+    /// [`RunError::LedgerChanged`] means the table identity or last sequence number changed,
+    /// or the runner could not verify the identity. [`RunError::Resolve`] means the reviewed
+    /// statement cannot be resolved. [`RunError::kind`] names the first error that stopped the run.
     pub async fn resolve(
         &self,
         statement: StatementToResolve,
         resolution: Resolution,
+        revision: LedgerRevision,
     ) -> Result<(), RunError> {
-        self.under_lock(None, async |run| {
-            resolve::record(run, statement, resolution).await
-        })
-        .await
+        let target = self.target().await?;
+        ledger::check_before_lock(&target).await?;
+        revision.check_identity(&target).await?;
+        let holder = lock::take(&target).await?;
+        target
+            .then_release(holder, async |run| {
+                revision.record(run, statement, resolution).await
+            })
+            .await
     }
 
     /// Clears the lock that a dead run left, and writes one row `unlocked` to the ledger. The row

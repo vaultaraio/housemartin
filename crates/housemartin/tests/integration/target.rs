@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use clickhouse::Client;
-use housemartin::{LedgerRow, LedgerState, LockHolder, Source, UpCommand};
+use housemartin::{LedgerRevision, LedgerRow, LedgerState, LockHolder, Runner, Source, UpCommand};
 use tokio::task::JoinHandle;
 
 use super::server::{address, client};
@@ -54,6 +54,15 @@ pub(super) struct Target {
     pub(super) data: String,
     /// Kept for `drop`, which must not call anything that can panic.
     address: String,
+}
+
+pub(super) async fn revision_of(runner: &Runner) -> LedgerRevision {
+    runner
+        .status()
+        .await
+        .unwrap_or_else(|error| panic!("the test cannot read status: {error}"))
+        .revision()
+        .unwrap_or_else(|| panic!("the test ledger has no revision"))
 }
 
 impl Target {
@@ -110,6 +119,21 @@ impl Target {
             .fetch_one()
             .await
             .unwrap_or_else(|error| panic!("the test cannot read {sql}: {error}"))
+    }
+
+    /// An Ordinary database gives the test a readable ledger without a table UUID.
+    pub(super) async fn create_ordinary_ledger_database(&self) {
+        self.client
+            .query("CREATE DATABASE ? ENGINE = Ordinary")
+            .bind(clickhouse::sql::Identifier(&self.ledger))
+            .with_setting("allow_deprecated_database_ordinary", "1")
+            .execute()
+            .await
+            .unwrap_or_else(|error| panic!("the test cannot create an Ordinary database: {error}"));
+    }
+
+    pub(super) async fn revision(&self) -> LedgerRevision {
+        revision_of(&housemartin::runner!(self.client.clone(), self.source(&[]))).await
     }
 
     /// The rows of the ledger in the order of their sequence numbers.

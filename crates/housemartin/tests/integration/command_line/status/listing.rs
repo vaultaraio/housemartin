@@ -22,6 +22,7 @@ async fn a_target_with_no_ledger_lists_every_migration_as_pending() {
     let text = format!(
         "server: {url}\n\
          ledger database: {ledger}\n\
+         ledger revision: unavailable\n\
          lock: none\n\
          migrations:\n\
          \x20 1  first   pending\n\
@@ -31,6 +32,7 @@ async fn a_target_with_no_ledger_lists_every_migration_as_pending() {
     let expected = Shown {
         server: server(),
         ledger_database: ledger.clone(),
+        revision: None,
         lock_guarded: false,
         lock: None,
         migrations: vec![
@@ -66,10 +68,12 @@ async fn applied_and_pending_migrations_are_listed_with_their_states() {
     let source = timestamp_source(&target, &[first, second]);
     let arguments = ["status", "--url", &url, "--database", data].map(OsString::from);
 
+    let revision = target.revision().await.to_string();
     let text = format!(
         "server: {url}\n\
          database: {data}\n\
          ledger database: {ledger}\n\
+         ledger revision: {revision}\n\
          lock: none\n\
          migrations:\n\
          \x20  9  first       applied\n\
@@ -82,6 +86,7 @@ async fn applied_and_pending_migrations_are_listed_with_their_states() {
             database: Some(data.clone()),
         },
         ledger_database: ledger.clone(),
+        revision: Some(revision),
         lock_guarded: false,
         lock: None,
         migrations: vec![
@@ -107,9 +112,11 @@ async fn a_lock_that_is_held_is_shown_with_its_id_and_other_values() {
     let hint = unlock_hint("housemartin", "2026-01-02 03:04:05.006", &options);
     let hint = indented(&hint, "  ");
 
+    let revision = target.revision().await.to_string();
     let text = format!(
         "server: {url}\n\
          ledger database: {ledger}\n\
+         ledger revision: {revision}\n\
          lock: held by user `someone` since 2026-01-02 03:04:05.006 UTC, build `another 1.0`, \
          label `by hand`, lock ID `384ca1404d5246e9a18782f086a65b34`; `up`, `down` and `resolve` are refused while it is held\n\
          {hint}\
@@ -121,6 +128,7 @@ async fn a_lock_that_is_held_is_shown_with_its_id_and_other_values() {
     let expected = Shown {
         server: server(),
         ledger_database: ledger.clone(),
+        revision: Some(revision),
         lock_guarded: false,
         lock: Some(ShownLock {
             id: "384ca1404d5246e9a18782f086a65b34".into(),
@@ -159,10 +167,12 @@ async fn guarded_status_requires_inspection() {
     let source = target.source(&[]);
     let url = server_url();
     let arguments = ["status", "--url", &url].map(OsString::from);
+    let revision = target.revision().await.to_string();
     for held in [false, true] {
         let mut expected = Shown {
             server: server(),
             ledger_database: ledger.clone(),
+            revision: Some(revision.clone()),
             lock: None,
             lock_guarded: true,
             migrations: Vec::new(),
@@ -178,7 +188,8 @@ async fn guarded_status_requires_inspection() {
             "lock: none"
         };
         let text = format!(
-            "server: {url}\nledger database: {ledger}\n{lock}\n\
+            "server: {url}\nledger database: {ledger}\n\
+         ledger revision: {revision}\n{lock}\n\
              lock guard: held. Wait for the release or takeover. If interrupted, follow the lock recovery steps in the README.\n\
              migrations:\nan up has nothing to do\n"
         );

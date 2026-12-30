@@ -3,27 +3,8 @@
 
 use housemartin_core::{DownCommand, Plan, UpCommand};
 
-use super::error::{RunError, request_failed};
+use super::error::RunError;
 use super::{Command, Runner, Target, ledger, parse_check};
-
-#[derive(Debug, PartialEq, Eq, clickhouse::Row, serde::Deserialize)]
-struct DownTarget {
-    current_database: String,
-    ledger_uuid: String,
-}
-
-async fn identify(target: &Target<'_>) -> Result<Option<DownTarget>, RunError> {
-    target
-        .client
-        .query(
-            "SELECT currentDatabase() AS current_database, toString(uuid) AS ledger_uuid \
-             FROM system.tables WHERE database = ? AND name = 'ledger' AND notEmpty(uuid) LIMIT 1",
-        )
-        .bind(target.ledger_database)
-        .fetch_optional()
-        .await
-        .map_err(request_failed("identify the ledger for the down"))
-}
 
 /// A caller can review this down without holding the lock, so another run may go ahead.
 #[derive(Debug)]
@@ -32,7 +13,7 @@ pub struct PreparedDown<'a> {
     command: DownCommand,
     plan: Plan,
     last: u64,
-    target: Option<DownTarget>,
+    target: Option<ledger::LedgerIdentity>,
 }
 
 impl PreparedDown<'_> {
@@ -43,7 +24,7 @@ impl PreparedDown<'_> {
     }
 
     pub(super) async fn check_target(&self, target: &Target<'_>) -> Result<(), RunError> {
-        if identify(target).await? != self.target {
+        if ledger::identify(target).await? != self.target {
             return Err(RunError::DownChanged);
         }
         Ok(())
@@ -94,7 +75,7 @@ impl Runner {
     pub async fn prepare_down(&self, command: DownCommand) -> Result<PreparedDown<'_>, RunError> {
         let selected = self.target().await?;
         // A ledger replaced during the parse check must not give its identity to the old plan.
-        let target = identify(&selected).await?;
+        let target = ledger::identify(&selected).await?;
         let (plan, last) = self.preview(&selected, Command::Down(command)).await?;
         if target.is_none() && !plan.migrations().is_empty() {
             return Err(RunError::LedgerNotIdentified {

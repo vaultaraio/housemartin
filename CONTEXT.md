@@ -47,6 +47,7 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 ## What the tool records
 
 **Ledger** — the table in the target where the tool records everything it did to the target: every attempt to apply or revert a migration, and each act on the target as a whole, such as clearing a lock. _Avoid_: bookkeeping table, history table, schema_migrations.
+**Ledger revision** — the ledger table's nonzero UUID and the last sequence number checked together in a status.
 **Row** (of the ledger) — one event. A row is never changed and never deleted.
 **Kind** — what a row records: `started`, `finished`, `refused`, `unknown` or `resolved` for a statement, `applied`, `reverted` or `adopted` for a migration, and `unlocked` for the target.
 **Closing row** — the `applied` or `reverted` row that the runner writes after the last statement of a migration of a plan.
@@ -106,7 +107,7 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 **Guard** — the table `lock_guard` in the ledger's database. Only the run that created it may replace or release the lock while the guard exists.
 **Stale** (of a lock) — said of a lock whose run is no longer alive. Nothing on the target shows it: a person finds it out.
 **Unlock** — clearing a stale lock by a person's word. Also the command that does it: it takes the lock over, writes one row `unlocked` and releases the lock.
-**Status** — a look at a target that changes nothing: the name of the ledger's database in use, the holder of the lock if there is one, whether the guard is held, the state of the ledger, the plan of an up of every pending migration, or the error that refuses that plan, and the listing. Also the command that takes it. Not a run: it takes no lock.
+**Status** — a look at a target that changes nothing: the name of the ledger's database in use, its revision when available, the holder of the lock if there is one, whether the guard is held, the state of the ledger, the plan of an up of every pending migration, or the error that refuses that plan, and the listing. Also the command that takes it. Not a run: it takes no lock.
 **Takeover** — the step of an unlock that replaces the lock that was named with the lock of the unlock's own run, in one statement.
 **Lost** (of a lock) — said of the lock of a run that is still alive, when the table `lock` is gone or its comment no longer holds the values that the run wrote.
 **Text without its data** (of a statement) — the statement up to and including its first word `VALUES` that follows a word `INSERT`. The parse check sends it when a server refuses the whole statement.

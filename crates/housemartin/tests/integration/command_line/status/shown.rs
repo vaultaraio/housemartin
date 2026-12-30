@@ -18,6 +18,8 @@ pub(super) struct Shown {
     pub(super) server: ShownServer,
     pub(super) ledger_database: String,
     #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub(super) revision: Option<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub(super) lock: Option<ShownLock>,
     pub(super) lock_guarded: bool,
     pub(super) migrations: Vec<ShownMigration>,

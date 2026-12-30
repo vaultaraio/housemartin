@@ -10,12 +10,12 @@ use housemartin::{
     UpCommand,
 };
 
-use super::{as_written, resolve_hint, run_named, url_option};
+use super::{as_written, resolve_hint, run_named, status_hint, url_option};
 use crate::command_line::{
     BUILD, environment, folder_with, no_shown_question, program_of, ran_as, run_apart, server_url,
     tool,
 };
-use crate::target::{DatabaseUser, Target};
+use crate::target::{DatabaseUser, Target, revision_of};
 
 /// The password of the database users of these tests, on a throwaway server.
 const PASSWORD: &str = "a-hint-password";
@@ -30,8 +30,7 @@ fn second_statement_fails(target: &Target) -> [(&'static str, String); 1] {
 
 #[tokio::test]
 #[ignore = "needs a ClickHouse server"]
-async fn a_failed_statement_gives_the_two_resolve_commands_and_the_second_one_resolves_it_as_not_run()
- {
+async fn a_failed_statement_leads_to_status_whose_second_command_records_it_as_not_run() {
     let target = Target::new().await;
     let files = second_statement_fails(&target);
     let source = target.source(&files);
@@ -54,7 +53,7 @@ async fn a_failed_statement_gives_the_two_resolve_commands_and_the_second_one_re
             message: unknown.message.clone(),
         },
     };
-    let hint = resolve_hint("trades-admin", (1, "up", 2), &url_option());
+    let hint = status_hint("trades-admin", &url_option());
     let err = format!("error (statement-failed): {failed}\n{hint}");
     ran_as(&ran, ExitCode::FAILURE, "", &err);
 
@@ -64,11 +63,26 @@ async fn a_failed_statement_gives_the_two_resolve_commands_and_the_second_one_re
     ran_as(&refused, ExitCode::FAILURE, "", &err);
 
     // The command is taken from the output as a person would copy it.
-    let command = ran
-        .err
+    let status = run_named(
+        program_of(source.clone()),
+        &["/opt/app/bin/trades-admin", "status", "--url", &url],
+    )
+    .await;
+    let commands = resolve_hint(
+        "trades-admin",
+        (1, "up", 2, &target.revision().await.to_string()),
+        &url_option(),
+    );
+    assert!(
+        status.out.contains(&super::indented(&commands, "     ")),
+        "{}",
+        status.out
+    );
+    let command = status
+        .out
         .lines()
-        .last()
-        .and_then(|line| line.strip_prefix("  "))
+        .find(|line| line.ends_with("--not-run"))
+        .map(str::trim)
         .expect("the last line of the hint is a command");
     // It changes a target, so it must name the server of this test and no other.
     assert!(command.contains(&format!("{} ", url_option())), "{command}");
@@ -220,7 +234,16 @@ async fn an_interrupted_down_preserves_both_resolution_choices() {
     let arguments = ["down", "2", "--yes", "--url", &url];
     let failed = run_apart(program_of(target.source(&[])), &arguments).await;
     assert_eq!(failed.status, ExitCode::FAILURE);
-    let hint = resolve_hint("housemartin", (1, "down", 2), &url_option());
+    let hint = status_hint("housemartin", &url_option());
+    let status = run_apart(program_of(target.source(&[])), &["status", "--url", &url]).await;
+    assert!(status.out.contains(&super::indented(
+        &resolve_hint(
+            "housemartin",
+            (1, "down", 2, &target.revision().await.to_string()),
+            &url_option(),
+        ),
+        "     "
+    )));
     for part in [
         "error (statement-failed)",
         "confirmed reverted versions [2] (1 of 2)",
@@ -315,8 +338,13 @@ async fn a_hint_repeats_the_options_that_were_typed_and_quotes_them() {
         as_written(&source),
         user.name
     );
-    let err = waiting_line() + &resolve_hint("housemartin", (1, "up", 2), &options);
+    let err = waiting_line() + &status_hint("housemartin", &options);
     ran_as(&ran, ExitCode::FAILURE, "", &err);
+
+    let mut review = vec!["status"];
+    review.extend_from_slice(&arguments[2..]);
+    let status = run_apart(tool().with_terminal(person), &review).await;
+    check_review(&target, &status, &options).await;
 }
 
 #[tokio::test]
@@ -332,19 +360,33 @@ async fn a_hint_repeats_nothing_that_came_from_a_variable() {
         ("HOUSEMARTIN_PASSWORD", PASSWORD),
     ]);
     let source = target.source(&second_statement_fails(&target));
-    let command_line = program_of(source).with_environment(variables);
+    let command_line = || program_of(source.clone()).with_environment(variables.clone());
+    let ran = run_apart(command_line(), &["up", "--dry-run"]).await;
 
-    // The one command of these tests with no `--url`: the variables name the server, and a dry
-    // run only reads.
-    let ran = run_apart(command_line, &["up", "--dry-run"]).await;
-
-    let err = waiting_line() + &resolve_hint("housemartin", (1, "up", 2), "");
+    let err = waiting_line() + &status_hint("housemartin", "");
     ran_as(&ran, ExitCode::FAILURE, "", &err);
+
+    let status = run_apart(command_line(), &["status"]).await;
+    check_review(&target, &status, "").await;
+}
+
+async fn check_review(target: &Target, status: &super::Ran, options: &str) {
+    let client = target.client.clone().with_database(&target.ledger);
+    let runner = housemartin::runner!(client, target.source(&[]));
+    let revision = revision_of(&runner).await.to_string();
+    let hint = resolve_hint("housemartin", (1, "up", 2, &revision), options);
+    assert_eq!(status.status, ExitCode::SUCCESS, "{}", status.err);
+    assert!(
+        status.out.contains(&super::indented(&hint, "     ")),
+        "{}",
+        status.out
+    );
+    assert!(!status.out.contains(PASSWORD));
 }
 
 #[tokio::test]
 #[ignore = "needs a ClickHouse server"]
-async fn a_lost_lock_with_a_statement_gives_the_two_resolve_commands() {
+async fn a_lost_lock_with_a_statement_leads_to_status_for_review() {
     let target = Target::new().await;
     let (ledger, data) = (&target.ledger, &target.data);
     // The statement moves the run's own lock away, and the comment moves with it (checked on
@@ -379,7 +421,7 @@ async fn a_lost_lock_with_a_statement_gives_the_two_resolve_commands() {
             answer: None,
         })),
     };
-    let hint = resolve_hint("housemartin", (1, "up", 1), &url_option());
+    let hint = status_hint("housemartin", &url_option());
     let err = format!("error (lock-lost): {lost}\n{hint}");
     ran_as(&ran, ExitCode::FAILURE, "", &err);
 }

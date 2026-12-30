@@ -21,24 +21,24 @@ reverted 1 migration
 
 A failed parse check sends no migration statement for execution. If the server refuses the final parse request with a nonzero error code, the error is `statement-not-parsed`. Check the SQL and the database user's limits, including `max_query_size`. A failed request without a code, including a missing reply, gives `request-failed`. Neither failure calls for a manual revert or `resolve`, including when previewing a stored down.
 
-After a statement sent for execution fails, the error is followed by a hint with the two commands that record what happened, one with `--ran` and one with `--not-run`. Check the target first. `resolve` takes the statement as `--migration <version>`, `--section <up|down>` and `--statement <position>`, and `--label <text>` puts a text of your own on the row of the ledger. It sends no statement of a migration. Here the second statement of a migration inserts into a table that does not exist (server answer captured with ClickHouse 27.1.1.785 on 23 December 2026, shown with the current message).
+After a failure, an unconfirmed outcome write or a lost lock with a statement in flight, run `status` with the same server, database and source. A lost reply can hide a successful write. Verify that the run and query have stopped, check the lock and guard, and inspect what actually changed. A server error alone cannot tell you whether the statement ran.
 
 ```text
-$ housemartin up --url http://localhost:8123
-error (statement-failed): statement 2 of the up of migration 1 (`create_trades`) has query id `housemartin-3`. The ledger records its outcome as unknown. Check `status` and inspect the target. Once the query has stopped, record what happened with `resolve` using version 1, section up and position 2. The request failed with Code: 60. DB::Exception: Table market.quotes does not exist. Maybe you meant system.quotas?. (UNKNOWN_TABLE) (version 27.1.1.785 (official build))
-hint: check status and inspect the target. Make sure no run is active and the statement has stopped. If it still needs a resolution, record what happened:
-  housemartin resolve --migration 1 --section up --statement 2 --url http://localhost:8123 --ran
-  housemartin resolve --migration 1 --section up --statement 2 --url http://localhost:8123 --not-run
+$ housemartin status --url http://localhost:8123
 ```
 
-The statement did not run, so the second command is the one to type:
+If a statement still waits, the ledger revision is available and status saw no lock or guard, status offers both choices. For example, after verifying that statement 2 never ran, use the `--not-run` command from the reviewed status. Use `--ran` only after confirming the effects. Keep the same credentials and connection settings, including any environment variables. Here `$reviewed` holds the value you inspected.
 
 ```text
-$ housemartin resolve --migration 1 --section up --statement 2 --url http://localhost:8123 --not-run
+$ housemartin resolve --migration 1 --section up --statement 2 --at "$reviewed" --url http://localhost:8123 --not-run
 server: http://localhost:8123
 recorded statement 2 of the up of migration 1 as not run
 the next up sends the statement again
 ```
+
+Use the exact `--at` value from the review, shown as `ledger revision` or `revision` in `status --json`. It combines the table UUID and the last sequence number. An absent or unverifiable revision appears as `unavailable` or JSON `null`. Verify the ledger identity before proceeding. Any new row or a different ledger invalidates a copied command. On `ledger-changed`, inspect status and the target again. Never update `--at` automatically or retry an unconfirmed write.
+
+For a deliberate repair of a finished statement or work already done on a stored down, verify the exact SQL and its effects and supply the revision from that review. A failed parse check alone calls for no resolution. `--label <text>` records a label with the decision.
 
 Before using `housemartin unlock`, check `status`. A held guard (`lock_guarded` in JSON) can outlive the lock. A status reader needs `SELECT` on each of `ledger`, `lock` and `lock_guard` that exists. Stop all older writers before upgrading. For an interrupted release or takeover, or a lock without an ID, follow the [lock recovery steps](https://github.com/vaultaraio/housemartin#lock-recovery).
 

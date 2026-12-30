@@ -121,17 +121,24 @@ When a person will confirm a down, call `let prepared = runner.prepare_down(comm
 
 After a down accepts its plan under the lock, `Runner::down` and `PreparedDown::execute` report a failure as `RunError::DownInterrupted`. Match its boxed `error` for the original cause. `kind()` still gives that cause’s kind. `reverted` lists the versions whose closing rows this run confirmed, `planned` counts the original migrations, and `version_to_keep` is the highest applied version the plan would leave, or 0 for none. A lost reply can hide a successful write or lock release. Check `Runner::status` and inspect the target. If every planned reversion was confirmed, the down is complete. Check the lock. If work remains, review a fresh plan with `DownCommand::To(version_to_keep)` against the original plan before confirming it.
 
-A statement with an unknown outcome blocks `up` and `down` until a person resolves it. The error gives the migration version, section and statement position. Check `status`, make sure the run and its query have stopped, and inspect the target. If a resolution is still needed, record what you found.
+A statement with an unknown outcome blocks `up` and `down` until a person resolves it. Review `runner.status().await?`, inspect the target and verify that the run and all its queries have stopped. If the outcome row reached the ledger despite a lost reply, the statement may already be finished. Check the attempt before choosing a resolution.
+
+Keep the statement, decision and `LedgerRevision` from that review together. Get the revision from `Status::revision()`. With `None`, stop and verify the ledger identity. After `RunError::LedgerChanged`, review the new status and target again. Never attach a fresh revision to an earlier decision.
 
 ```rust
-use housemartin::{Resolution, Section, StatementToResolve};
+use housemartin::{LedgerRevision, Resolution, RunError, Runner, StatementToResolve};
 
-// Statement 2 of the up of migration 1 failed. A person checked the target: it did not run.
-let statement = StatementToResolve { version: 1, section: Section::Up, position: 2 };
-runner.resolve(statement, Resolution::NotRun).await?;
+async fn record_review(
+    runner: &Runner,
+    statement: StatementToResolve,
+    answer: Resolution,
+    revision: LedgerRevision,
+) -> Result<(), RunError> {
+    runner.resolve(statement, answer, revision).await
+}
 ```
 
-After `Resolution::NotRun` the next `up` sends the statement again, and after `Resolution::Ran` it goes on after it. If a new file with an earlier version arrives while a migration is partly applied, `status` shows `pending-below-applied` for the earlier file. To run that file first, undo the effects of the interrupted attempt on the target and resolve each undone statement as not run.
+After `Resolution::NotRun` the next `up` sends the statement again, and after `Resolution::Ran` it goes on after it. If a new file with an earlier version arrives while a migration is partly applied, `status` shows `pending-below-applied` for the earlier file. To run that file first, undo the effects of the interrupted attempt on the target and resolve each undone statement as not run. Review a fresh status after each resolution.
 
 A killed run can leave its lock. Keep the entire `LockHolder` you inspected, including `id`, from `Runner::status` or `RunError::Locked`. When matching `RunError::Locked`, check the new `guarded` field. If it or `Status::is_guarded()` is true, wait for the release or takeover to finish. If interrupted, follow the [lock recovery steps](#lock-recovery). Only after a person verifies that the run and all its requests have stopped should the caller use `runner.unlock(&holder).await?`. Never clear a lock automatically.
 
@@ -230,6 +237,7 @@ Such a program has `check`, `status`, `up`, `down`, `resolve` and `unlock`, and 
 $ housemartin status --url http://localhost:8123
 server: http://localhost:8123
 ledger database: housemartin
+ledger revision: unavailable
 lock: none
 migrations:
   1  create_trades  pending
@@ -240,7 +248,7 @@ The text is for people and may change. With `--json` it prints one JSON object w
 
 ```text
 $ housemartin status --url http://localhost:8123 --json
-{"server":{"url":"http://localhost:8123","database":null},"ledger_database":"housemartin","lock":null,"lock_guarded":false,"migrations":[{"version":1,"name":"create_trades","file":"0001_create_trades.sql","state":"pending","reasons":[],"ahead":false}],"up":{"outcome":"apply","count":1}}
+{"server":{"url":"http://localhost:8123","database":null},"ledger_database":"housemartin","revision":null,"lock":null,"lock_guarded":false,"migrations":[{"version":1,"name":"create_trades","file":"0001_create_trades.sql","state":"pending","reasons":[],"ahead":false}],"up":{"outcome":"apply","count":1}}
 ```
 
 The exit status is 0 whenever the status was read, also when an `up` would be refused.
@@ -292,24 +300,24 @@ A failed parse check sends no migration statement for execution. If the server r
 
 Each attempt to send a migration statement gets its own query id. A later attempt gets a different id, even for the same statement. Use the original id to check for a running query before resolving an unknown outcome.
 
-After a statement sent for execution fails, the command line writes a hint with the two commands that record it, one with `--ran` and one with `--not-run`. There is no default. Here the second statement of a migration inserts into a table that does not exist (server answer captured with ClickHouse 27.1.1.785 on 23 December 2026, shown with the current message).
+After a failure, an unconfirmed outcome write or a lost lock with a statement in flight, run `status` with the same server, database and source. A lost reply can hide a successful write. Verify that the run and query have stopped, check the lock and guard, and inspect what actually changed. A server error alone cannot tell you whether the statement ran.
 
 ```text
-$ housemartin up --url http://localhost:8123
-error (statement-failed): statement 2 of the up of migration 1 (`create_trades`) has query id `housemartin-3`. The ledger records its outcome as unknown. Check `status` and inspect the target. Once the query has stopped, record what happened with `resolve` using version 1, section up and position 2. The request failed with Code: 60. DB::Exception: Table market.quotes does not exist. Maybe you meant system.quotas?. (UNKNOWN_TABLE) (version 27.1.1.785 (official build))
-hint: check status and inspect the target. Make sure no run is active and the statement has stopped. If it still needs a resolution, record what happened:
-  housemartin resolve --migration 1 --section up --statement 2 --url http://localhost:8123 --ran
-  housemartin resolve --migration 1 --section up --statement 2 --url http://localhost:8123 --not-run
+$ housemartin status --url http://localhost:8123
 ```
 
-The person checked the target, found that the statement did not run, and typed the second command:
+If a statement still waits, the ledger revision is available and status saw no lock or guard, status offers both choices. For example, after verifying that statement 2 never ran, use the `--not-run` command from the reviewed status. Use `--ran` only after confirming the effects. Keep the same credentials and connection settings, including any environment variables. Here `$reviewed` holds the value you inspected.
 
 ```text
-$ housemartin resolve --migration 1 --section up --statement 2 --url http://localhost:8123 --not-run
+$ housemartin resolve --migration 1 --section up --statement 2 --at "$reviewed" --url http://localhost:8123 --not-run
 server: http://localhost:8123
 recorded statement 2 of the up of migration 1 as not run
 the next up sends the statement again
 ```
+
+Use the exact `--at` value from the review, shown as `ledger revision` or `revision` in `status --json`. It combines the table UUID and the last sequence number. An absent or unverifiable revision appears as `unavailable` or JSON `null`. Verify the ledger identity before proceeding. Any new row or a different ledger invalidates a copied command. On `ledger-changed`, inspect status and the target again. Never update `--at` automatically or retry an unconfirmed write.
+
+For a deliberate repair of a finished statement or work already done on a stored down, verify the exact SQL and its effects and supply the revision from that review. A failed parse check alone calls for no resolution.
 
 `resolve` only records: it sends no statement of a migration. `--label <text>` puts a text of your own on the row of the ledger. The text that `resolve` prints is for people and may change.
 

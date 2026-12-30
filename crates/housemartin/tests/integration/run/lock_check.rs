@@ -9,7 +9,7 @@ use tokio::sync::Notify;
 use super::failure::one_table;
 use crate::relay::Pause;
 use crate::stored_row::row;
-use crate::target::{DatabaseUser, LOCK_BY_HAND, Target, holder_by_hand, macro_build};
+use crate::target::{DatabaseUser, LOCK_BY_HAND, Target, holder_by_hand, macro_build, revision_of};
 
 fn creates_guard(sql: &str) -> bool {
     sql.starts_with("CREATE TABLE") && sql.contains(".lock_guard ")
@@ -218,7 +218,7 @@ async fn a_lock_that_is_gone_while_a_statement_runs_ends_the_run_with_the_statem
         &query_id,
         "statement 1 of the up of migration 1 (`first`)",
         "query has stopped",
-        "which takes version 1, section up and position 1",
+        "the reviewed ledger revision and version 1, section up and position 1",
         "the statement request failed with ",
     ] {
         assert!(message.contains(part), "{message:?} does not show {part:?}");
@@ -292,7 +292,7 @@ async fn a_lock_that_is_replaced_while_a_statement_runs_survives_and_the_stateme
         position: 1,
     };
     runner
-        .resolve(statement, Resolution::Ran)
+        .resolve(statement, Resolution::Ran, revision_of(&runner).await)
         .await
         .expect("the statement can be resolved");
     runner
