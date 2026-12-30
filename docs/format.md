@@ -660,6 +660,8 @@ An `up` is refused with that reason. The case `conformance/listing/a-statement-w
 
 A *run* is one use of `up`, of `down`, of `resolve` or of `unlock`, on one server. This part covers a run of `up` or of `down`, the part [Resolve](#resolve) says what a run of `resolve` does, and the part [Unlock](#unlock) what a run of `unlock` does. The facts about a server in this part were checked against ClickHouse 27.1.1.785 on 22 December 2026.
 
+The runner sends `use_query_cache=0` with every request, starting with `SELECT currentDatabase()` ([record 0074](adr/0074-the-runner-bypasses-the-query-cache.md)). This includes status, dry runs and both preparing and executing a down. A cached ledger can hide a completed migration even under the lock. The runner overrides the setting on a copy of the caller's client and leaves the caller's own requests alone.
+
 ### The steps of a run
 
 A run of `up` or of `down` takes these steps in this order ([record 0043](adr/0043-the-steps-of-a-run.md)).
@@ -751,7 +753,7 @@ CREATE TABLE `housemartin`.lock (held UInt8) ENGINE = Null COMMENT '...'
 
 The table needs one column, because a server refuses a `CREATE TABLE` with none. It uses the `Null` engine, which keeps nothing that is written to it, so the table never holds data. For a limited account this engine needs one more grant, `TABLE ENGINE ON Null`.
 
-The comment is a JSON object with five strings. `user` is the database user, `since` the server's time in UTC, and `build` and `label` those of the run. Every acquisition, including a takeover, gets a fresh opaque `id`. Treat it as text, compare it exactly and never reuse it. The runner obtains three values together with `SELECT currentUser(), toString(now64(3, 'UTC')), lower(hex(generateUUIDv4()))` ([UUID functions](https://clickhouse.com/docs/reference/functions/regular-functions/uuid-functions#generateUUIDv4)). It disables the query cache for this request, lock comment reads, guard checks and the takeover access check. Use uncached reads for the ledger too.
+The comment is a JSON object with five strings. `user` is the database user, `since` the server's time in UTC, and `build` and `label` those of the run. Every acquisition, including a takeover, gets a fresh opaque `id`. Treat it as text, compare it exactly and never reuse it. The runner obtains three values together with `SELECT currentUser(), toString(now64(3, 'UTC')), lower(hex(generateUUIDv4()))` ([UUID functions](https://clickhouse.com/docs/reference/functions/regular-functions/uuid-functions#generateUUIDv4)).
 
 The ID must contain 32 hexadecimal digits and at least one nonzero digit. A missing or invalid ID reads as the empty string. A malformed object, including one with unexpected keys, reads as five empty strings. Such locks need [manual recovery](../README.md#lock-recovery).
 
@@ -809,17 +811,18 @@ If the final parse request receives a refusal with a nonzero error code, the run
 
 The server can refuse valid SQL because of the database user's limits. A stored down accepted by one user was refused with code 62 under `max_query_size=1024` ([preview test](../crates/housemartin/tests/integration/command_line/hint/statement.rs), ClickHouse 27.1.1.785, 29 December 2026). Check the SQL, limits and connection. A failed parse check alone gives no reason to change the target or record a resolution.
 
-The runner sends `max_query_size` with no request, so the limit on the length of a statement is the server's own, 262144 bytes by default. Settings that the caller's client already holds go with every request of the run.
+The runner keeps the caller's `max_query_size` setting. If the caller supplies none, the server's limit applies, 262144 bytes by default.
 
 ### Sending a statement
 
-Each statement is sent in a request of its own, byte for byte as the plan holds it, with no session ([record 0044](adr/0044-a-statement-that-needs-a-session-is-refused.md)). Nothing in the text is read as a placeholder. These request settings go with it ([record 0045](adr/0045-three-request-settings-go-with-every-statement.md)):
+Each statement is sent in a request of its own, byte for byte as the plan holds it, with no session ([record 0044](adr/0044-a-statement-that-needs-a-session-is-refused.md)). Nothing in the text is read as a placeholder. The runner leaves any `SETTINGS` clause intact and sends the request settings in [record 0045](adr/0045-three-request-settings-go-with-every-statement.md) and [record 0074](adr/0074-the-runner-bypasses-the-query-cache.md).
 
 | Request setting | Why |
 | --- | --- |
 | `wait_end_of_query=1` | The server answers only when the statement is over |
 | `mutations_sync=2` | A statement that starts a mutation waits for it, and a mutation that fails makes the statement fail |
 | `async_insert=0` | The data of an `INSERT` is written before the answer |
+| `use_query_cache=0` | A `SELECT` bypasses the query cache unless the statement explicitly enables it |
 
 The server lists the first one in `system.processes` under the name `http_wait_end_of_query`.
 

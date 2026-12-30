@@ -85,6 +85,8 @@ The first run creates the ledger, so there is no step before it. `down` takes a 
 
 **Keep the same current database for every command that shares a ledger.** A new ledger records the name the server selected, including a user's default. The runner keeps it for the command. If you get `database-differs`, check the server and ledger, then select the original database with `client.with_database("default")` or `--database default`, replacing `default` with the recorded name. Giving the same data a fresh ledger can apply migrations twice. SQL can still name other databases, as in `market.trades` above. If you get `ledger-not-bound`, see [Recovering an older ledger](#recovering-an-older-ledger).
 
+**Use a ClickHouse profile that permits `use_query_cache=0`.** The runner [bypasses the query cache](docs/adr/0074-the-runner-bypasses-the-query-cache.md) to avoid repeating migrations. In a test of the standalone tool on 30 December 2026, ClickHouse 27.1.1.785 with `use_query_cache=1 READONLY` rejected the first `SELECT currentDatabase()` with code 452. The tool reported `server-not-answering` and changed nothing.
+
 To look at a target before you act, call `status`. It shows who holds the lock and lists every migration with its state (applied, pending or stopped partway) and with each reason that an `up` would be refused because of it. It only reads, and a lock that is held does not refuse it. Here `runner` is what `housemartin::runner!(client, source)` makes:
 
 ```rust

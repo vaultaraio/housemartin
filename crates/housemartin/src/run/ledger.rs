@@ -161,7 +161,6 @@ pub(super) async fn check_read_access(target: &Target<'_>) -> Result<(), RunErro
         .client
         .query(&format!("{READ_LEDGER} LIMIT 0"))
         .bind(Identifier(target.ledger_database))
-        .with_setting("use_query_cache", "0")
         .execute()
         .await
         .map_err(request_failed("read the ledger"));

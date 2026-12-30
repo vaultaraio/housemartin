@@ -70,6 +70,35 @@ async fn an_up_or_resolution_invalidates_a_prepared_down() {
 
 #[tokio::test]
 #[ignore = "needs a ClickHouse server"]
+async fn a_cached_ledger_cannot_hide_a_change_after_preparing_a_down() {
+    let target = Target::new().await;
+    let runner = trades(&target);
+    runner
+        .up(UpCommand::To(1))
+        .await
+        .expect("the first migration creates trades");
+    let caller = target.client_with_query_cache().with_database(&target.data);
+    let reviewer = housemartin::runner!(caller, target.source(&[]));
+    let prepared = prepare_last(&reviewer).await;
+
+    runner
+        .up(UpCommand::To(2))
+        .await
+        .expect("the second migration adds note");
+    assert_refused(&target, prepared).await;
+
+    target
+        .execute(&format!(
+            "SELECT id, note FROM {}.trades LIMIT 0",
+            target.data
+        ))
+        .await;
+    let sequences: Vec<_> = target.rows().await.iter().map(|row| row.seq).collect();
+    assert_eq!(sequences, [1, 2, 3, 4, 5, 6]);
+}
+
+#[tokio::test]
+#[ignore = "needs a ClickHouse server"]
 async fn a_changed_stored_down_invalidates_a_prepared_down() {
     let target = Target::new().await;
     let runner = trades(&target);
