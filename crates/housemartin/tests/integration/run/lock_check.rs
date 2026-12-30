@@ -69,8 +69,9 @@ async fn a_lock_that_is_gone_while_a_statement_runs_ends_the_run_with_the_statem
         "wrote nothing more to the ledger",
         &query_id,
         "statement 1 of the up of migration 1 (`first`)",
+        "query has stopped",
         "which takes version 1, section up and position 1",
-        "the server's answer to the statement: ",
+        "the statement request failed with ",
     ] {
         assert!(message.contains(part), "{message:?} does not show {part:?}");
     }

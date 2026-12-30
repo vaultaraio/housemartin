@@ -229,7 +229,7 @@ async fn a_failed_statement_whose_row_cannot_be_written_gives_the_servers_answer
     assert_eq!((answer.error_code, request.error_code), (60, 469));
     let message = error.to_string();
     assert!(
-        message.contains("answered it with an error")
+        message.contains("The statement request failed with")
             && message.contains(&answer.message)
             && message.ends_with(&request.message),
         "{message}"

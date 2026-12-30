@@ -114,7 +114,9 @@ To see what an `up` or a `down` would send before anything changes, call `dry_ru
 
 When a person will confirm a down, call `let prepared = runner.prepare_down(command).await?`, show the migrations and statements in `prepared.plan()`, and call `prepared.execute().await?` only after confirmation. The runner holds no lock while the person decides. Under the lock it checks the current database, the ledger table and its last sequence number, and the full plan. If any changed, `down-changed` means this run reverted nothing. Prepare the down again and ask for fresh confirmation. A direct `runner.down(command)` runs without confirmation.
 
-A statement that fails stops every later `up` and `down` on its target until a person says whether it ran. The error names the statement: the version of its migration, its section and its position. Check the target, then tell the runner what you found:
+After a down accepts its plan under the lock, `Runner::down` and `PreparedDown::execute` report a failure as `RunError::DownInterrupted`. Match its boxed `error` for the original cause. `kind()` still gives that cause’s kind. `reverted` lists the versions whose closing rows this run confirmed, `planned` counts the original migrations, and `version_to_keep` is the highest applied version the plan would leave, or 0 for none. A lost reply can hide a successful write or lock release. Check `Runner::status` and inspect the target. If every planned reversion was confirmed, the down is complete. Check the lock. If work remains, review a fresh plan with `DownCommand::To(version_to_keep)` against the original plan before confirming it.
+
+A statement with an unknown outcome blocks `up` and `down` until a person resolves it. The error gives the migration version, section and statement position. Check `status`, make sure the run and its query have stopped, and inspect the target. If a resolution is still needed, record what you found.
 
 ```rust
 use housemartin::{Resolution, Section, StatementToResolve};
@@ -126,7 +128,7 @@ runner.resolve(statement, Resolution::NotRun).await?;
 
 After `Resolution::NotRun` the next `up` sends the statement again, and after `Resolution::Ran` it goes on after it. If a new file with an earlier version arrives while a migration is partly applied, `status` shows `pending-below-applied` for the earlier file. To run that file first, undo the effects of the interrupted attempt on the target and resolve each undone statement as not run.
 
-A run whose process was killed leaves its lock, and every later run is refused with `locked`. The error gives four values that name the lock. **Make sure first that no run is alive**: `unlock` cannot check it, and clearing the lock of a live run can leave a ledger that every later run refuses. A program must not call it by itself. Then give the four values to `unlock`, which clears the lock and records in the ledger that it did:
+A killed run can leave its lock. While it remains, later runs are refused with `locked`. The error gives four values that name the lock. **Make sure first that no run is alive**: `unlock` cannot check it, and clearing the lock of a live run can leave a ledger that every later run refuses. A program must not call it by itself. Then give the four values to `unlock`, which clears the lock and records in the ledger that it did:
 
 ```rust
 use housemartin::LockHolder;
@@ -292,12 +294,18 @@ error (confirmation-needed): the command asks before it changes the target, and 
 
 `down --dry-run` prints the plan and asks nothing. `up` and `down` take `--label <text>`, which the ledger records on every row of the run. When the result of a run cannot be printed, the command ends with `output-not-written` although the run may have been carried out: read a `status` to find out.
 
-A statement that fails stops every later `up` and `down` on its target until a person says whether it ran. After the error, the command line writes a hint with the two commands that record it, one with `--ran` and one with `--not-run`. There is no default. Here the second statement of a migration inserts into a table that does not exist (captured with ClickHouse 27.1.1.785 on 23 December 2026):
+**Do not repeat a count after an interrupted down.** Suppose versions 1, 2 and 3 are applied. If `down 2` reverts version 3 and stops before starting version 2, another `down 2` could also revert version 1. Check `status` with the same source and server options, make sure the run and its last query have stopped, and inspect the target and ledger for unconfirmed changes. If the original goal still holds, review `down --to 1 --dry-run`. Compare the preview with the original plan. Only version 2 should remain. If all closing rows were confirmed and only the lock release failed, check the lock. The down is complete.
+
+A failed parse check sends no migration statement for execution. If the server refuses the final parse request with a nonzero error code, the error is `statement-not-parsed`. Check the SQL and the database user's limits, including `max_query_size`. A failed request without a code, including a missing reply, gives `request-failed`. Neither failure calls for a manual revert or `resolve`, including when previewing a stored down.
+
+Each attempt to send a migration statement gets its own query id. A later attempt gets a different id, even for the same statement. Use the original id to check for a running query before resolving an unknown outcome.
+
+After a statement sent for execution fails, the command line writes a hint with the two commands that record it, one with `--ran` and one with `--not-run`. There is no default. Here the second statement of a migration inserts into a table that does not exist (server answer captured with ClickHouse 27.1.1.785 on 23 December 2026, shown with the current message).
 
 ```text
 $ housemartin up --url http://localhost:8123
-error (statement-failed): statement 2 of the up of migration 1 (`create_trades`) failed, with query id `housemartin-3`; the ledger records it as unknown, and no up or down runs until a person checks on the target whether the statement ran and records that with resolve, which takes version 1, section up and position 2; the server's answer: Code: 60. DB::Exception: Table market.quotes does not exist. Maybe you meant system.quotas?. (UNKNOWN_TABLE) (version 27.1.1.785 (official build))
-hint: check on the target whether the statement ran, then record it with one of these commands:
+error (statement-failed): statement 2 of the up of migration 1 (`create_trades`) has query id `housemartin-3`. The ledger records its outcome as unknown. Check `status` and inspect the target. Once the query has stopped, record what happened with `resolve` using version 1, section up and position 2. The request failed with Code: 60. DB::Exception: Table market.quotes does not exist. Maybe you meant system.quotas?. (UNKNOWN_TABLE) (version 27.1.1.785 (official build))
+hint: check status and inspect the target. Make sure no run is active and the statement has stopped. If it still needs a resolution, record what happened:
   housemartin resolve --migration 1 --section up --statement 2 --url http://localhost:8123 --ran
   housemartin resolve --migration 1 --section up --statement 2 --url http://localhost:8123 --not-run
 ```
@@ -313,7 +321,7 @@ the next up sends the statement again
 
 `resolve` only records: it sends no statement of a migration. `--label <text>` puts a text of your own on the row of the ledger. The text that `resolve` prints is for people and may change.
 
-A run whose process was killed leaves its lock, and every later `up`, `down` and `resolve` is refused with `locked`. **Make sure first that no run is alive**: `unlock` cannot check it, and clearing the lock of a live run can leave a ledger that every later run refuses. `unlock` shows the lock that it found and asks, and only the answer `yes` goes on:
+A killed run can leave its lock. While it remains, `up`, `down` and `resolve` are refused with `locked`. **Make sure first that no run is alive**: `unlock` cannot check it, and clearing the lock of a live run can leave a ledger that every later run refuses. `unlock` shows the lock that it found and asks, and only the answer `yes` goes on:
 
 ```text
 $ housemartin unlock --url http://localhost:8123

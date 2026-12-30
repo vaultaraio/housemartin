@@ -1,5 +1,4 @@
-//! The parse check: before the first statement is sent, the server parses every statement of the
-//! plan and runs none of them.
+//! The server checks the whole plan before the runner sends any statement for execution.
 
 use clickhouse::Client;
 use housemartin_core::{ClosingRow, Plan, Section, without_data_after_values};
@@ -7,12 +6,10 @@ use housemartin_core::{ClosingRow, Plan, Section, without_data_after_values};
 use super::error::RunError;
 use super::request_error::RequestError;
 
-/// What the server answered to the whole text, and to the text without its data when the
-/// statement holds data.
-type Refusal = (RequestError, Option<RequestError>);
+/// A second failure must preserve the server's first refusal of the whole text.
+type ParseErrors = (RequestError, Option<RequestError>);
 
-/// Checks every statement of the plan in `section`, and for an up the down of each migration,
-/// which the run will store.
+/// An up must also check each down before storing it in the ledger.
 pub(super) async fn check(client: &Client, plan: &Plan, section: Section) -> Result<(), RunError> {
     for migration in plan.migrations() {
         let statements = migration
@@ -27,30 +24,53 @@ pub(super) async fn check(client: &Client, plan: &Plan, section: Section) -> Res
             .zip(down)
             .map(|(position, text)| (Section::Down, position, text.as_str()));
         for (section, position, text) in statements.chain(down) {
-            check_text(client, text)
-                .await
-                .map_err(
-                    |(answer, answer_without_data)| RunError::StatementNotParsed {
-                        version: migration.version().get(),
-                        name: migration.name().to_string(),
-                        section,
-                        position,
-                        answer,
-                        answer_without_data,
+            let Err((answer, answer_without_data)) = check_text(client, text).await else {
+                continue;
+            };
+            let version = migration.version().get();
+            let name = migration.name();
+            let last = answer_without_data.as_ref().unwrap_or(&answer);
+            if last.error_code == 0 {
+                let section = section.name();
+                let detail = match answer_without_data {
+                    Some(second) => format!(
+                        "The server refused the whole text with {answer}\nThe request without data failed with {second}"
+                    ),
+                    None => answer.message,
+                };
+                return Err(RunError::RequestFailed {
+                    purpose: "complete the parse check",
+                    error: RequestError {
+                        error_code: 0,
+                        message: format!(
+                            "statement {position} of the {section} of migration {version} (`{name}`) was not sent for execution. {detail}"
+                        ),
                     },
-                )?;
+                });
+            }
+            return Err(RunError::StatementNotParsed {
+                version,
+                name: name.to_string(),
+                section,
+                position,
+                answer,
+                answer_without_data,
+            });
         }
     }
     Ok(())
 }
 
-/// A server refuses a text longer than its `max_query_size`, data included, so a refused `INSERT`
-/// is tried once more without its data. The whole text goes first, because a cut can break a
-/// statement that only uses `VALUES` as a name.
-async fn check_text(client: &Client, text: &str) -> Result<(), Refusal> {
+/// Data can put an `INSERT` over `max_query_size`. Check the whole text first because
+/// cutting it at `VALUES` can break a statement that uses that word as a name.
+async fn check_text(client: &Client, text: &str) -> Result<(), ParseErrors> {
     let Err(answer) = parse(client, text).await else {
         return Ok(());
     };
+    // The client can report `BadResponse` when the reply body was lost.
+    if answer.error_code == 0 {
+        return Err((answer, None));
+    }
     let Some(without_data) = without_data_after_values(text) else {
         return Err((answer, None));
     };

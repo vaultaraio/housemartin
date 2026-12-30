@@ -126,9 +126,9 @@ impl Runner {
     /// **It is a look, and it can be out of date.** The `up` reads the ledger again under the lock,
     /// and makes the plan and the parse check again. While another run is alive, the ledger can
     /// hold a statement that is started and has no outcome yet, and the dry run then ends with
-    /// `statement-waiting-for-a-person` although that statement is running. So before a
-    /// [`Runner::resolve`], look with [`Runner::status`] for a holder of the lock, make sure that
-    /// no run is alive, and check the target.
+    /// `statement-waiting-for-a-person` although that statement is running. Before calling
+    /// [`Runner::resolve`], check the lock with [`Runner::status`], make sure the run and
+    /// query have stopped, and inspect the target.
     ///
     /// **A plan does not promise that the `up` succeeds**, for two reasons:
     ///
@@ -165,10 +165,12 @@ impl Runner {
     ///
     /// # Errors
     ///
-    /// What would end the `up` before its first statement: [`RunError::ServerNotAnswering`] when
-    /// the server does not answer, [`RunError::RequestFailed`] when the read of the ledger fails,
-    /// [`RunError::Ledger`] for a ledger that the core refuses, [`RunError::Plan`] when the `up` is
-    /// refused and [`RunError::StatementNotParsed`] when a statement does not pass the parse check.
+    /// [`RunError::ServerNotAnswering`] means the first request failed. A failed read or a
+    /// parse failure without a server error code gives [`RunError::RequestFailed`].
+    /// If the server refuses the final parse request with an error code, the runner returns
+    /// [`RunError::StatementNotParsed`].
+    ///
+    /// The core can refuse the ledger ([`RunError::Ledger`]) or the plan ([`RunError::Plan`]).
     /// [`RunError::DatabaseDiffers`] or [`RunError::LedgerNotBound`] means the runner could not
     /// verify the ledger for this database. It is never [`RunError::Locked`].
     /// [`RunError::kind`] names the error.
@@ -186,12 +188,8 @@ impl Runner {
     ///
     /// # Errors
     ///
-    /// What would end the `down` before its first statement: [`RunError::ServerNotAnswering`] when
-    /// the server does not answer, [`RunError::RequestFailed`] when the read of the ledger fails,
-    /// [`RunError::Ledger`] for a ledger that the core refuses, [`RunError::Plan`] when the `down`
-    /// is refused and [`RunError::StatementNotParsed`] when a statement does not pass the parse
-    /// check. The same database checks apply as for [`Runner::dry_run_up`].
-    /// It is never [`RunError::Locked`]. [`RunError::kind`] names the error.
+    /// The same errors can occur as for [`Runner::dry_run_up`]. A dry run returns each
+    /// error directly because it never starts a down under the lock.
     pub async fn dry_run_down(&self, command: DownCommand) -> Result<Plan, RunError> {
         self.dry_run(Command::Down(command)).await
     }
