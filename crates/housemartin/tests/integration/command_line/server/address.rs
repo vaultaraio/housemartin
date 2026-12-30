@@ -175,8 +175,9 @@ fn every_command_that_needs_a_server_refuses_an_address_whose_query_holds_more_t
         "hm_ledger_parameter_in_address",
         &one_file(),
     );
-    let commands: [&[&str]; 5] = [
+    let commands: [&[&str]; 6] = [
         &["status"],
+        &["history"],
         &["up"],
         &["down", "1", "--yes"],
         &[

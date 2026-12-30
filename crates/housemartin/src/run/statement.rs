@@ -10,6 +10,10 @@ use super::ledger::{LedgerWriter, NewRow, row_not_written};
 use super::lock::StepError;
 use super::request_error::RequestError;
 
+pub(super) fn query_id(database: &str, seq: u64) -> String {
+    format!("{database}-{seq}")
+}
+
 pub(super) async fn carry_out(
     writer: &mut LedgerWriter<'_>,
     migration: &PlannedMigration,
@@ -41,7 +45,7 @@ async fn carry_out_statement(
         .write(started)
         .await
         .map_err(row_not_written("write that a statement is started"))?;
-    let query_id = format!("{}-{seq}", writer.target.ledger_database);
+    let query_id = query_id(writer.target.ledger_database, seq);
     let sent_at = Instant::now();
     let answer = send(&writer.target.client, statement.text(), &query_id).await;
     let elapsed_ms = u32::try_from(sent_at.elapsed().as_millis()).unwrap_or(u32::MAX);

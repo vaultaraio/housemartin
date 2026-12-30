@@ -22,7 +22,9 @@ fn help_lists_the_commands_and_the_options_of_each_program() {
     assert_eq!(tool_help.err, "");
     assert_eq!(
         listed_commands(&tool_help.out),
-        ["new", "check", "status", "up", "down", "resolve", "unlock"]
+        [
+            "new", "check", "status", "history", "up", "down", "resolve", "unlock"
+        ]
     );
     assert!(
         tool_help.out.contains("--source <FOLDER>") && tool_help.out.contains("--version"),
@@ -35,7 +37,9 @@ fn help_lists_the_commands_and_the_options_of_each_program() {
     assert_eq!(program_help.err, "");
     assert_eq!(
         listed_commands(&program_help.out),
-        ["check", "status", "up", "down", "resolve", "unlock"]
+        [
+            "check", "status", "history", "up", "down", "resolve", "unlock"
+        ]
     );
     assert!(
         !program_help.out.contains("--source"),
@@ -52,6 +56,8 @@ fn help_lists_the_commands_and_the_options_of_each_program() {
         (&tool, "status", "--url <ADDRESS>"),
         (&tool, "status", "[default: http://localhost:8123]"),
         (&program, "status", "--ask-password"),
+        (&program, "history", "--json"),
+        (&tool, "history", "--details"),
         (&program, "resolve", "--migration <VERSION>"),
         (&tool, "unlock", "--since <TIME>"),
         (&program, "unlock", "--label <TEXT>"),
@@ -93,7 +99,7 @@ fn wrong_usage_ends_with_status_2_and_the_parsers_message() {
         (&tool, &["status", "--password", "x"], "'--password'"),
         (&tool, &["check", "--url", "x"], "'--url'"),
         (&program, &["--url", "x", "status"], "'--url'"),
-        (&tool, &["history"], "'history'"),
+        (&tool, &["histroy"], "'histroy'"),
         (&tool, &["help"], "'help'"),
         (&tool, &["new"], "<NAME>"),
         (&program, &["new", "x"], "'new'"),

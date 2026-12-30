@@ -23,8 +23,8 @@ pub struct LockHolder {
     pub label: String,
 }
 
-/// Why a run, a status or a dry run ended before its end, or why a runner refused a name before any
-/// run.
+/// Why a run, a status, a history or a dry run ended before its end, or why a runner refused a
+/// name before any run.
 ///
 /// The text of a message is for people and may change. [`RunError::kind`] is the error's stable
 /// name in the format.
@@ -45,8 +45,8 @@ pub enum RunError {
         /// The name as it was given.
         value: String,
     },
-    /// The first request of a run, of a status or of a dry run, which checks that the server
-    /// answers, failed.
+    /// The first request of a run, of a status, of a history or of a dry run, which checks that
+    /// the server answers, failed.
     #[error(
         "the check that the server answers failed, so nothing was changed; check the address, the credentials and the database of the client, and that the server runs: {error}"
     )]
@@ -54,7 +54,7 @@ pub enum RunError {
         /// What the request gave.
         error: RequestError,
     },
-    /// A request that a run, a status or a dry run sends for itself failed.
+    /// A request that a run, a status, a history or a dry run sends for itself failed.
     #[error(
         "could not {purpose}. Check `status` and the target before proceeding. The request failed with {error}"
     )]
@@ -349,8 +349,8 @@ impl RunError {
     }
 }
 
-/// Turns the client's error for a request of a run, of a status or of a dry run into
-/// [`RunError::RequestFailed`].
+/// Turns the client's error for a request of a run, of a status, of a history or of a dry run
+/// into [`RunError::RequestFailed`].
 pub(super) fn request_failed(
     purpose: &'static str,
 ) -> impl FnOnce(clickhouse::error::Error) -> RunError {

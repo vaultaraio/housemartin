@@ -5,6 +5,7 @@ mod confirm;
 mod down;
 mod frame;
 mod hint;
+mod history;
 mod new;
 mod resolve;
 mod server;

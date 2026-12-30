@@ -15,7 +15,7 @@ pub enum Resolution {
     NotRun,
 }
 
-/// The table identity and last checked sequence number from one status.
+/// The table identity and last checked sequence number from one status or history.
 /// `Display` and `FromStr` use the same `UUID:LAST` text as the command line.
 /// Keep it with the statement and resolution until [`super::Runner::resolve`] records them.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -66,17 +66,25 @@ impl LedgerRevision {
         (table.current_database == target.current_database).then_some(table.ledger_uuid)
     }
 
-    // A replacement must never give old rows its identity, even at the same sequence number.
     pub(super) async fn read(target: &Target<'_>) -> Result<(LedgerState, Option<Self>), RunError> {
+        Self::with_rows(target, ledger::read_state(target)).await
+    }
+
+    // The identity is read before and after the rows. A table that replaces the ledger in between
+    // must never give its identity to the old rows, even at the same sequence number.
+    pub(super) async fn with_rows<T>(
+        target: &Target<'_>,
+        read: impl Future<Output = Result<(T, u64), RunError>>,
+    ) -> Result<(T, Option<Self>), RunError> {
         let before = Self::ledger_uuid(target).await;
-        let (state, last) = ledger::read_state(target).await?;
+        let (rows, last) = read.await?;
         let revision = match before {
             Some(uuid) if Self::ledger_uuid(target).await.as_ref() == Some(&uuid) => {
                 Some(Self { uuid, last })
             }
             _ => None,
         };
-        Ok((state, revision))
+        Ok((rows, revision))
     }
 
     pub(super) async fn check_identity(&self, target: &Target<'_>) -> Result<(), RunError> {

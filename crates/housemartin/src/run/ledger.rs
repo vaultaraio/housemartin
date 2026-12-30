@@ -158,7 +158,7 @@ fn check_binding(target: &Target<'_>, comment: Option<&str>) -> Result<(), RunEr
 /// The columns that a rule reads. Keep the fields in the order of the `SELECT`: a client with
 /// validation turned off reads the columns by position.
 #[derive(Row, Deserialize)]
-struct StoredRow {
+pub(super) struct StoredRow {
     seq: u64,
     kind: String,
     format: u16,
@@ -200,9 +200,12 @@ async fn read(target: &Target<'_>) -> Result<Vec<LedgerRow>, RunError> {
         .fetch_all()
         .await
         .map_err(request_failed("read the ledger"))?;
-    Ok(rows
-        .into_iter()
-        .map(|row| LedgerRow {
+    Ok(rows.into_iter().map(LedgerRow::from).collect())
+}
+
+impl From<StoredRow> for LedgerRow {
+    fn from(row: StoredRow) -> Self {
+        LedgerRow {
             sequence_number: row.seq,
             kind: row.kind,
             format: row.format,
@@ -214,8 +217,8 @@ async fn read(target: &Target<'_>) -> Result<Vec<LedgerRow>, RunError> {
             checksum: row.checksum,
             down: row.down,
             ran: row.ran,
-        })
-        .collect())
+        }
+    }
 }
 
 /// Reads the ledger and has the core check it. It creates nothing: when the ledger's database or
@@ -232,7 +235,7 @@ pub(super) async fn read_state(target: &Target<'_>) -> Result<(LedgerState, u64)
 
 /// The core checks that sequence numbers start at one and have no gap or repeat, so the
 /// number of rows is also the last sequence number.
-async fn checked(
+pub(super) async fn checked(
     target: &Target<'_>,
     rows: Vec<LedgerRow>,
 ) -> Result<(LedgerState, u64), RunError> {

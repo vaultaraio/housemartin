@@ -211,6 +211,7 @@ async fn a_different_database_refuses_every_command_before_the_lock() {
     };
     target.lock_by_hand(LOCK_BY_HAND).await;
     assert_eq!(runner.status().await, Err(expected.clone()));
+    assert_eq!(runner.history().await, Err(expected.clone()));
     assert_eq!(
         runner.dry_run_up(UpCommand::All).await,
         Err(expected.clone())
