@@ -394,3 +394,46 @@ async fn a_status_of_a_server_that_does_not_answer_ends_at_its_first_step() {
 
     assert_eq!(error.kind(), "server-not-answering");
 }
+
+#[tokio::test]
+#[ignore = "needs a ClickHouse server"]
+async fn status_does_not_give_old_rows_a_new_revision() {
+    let target = Target::new().await;
+    let files = one_table(&target).1;
+    target.up(&files).await;
+    let database = &target.ledger;
+    target
+        .execute(&format!(
+            "CREATE TABLE {database}.copy CLONE AS {database}.ledger"
+        ))
+        .await;
+    target
+        .execute(&format!("TRUNCATE TABLE {database}.copy"))
+        .await;
+    let old = target.state().await;
+    let read = async |client| {
+        housemartin::runner!(client, target.source(&files))
+            .status()
+            .await
+    };
+    let unidentified = crate::relay::Pause::LoseAnswer(|sql| sql.contains("toString(uuid)"))
+        .during(read, async || {})
+        .await
+        .expect("the missing UUID reply does not prevent checking the ledger");
+    assert_eq!(unidentified.ledger(), &old);
+    assert_eq!(unidentified.revision(), None);
+
+    let status = crate::relay::Pause::After(|sql| sql.starts_with("SELECT seq, kind"))
+        .during(read, async || {
+            target
+                .execute(&format!(
+                    "EXCHANGE TABLES {database}.ledger AND {database}.copy"
+                ))
+                .await
+        })
+        .await
+        .expect("the original rows are still useful");
+    assert_eq!(status.ledger(), &old);
+    assert_eq!(status.revision(), None);
+    assert!(target.rows().await.is_empty());
+}

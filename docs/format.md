@@ -856,6 +856,7 @@ When the write of `started` is unconfirmed, the runner does not send the stateme
 | `locked` | The lock exists | the ledger's database, `id`, `user`, `since`, `build` and `label` of the lock, and whether it is guarded |
 | `lock-guarded` | The guard is held or a release or takeover was interrupted | the ledger's database |
 | `lock-not-identified` | The lock has no recognized ID | the ledger's database |
+| `ledger-changed` | A resolution cannot verify the reviewed ledger identity and last sequence number. Check status and review the target again | none |
 | `ledger-not-identified` | A down has migrations to revert but preparation found no visible, nonzero UUID for the ledger | the ledger's database |
 | `down-changed` | A prepared down finds a different current database, ledger table, last sequence number or plan, including a plan now refused | no details |
 | `lock-not-released` | The run finished its work but could not confirm release of the lock | the ledger's database, `id`, `user`, `since`, `build` and `label` of the run's own lock, and the request's error |
@@ -867,7 +868,7 @@ When the write of `started` is unconfirmed, the runner does not send the stateme
 | `outcome-not-written` | The runner could not confirm the write of an outcome | version, name, section, position, query id, the statement's error if it failed, and the error of the write |
 | `lock-lost` | A run read its lock before a row or before the release, and the table `lock` was gone or its comment did not hold the five values that the run wrote | the ledger's database; `id`, `user`, `since`, `build` and `label` of the run's own lock; the same five of the lock that was found, or that none was found; and, when a statement was sent and has no outcome row, its version, name, section, position, query id and the statement's error if it failed |
 
-The error of a request is an error code, read as above, and a text. When no answer came, the text includes the client's message followed by each of its causes, joined with `": "`. The [kinds of a ledger, of a plan and of a resolve](#error-kinds) reach the caller unchanged, with two exceptions. An unlock gives an error of the ledger inside `unlock-not-recorded`. A prepared down whose plan is refused under the lock gives `down-changed`. A run of `resolve` can end with `server-not-answering`, `request-failed`, `database-differs`, `ledger-not-bound`, `locked`, `lock-guarded`, `lock-not-identified`, `lock-not-released` or `lock-lost`. A run of `unlock` can end with `server-not-answering`, `request-failed`, `database-differs`, `ledger-not-bound`, `not-locked`, `lock-guarded`, `lock-not-identified`, `lock-differs`, `unlock-not-recorded`, `lock-not-released` or `lock-lost`. A [status](#status) is not a run, and [its kinds](#the-kinds-that-a-status-can-end-with) are listed with it. A [dry run](#a-dry-run) is not a run either, and [its kinds](#the-kinds-that-a-dry-run-can-end-with) are listed with it. `bad-ledger-database` and `ledger-not-identified` come before a run starts.
+The error of a request is an error code, read as above, and a text. When no answer came, the text includes the client's message followed by each of its causes, joined with `": "`. The [kinds of a ledger, of a plan and of a resolve](#error-kinds) reach the caller unchanged, with two exceptions. An unlock gives an error of the ledger inside `unlock-not-recorded`. A prepared down whose plan is refused under the lock gives `down-changed`. A run of `resolve` can end with `ledger-changed`, `server-not-answering`, `request-failed`, `database-differs`, `ledger-not-bound`, `locked`, `lock-guarded`, `lock-not-identified`, `lock-not-released` or `lock-lost`. A run of `unlock` can end with `server-not-answering`, `request-failed`, `database-differs`, `ledger-not-bound`, `not-locked`, `lock-guarded`, `lock-not-identified`, `lock-differs`, `unlock-not-recorded`, `lock-not-released` or `lock-lost`. A [status](#status) is not a run, and [its kinds](#the-kinds-that-a-status-can-end-with) are listed with it. A [dry run](#a-dry-run) is not a run either, and [its kinds](#the-kinds-that-a-dry-run-can-end-with) are listed with it. `bad-ledger-database` and `ledger-not-identified` come before a run starts.
 
 Apart from `bad-ledger-database`, the kinds of a run have no case in the conformance suite, because a case holds no server, and each implementation tests those against a real server. The rule behind `bad-ledger-database` has its cases with the settings, in `read/`, and the check of a name that a caller gives needs no server.
 
@@ -896,20 +897,24 @@ A resolve is not refused because a statement waits for a person or because a mig
 
 The rule checks nothing else. Rule (a) does not ask whether the migration is applied or pending and does not look at the state of the statement. A row from before the attempt does not count. Rule (b) is the only way this tool writes a `resolved` row with no `started` row before it.
 
-The error holds the three values as they were given. The errors `statement-waiting-for-a-person`, `statement-failed` and `outcome-not-written`, and `lock-lost` when it holds a statement, each give the version, the section and the position of their statement, which are the three values that a resolve takes. `statement-not-parsed` identifies the statement too, but a parse check creates no attempt. Rule (b) remains available to record work already done independently of the check.
+The error holds the three values as they were given. The errors `statement-waiting-for-a-person`, `statement-failed` and `outcome-not-written`, and `lock-lost` when it holds a statement, each give the version, the section and the position of their statement, which together identify the statement within the reviewed ledger. `statement-not-parsed` identifies the statement too, but a parse check creates no attempt. Rule (b) remains available to record work already done independently of the check.
+
+### The ledger revision
+
+The revision is the visible nonzero UUID of the ledger table in [system.tables](https://clickhouse.com/docs/reference/system-tables/tables), a colon and its last checked sequence number, 0 for an empty table. The runner checks the current database and UUID as for [a prepared down](#a-prepared-down). The UUID has 8, 4, 4, 4 and 12 hexadecimal digits separated by hyphens. The sequence number is an unsigned decimal integer up to 18446744073709551615. Keep this value from the review. Refreshing it automatically could apply an old decision to a later attempt.
 
 ### The steps of a resolve
 
-A run of `resolve` takes these steps in this order. The first three are those of [the steps of a run](#the-steps-of-a-run).
+A person reviews [status](#status), checks that the run and its queries have stopped and inspects the target. Keep that ledger revision with the version, section, position and decision ([record 0075](adr/0075-resolve-only-the-reviewed-ledger.md)). Use the same target and settings. A lost answer can hide a successful write. A status that already shows a confirmed outcome calls for no resolution of that failure.
 
-1. Read the current database with `SELECT currentDatabase()` and check [the database binding](#the-database-binding).
-2. Create [the ledger's database](#the-ledgers-database-and-table) if it is missing, take [the lock](#the-lock), and create the table `ledger` if it is missing.
-3. [Read the whole ledger](#what-is-read-and-written), check its database binding under the lock, then [check its rows](#the-checks-of-a-ledger).
+1. Read the current database with `SELECT currentDatabase()` and check [the database binding](#the-database-binding). Verify the reviewed ledger UUID before taking the lock. Create no database or ledger.
+2. Take [the lock](#the-lock).
+3. Read the ledger and check its binding and rows as in a status. Verify the same ledger UUID across this read and the same last sequence number as in the review.
 4. Ask [the rule](#which-statement-can-be-resolved) whether the statement can be resolved.
 5. Write [one row](#the-row) `resolved` with the next sequence number.
 6. Release the lock.
 
-The run reads [its lock](#the-lock) before step 5 and before step 6, as a run of `up` does. The run ends at the first step that fails, and releases the lock as a run of `up` does. A run that does not live to step 6 leaves the lock, and its row may or may not be written. On a target with no ledger the steps still create it ([record 0042](adr/0042-the-ledger-is-created-on-first-use.md)), and the rule then refuses the statement. No statement of a migration is sent, and there is no parse check.
+The run checks its own lock before writing and before releasing. On failure it stops and attempts release as an `up` does. A crash or a lost reply can leave a lock or an unconfirmed write. Inspect status and the target again. A missing identity, a failed UUID lookup, a replacement table or any intervening row gives `ledger-changed` and writes no resolution. A binding or ledger error still ends the command. A resolve sends no migration statement and performs no parse check.
 
 ### The row
 
@@ -1028,18 +1033,19 @@ A status takes these steps in this order, on [the ledger's database](#the-ledger
 
    A success, code 81 (no such database) and code 60 (no such table) leave the result at "no lock". The read of step 2 stands, also when a lock was taken between the two reads. Any other error ends the status with `request-failed`.
 4. Check [the guard](#the-lock) directly, even when no lock was visible. Success means held. Only code 60 or 81 means absent. Any other error gives `request-failed`.
-5. Read the whole ledger with the `SELECT` of [what is read and written](#what-is-read-and-written), sent to the table directly. Code 81 and code 60 from that read mean [a ledger with no row](#a-target-with-no-ledger). On success check [the database binding](#the-database-binding), then [the rows](#the-checks-of-a-ledger).
-6. Make [the plan](#the-plan) of `up`, with no `--to`, from the source and [the state of the ledger](#the-state-of-a-ledger).
-7. Make [the listing](#the-listing) from the same two.
+5. Read the current database and visible nonzero ledger UUID. Read the whole ledger with the `SELECT` of [what is read and written](#what-is-read-and-written), sent to the table directly. Code 81 and code 60 from that read mean [a ledger with no row](#a-target-with-no-ledger). On success check [the database binding](#the-database-binding), then [the rows](#the-checks-of-a-ledger).
+6. If an identity was visible at step 5, read it again. Offer a revision only for the same verified identity on both sides of the checked rows. A failed UUID lookup leaves the revision unavailable. The checks of the binding and rows remain mandatory.
+7. Make [the plan](#the-plan) of `up`, with no `--to`, from the source and [the state of the ledger](#the-state-of-a-ledger).
+8. Make [the listing](#the-listing) from the same two.
 
-A status creates nothing, takes no lock and writes no row. It sends no request twice. A lock that is held does not refuse it.
+A status creates nothing, takes no lock and writes no row. A lock that is held does not refuse it.
 
 ### What a status returns
 
 - The name of the ledger's database in use.
 - The five values of the holder of the lock, or that no lock was seen.
 - Whether the guard was held, even if the lock was absent.
-- The state of the ledger.
+- The state of the ledger and its [revision](#the-ledger-revision) when available.
 - The plan of that `up`, or the error that refuses it. The error is part of what is returned. It is not the error of the status.
 - The listing.
 
@@ -1073,9 +1079,9 @@ A ledger that the user may not read is `request-failed` with the server's text, 
 
 **A status is a look, and it can be out of date.** The lock, guard and ledger are read separately in that order, so a run that is alive can show a statement as started, and so as waiting for a person, while that statement is running. When a status shows a holder of the lock and a statement that waits, the run of the lock may be alive and the statement may be running now: do not resolve it and do not unlock. Wait and look again, or make sure that the run is dead. When a status shows no holder, a run may still be alive too. A run can take the lock after the lock was read, and its `started` row can then be in the ledger that is read next. So look again before a `resolve`.
 
-A [resolve](#resolve) takes nothing from a status. It takes the lock itself, so it is refused with `locked` while a run holds the lock, and it reads the ledger again and refuses a statement that the ledger does not hold to resolve. An [unlock](#unlock) compares all five values again under the guard. A changed holder gives `lock-differs`, a missing lock `not-locked`.
+A [resolve](#resolve) takes the revision seen in this status and compares it again under the lock. If a run finished a waiting statement in the meantime, its outcome row invalidates the old resolution even if another attempt now waits in the same place. An [unlock](#unlock) compares all five values again under the guard. A changed holder gives `lock-differs`, a missing lock `not-locked`.
 
-These checks do not cover everything. A resolve accepts a statement whose state has changed since the look, because a resolution is a person's word about a statement of an attempt, whatever its state. For example, a status shows statement 2 as started. The run then finishes statement 2, fails at statement 3 and releases the lock. A person who resolves statement 2 as not run from the old look is not refused, and once statement 3 is resolved too, the next `up` sends statement 2 again. So look again, and check the target itself, just before a resolve.
+The revision assumes an append-only ledger and writers that respect the lock on one server. It cannot detect a change to the target outside the ledger, a rewrite of rows in place or the restoration of a table under its old UUID and sequence number. Keep writers stopped during ledger maintenance. Use fresh identities after a restore and repeat the target inspection.
 
 ### The kinds that a status can end with
 
@@ -1187,7 +1193,7 @@ All of these refusals come before any request is sent.
 
 #### The text
 
-The text is for people and is not part of the format. It holds, in this order: the address; the database, when one is named; the name of the ledger's database; who holds the lock, or that no lock was seen; a warning when the guard is held; one line for each entry of [the listing](#the-listing) with its version, name and state, a mark when it has no file and a mark when it is ahead, and under it each of its reasons; and what an `up` would do now. An identified lock without a guard and a statement that waits for a person each have their [hint](#the-hint) under them.
+The text is for people and is not part of the format. It holds, in this order: the address; the database, when one is named; the name of the ledger's database; its revision or `unavailable`; who holds the lock, or that no lock was seen; a warning when the guard is held; one line for each entry of [the listing](#the-listing) with its version, name and state, a mark when it has no file and a mark when it is ahead, and under it each of its reasons; and what an `up` would do now. An identified lock without a guard and a statement that waits for a person each have their [hint](#the-hint) under them.
 
 #### The JSON
 
@@ -1197,6 +1203,7 @@ With `--json`, `status` prints one JSON object and a line end, and nothing else 
 | --- | --- |
 | `server` | object with `url`, the address in use, written as it was given, and `database`, the database that the option, its variable or the address names, or `null` |
 | `ledger_database` | text |
+| `revision` | [Ledger revision](#the-ledger-revision) as text or `null` when absent or unverifiable |
 | `lock` | `null`, or an object with `id`, `user`, `since`, `build` and `label`. An empty ID calls for [manual recovery](../README.md#lock-recovery) |
 | `lock_guarded` | `true` if the guard was held, otherwise `false` |
 | `migrations` | array with one object for each entry of the listing, in its order: `version` (number), `name`, `file` (text or `null`), `state` (`applied`, `partly-reverted`, `partly-applied` or `pending`), `reasons` (array) and `ahead` (`true` or `false`) |
@@ -1274,11 +1281,12 @@ The exit status is 0 when the command did what was asked, also when there was no
 | `--migration <version>` | The version of the statement's migration: a whole number from 1 to 18446744073709551615 |
 | `--section <up\|down>` | The section of the statement: `up` or `down`, in lowercase |
 | `--statement <position>` | The position of the statement in its section: a whole number from 1 to 4294967295 |
+| `--at <UUID:LAST>` | The [ledger revision](#the-ledger-revision) from the status reviewed for this decision |
 | `--ran` | The resolution: the statement ran |
 | `--not-run` | The resolution: the statement did not run |
 | `--label <text>` | [The label](adr/0049-where-the-build-and-the-label-come-from.md) of the run, stored as given. Without the option the label is empty |
 
-The first three options hold the three values that the error which named the statement gives. All three are needed, and so is exactly one of `--ran` and `--not-run`: there is no default resolution. A missing option, both flags, neither flag and a value that the table does not allow are wrong usage, and no request is sent. The command also takes [the options that name the server](#the-options-that-name-the-server).
+The first three options hold the three values that the error which named the statement gives. All three and `--at` are required, along with exactly one of `--ran` and `--not-run`: there is no default resolution. A missing option, both flags, neither flag and a value that the table does not allow are wrong usage, and no request is sent. The command also takes [the options that name the server](#the-options-that-name-the-server).
 
 The text that `resolve` prints is for people and is not part of the format. It holds, in this order: the address; the database, when one is named; the statement and the resolution that were recorded; and what the next `up` or `down` does with the statement. The exit status is 0 when the row was written, the lock was released and the text was printed.
 
@@ -1327,18 +1335,18 @@ After the line of some errors, a command writes a *hint* to standard error: a li
 
 | Error | The hint gives |
 | --- | --- |
-| `statement-failed`, `outcome-not-written`, `statement-waiting-for-a-person` | `resolve` for that statement, once with `--ran` and once with `--not-run` |
+| `statement-failed`, `outcome-not-written`, `statement-waiting-for-a-person`, `ledger-changed` | `status` for a fresh review of the attempt and target |
 | `request-failed` after `down` accepted its plan under the lock | `status` and a fresh `down --to N --dry-run` using the original stopping version, to review only after inspecting the target |
 | `locked` without a guard | `unlock --lock-id <ID> --since "<time>"` after checking that the holder and its queries have stopped |
 | `locked` with a guard, `lock-not-released` | `status` to inspect the lock and guard |
 | `folder-not-read` | `new`, to make the folder and its first migration |
-| `lock-lost` that holds a statement | `resolve` for that statement, once with `--ran` and once with `--not-run` |
+| `lock-lost` that holds a statement | `status` for a fresh review of the attempt and target |
 
 No other error has one. `lock-lost` with no statement has none, because it leaves no statement of this run to resolve, and a lock that is there is not one that this run may clear. `unlock-not-recorded` has none because its lock is already cleared. `statement-not-parsed` never has a hint. A failure of a parse request or a preview never creates a statement to resolve. A preview can still see a statement waiting from a different run. Before resolving, check `status`, make sure the run and query have stopped, and verify the outcome on the target.
 
 A command in a hint starts with the file name of the program that was started. It repeats `--source`, `--url`, `--user`, `--database` and `--ask-password` as they were typed, and the command `new` repeats `--source` alone. A `--source` that names the default folder is not repeated. A value that a POSIX shell would split or change is in single quotes. An address is repeated only after the command accepted it, by the rules of [the options that name the server](#the-options-that-name-the-server). A hint never holds the password that was typed at the terminal, or anything that came from a variable.
 
-The text of `status` shows the same hints under an identified lock without a guard and under a statement that waits for a person. When it shows both, look at the lock first: its run may be alive and the statement may be running, and a `resolve` is refused with `locked` while the lock is held.
+The text of `status` gives an unlock hint under an identified lock without a guard. For a statement waiting for a person, only a verified revision with no observed holder or guard permits both `resolve` commands. Each carries the reviewed revision as `--at`. Wait for the lock and guard to clear, check that the run and query have stopped and inspect the target first. A failed parse check alone calls for no resolution.
 
 A hint is for people and its text is not part of the format. A program reads the kind of the error and never the hint.
 

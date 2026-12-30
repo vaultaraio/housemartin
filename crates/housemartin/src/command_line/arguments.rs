@@ -214,6 +214,12 @@ pub(super) struct ResolveArguments {
         help = "The position of the statement in its section, counted from 1"
     )]
     pub(super) statement: u32,
+    #[arg(
+        long,
+        value_name = "UUID:LAST",
+        help = "The ledger revision reviewed in status"
+    )]
+    pub(super) at: crate::LedgerRevision,
     #[command(flatten)]
     pub(super) resolution: ResolutionFlags,
     #[arg(

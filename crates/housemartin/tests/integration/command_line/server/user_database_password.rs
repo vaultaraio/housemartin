@@ -11,16 +11,17 @@ use crate::command_line::{
     environment, folder_with, no_shown_question, program, run, run_apart, server_url, tool,
     typed_with_folder,
 };
-use crate::target::{DatabaseUser, Target};
+use crate::target::{DatabaseUser, Target, revision_of};
 
 /// The password of the database users of these tests, on a throwaway server.
 const PASSWORD: &str = "a-test-password";
 
 /// The text of a status of a target on which the one file is applied.
-fn applied_text(url: &str, ledger: &str) -> String {
+fn applied_text(url: &str, ledger: &str, revision: &str) -> String {
     format!(
         "server: {url}\n\
          ledger database: {ledger}\n\
+         ledger revision: {revision}\n\
          lock: none\n\
          migrations:\n\
          \x20 1  first  applied\n\
@@ -145,9 +146,30 @@ async fn a_ledger_cannot_follow_a_change_of_database() {
         switched_up.out,
         switched_down.out
     );
+    let client = target.client.clone().with_database(original);
+    let revision = revision_of(&housemartin::runner!(client, target.source(&[])))
+        .await
+        .to_string();
+    let resolve = arguments(
+        "resolve",
+        &[
+            "--database",
+            switched,
+            "--migration",
+            "1",
+            "--section",
+            "down",
+            "--statement",
+            "1",
+            "--at",
+            &revision,
+            "--ran",
+        ],
+    );
     for ran in [
         switched_up,
         switched_down,
+        run_apart(tool(), &resolve).await,
         run_apart(variable, &arguments("up", &["--dry-run"])).await,
         run_apart(tool(), &arguments("status", &["--user", &user.name])).await,
     ] {
@@ -186,7 +208,10 @@ async fn the_password_comes_from_the_variable() {
         |word: &str| tool().with_environment(environment(&[("HOUSEMARTIN_PASSWORD", word)]));
 
     let ran = run_apart(password(PASSWORD), &arguments).await;
-    printed(&ran, &applied_text(&url, ledger));
+    printed(
+        &ran,
+        &applied_text(&url, ledger, &target.revision().await.to_string()),
+    );
 
     for command_line in [tool(), password("another-word")] {
         let ran = run_apart(command_line, &arguments).await;
@@ -231,7 +256,10 @@ async fn ask_password_asks_on_the_terminal_and_the_variable_is_not_read() {
     )
     .await;
 
-    printed(&ran, &applied_text(&url, ledger));
+    printed(
+        &ran,
+        &applied_text(&url, ledger, &target.revision().await.to_string()),
+    );
 }
 
 #[test]

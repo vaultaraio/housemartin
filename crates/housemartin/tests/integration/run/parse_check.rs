@@ -8,7 +8,7 @@ use std::num::NonZeroU64;
 use housemartin::{DownCommand, Resolution, RunError, Section, StatementToResolve, UpCommand};
 
 use crate::stored_row::row;
-use crate::target::Target;
+use crate::target::{Target, revision_of};
 
 /// Runs an up that must stop at the parse check, and checks that it left nothing behind.
 async fn refused_up(target: &Target, files: &[(&str, String)]) -> RunError {
@@ -155,6 +155,7 @@ async fn a_stored_down_statement_that_the_server_cannot_parse_can_be_resolved_as
                 position,
             },
             Resolution::Ran,
+            revision_of(&runner).await,
         )
         .await
         .expect("the statement can be resolved");

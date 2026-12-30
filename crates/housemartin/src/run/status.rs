@@ -4,7 +4,7 @@
 use housemartin_core::{LedgerState, Listing, Plan, PlanError, UpCommand};
 
 use super::error::{LockHolder, RunError};
-use super::{Runner, ledger, lock};
+use super::{LedgerRevision, Runner, lock};
 
 /// What a target looked like when [`Runner::status`] read it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,6 +13,7 @@ pub struct Status {
     lock_holder: Option<LockHolder>,
     lock_guarded: bool,
     ledger: LedgerState,
+    revision: Option<LedgerRevision>,
     up_plan: Result<Plan, PlanError>,
     listing: Listing,
 }
@@ -36,6 +37,13 @@ impl Status {
     #[must_use]
     pub fn is_guarded(&self) -> bool {
         self.lock_guarded
+    }
+
+    /// Pass this revision to [`Runner::resolve`] after reviewing this status and the target.
+    /// A missing ledger or an unverifiable table identity gives `None`.
+    #[must_use]
+    pub fn revision(&self) -> Option<LedgerRevision> {
+        self.revision.clone()
     }
 
     /// What the ledger says about each migration that has a row, as the core reads it.
@@ -68,6 +76,7 @@ impl Runner {
     ///
     /// - the name of the ledger's database in use,
     /// - the holder of the lock, if there is a lock, and whether the guard is held,
+    /// - the ledger revision when its table can be identified,
     /// - the state of the ledger: what is applied, what stopped partway and which statement waits
     ///   for a person,
     /// - what an `up` of every pending migration would do now: its plan, or the reason that the
@@ -95,17 +104,14 @@ impl Runner {
     ///   the lock was read, and its `started` row can then be in the ledger that is read next. So
     ///   look again before a `resolve`.
     ///
-    /// [`Runner::resolve`] takes nothing from a status. It takes the lock itself, so it is
-    /// refused with `locked` while a run holds the lock, and it reads the ledger again and
-    /// refuses a statement that the ledger does not hold to resolve. [`Runner::unlock`] clears
-    /// the lock only if all five values still match under the guard. Every new lock has
-    /// its own ID. An empty ID calls for the lock recovery steps in the README.
-    /// Check [`Status::is_guarded`] even if there is no lock. A guard that remains
-    /// after an interruption calls for the same recovery steps.
+    /// [`Runner::resolve`] requires the [`Status::revision`] that was reviewed. It takes the
+    /// lock and checks that the ledger is still the same table with the same last sequence
+    /// number. A person still needs to check the target and verify that the run and all
+    /// its requests have stopped.
     ///
-    /// These checks do not cover everything: `resolve` accepts a statement whose state has changed
-    /// since the look, because a resolution is a person's word about a statement of an attempt,
-    /// whatever its state. So look again, and check the target itself, just before a `resolve`.
+    /// Check [`Status::is_guarded`] even when no lock is visible.
+    /// [`Runner::unlock`] checks all five values under the guard. An empty lock ID or
+    /// a guard that remains after an interruption calls for the lock recovery steps in the README.
     ///
     /// # What it needs, and its limit
     ///
@@ -155,15 +161,16 @@ impl Runner {
     /// # Errors
     ///
     /// [`RunError::ServerNotAnswering`] when the server does not answer,
-    /// [`RunError::RequestFailed`] when a read fails, and [`RunError::Ledger`] for a ledger that
+    /// [`RunError::RequestFailed`] when a required read fails, and [`RunError::Ledger`] for a ledger that
     /// the core refuses. A ledger from another database gives [`RunError::DatabaseDiffers`] and
     /// one without a recognized binding gives [`RunError::LedgerNotBound`].
-    /// It is never [`RunError::Plan`].
+    /// If only the table identity lookup fails, [`Status::revision`] returns `None`.
+    /// A plan error stays in [`Status::up_plan`].
     pub async fn status(&self) -> Result<Status, RunError> {
         let target = self.target().await?;
         let lock_holder = lock::holder(&target).await?;
         let lock_guarded = lock::is_guarded(&target).await?;
-        let (ledger, _) = ledger::read_state(&target).await?;
+        let (ledger, revision) = LedgerRevision::read(&target).await?;
         let up_plan = Plan::up(&self.source, &ledger, UpCommand::All);
         let listing = Listing::of(&self.source, &ledger);
         Ok(Status {
@@ -171,6 +178,7 @@ impl Runner {
             lock_holder,
             lock_guarded,
             ledger,
+            revision,
             up_plan,
             listing,
         })

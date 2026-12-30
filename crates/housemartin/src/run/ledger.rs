@@ -10,6 +10,25 @@ use super::error::{LockHolder, RunError, request_failed};
 use super::lock::{self, StepError};
 use super::{LockedRun, Target};
 
+#[derive(Debug, PartialEq, Eq, clickhouse::Row, serde::Deserialize)]
+pub(super) struct LedgerIdentity {
+    pub(super) current_database: String,
+    pub(super) ledger_uuid: String,
+}
+
+pub(super) async fn identify(target: &Target<'_>) -> Result<Option<LedgerIdentity>, RunError> {
+    target
+        .client
+        .query(
+            "SELECT currentDatabase() AS current_database, toString(uuid) AS ledger_uuid \
+             FROM system.tables WHERE database = ? AND name = 'ledger' AND notEmpty(uuid) LIMIT 1",
+        )
+        .bind(target.ledger_database)
+        .fetch_optional()
+        .await
+        .map_err(request_failed("identify the ledger"))
+}
+
 const CREATE_TABLE: &str = "CREATE TABLE IF NOT EXISTS ?.ledger (
     seq UInt64,
     at DateTime64(3, 'UTC') DEFAULT now64(3),
@@ -256,15 +275,17 @@ impl<'a> LedgerWriter<'a> {
     /// Creates the table if it is missing, reads the whole ledger and has the core check it. Only
     /// the run that holds the lock may call it.
     pub(super) async fn open(run: LockedRun<'a>) -> Result<(Self, LedgerState), RunError> {
-        let LockedRun { target, holder } = run;
-        create_table(target).await?;
-        let (state, last) = checked(target, read(target).await?).await?;
-        let writer = Self {
-            target,
-            holder,
+        create_table(run.target).await?;
+        let (state, last) = checked(run.target, read(run.target).await?).await?;
+        Ok((Self::new(run, last), state))
+    }
+
+    pub(super) fn new(run: LockedRun<'a>, last: u64) -> Self {
+        Self {
+            target: run.target,
+            holder: run.holder,
             last,
-        };
-        Ok((writer, state))
+        }
     }
 
     pub(super) fn last_sequence_number(&self) -> u64 {

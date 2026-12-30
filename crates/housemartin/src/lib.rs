@@ -88,8 +88,8 @@ pub use clickhouse;
 pub use folder::{FolderError, read_folder};
 pub use housemartin_core::*;
 pub use run::{
-    LockHolder, PreparedDown, RequestError, Resolution, RunError, Runner, StatementWithNoOutcome,
-    Status,
+    InvalidLedgerRevision, LedgerRevision, LockHolder, PreparedDown, RequestError, Resolution,
+    RunError, Runner, StatementWithNoOutcome, Status,
 };
 
 /// `housemartin::runner!(client, source)` makes a [`Runner`] whose build names the calling
@@ -187,8 +187,8 @@ macro_rules! source {
 ///   that would ask is refused.
 /// - `up` and `down` take `--dry-run`, which prints each statement that would be sent and changes
 ///   nothing, and `--label <text>`, which every row of the run holds in the ledger.
-/// - `resolve` records whether a failed statement ran, after a person checked the target:
-///   `resolve --migration <version> --section <up|down> --statement <position>` with `--ran` or
+/// - `resolve` records whether a statement ran, after reviewing `status` and checking the target:
+///   `resolve --migration <version> --section <up|down> --statement <position> --at <UUID:LAST>` with `--ran` or
 ///   `--not-run`, and `--label <text>` for a label on the row. It sends no statement of a migration.
 /// - `unlock` clears a stale lock after a person verifies that the run and its requests
 ///   have stopped. Confirm with `yes` or supply `--lock-id <ID>` from the inspected lock.

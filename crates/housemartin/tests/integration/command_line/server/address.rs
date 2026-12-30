@@ -188,6 +188,8 @@ fn every_command_that_needs_a_server_refuses_an_address_whose_query_holds_more_t
             "--statement",
             "1",
             "--not-run",
+            "--at",
+            "12345678-1234-1234-1234-123456789abc:1",
         ],
         &[
             "unlock",

@@ -74,23 +74,16 @@ impl Typed {
                 }
                 cause => self.hint_for_run(cause),
             },
-            RunError::StatementFailed {
-                version,
-                section,
-                position,
-                ..
+            RunError::StatementFailed { .. }
+            | RunError::OutcomeNotWritten { .. }
+            | RunError::Plan(PlanError::StatementWaitingForAPerson { .. })
+            | RunError::LockLost {
+                statement: Some(_), ..
             }
-            | RunError::OutcomeNotWritten {
-                version,
-                section,
-                position,
-                ..
-            }
-            | RunError::Plan(PlanError::StatementWaitingForAPerson {
-                version,
-                section,
-                position,
-            }) => Some(self.hint_for_statement(*version, section.name(), *position)),
+            | RunError::LedgerChanged => Some(Hint {
+                advice: "check status and inspect the target. Make sure no run is active and the statement has stopped. Review the current attempt before resolving",
+                commands: vec![self.status_command()],
+            }),
             RunError::Locked {
                 holder,
                 guarded: false,
@@ -99,41 +92,40 @@ impl Typed {
             RunError::Locked { guarded: true, .. } | RunError::LockNotReleased { .. } => {
                 Some(Hint {
                     advice: "check the lock guard and follow the lock recovery steps in the README before proceeding",
-                    commands: vec![format!(
-                        "{} status{}{}",
-                        self.program, self.source, self.server
-                    )],
+                    commands: vec![self.status_command()],
                 })
             }
-            RunError::LockLost {
-                statement: Some(statement),
-                ..
-            } => Some(self.hint_for_statement(
-                statement.version,
-                statement.section.name(),
-                statement.position,
-            )),
             _ => None,
         }
     }
 
+    fn status_command(&self) -> String {
+        format!("{} status{}{}", self.program, self.source, self.server)
+    }
+
     fn hint_for_down_preview(&self, version_to_keep: u64) -> Hint {
-        let options = format!("{}{}", self.source, self.server);
         Hint {
             advice: "check status and inspect the target for unconfirmed changes before reviewing a new plan",
             commands: vec![
-                format!("{} status{options}", self.program),
+                self.status_command(),
                 format!(
-                    "{} down --to {version_to_keep} --dry-run{options}",
-                    self.program
+                    "{} down --to {version_to_keep} --dry-run{}{}",
+                    self.program, self.source, self.server
                 ),
             ],
         }
     }
 
     /// A statement can still be running when a status shows it as waiting.
-    pub(super) fn hint_for_statement(&self, version: u64, section: &str, position: u32) -> Hint {
-        let command = self.resolve_command(version, section, position);
+    pub(super) fn hint_for_statement(
+        &self,
+        (version, section, position): (u64, &str, u32),
+        revision: &str,
+    ) -> Hint {
+        let command = format!(
+            "{} resolve --migration {version} --section {section} --statement {position} --at {revision}{}{}",
+            self.program, self.source, self.server
+        );
         Hint {
             advice: "check status and inspect the target. Make sure no run is active and the statement has stopped. If it still needs a resolution, record what happened",
             commands: vec![format!("{command} --ran"), format!("{command} --not-run")],
@@ -156,14 +148,6 @@ impl Typed {
                 self.server
             )],
         })
-    }
-
-    /// The command that resolves a statement, up to the flag that gives the resolution.
-    fn resolve_command(&self, version: u64, section: &str, position: u32) -> String {
-        format!(
-            "{} resolve --migration {version} --section {section} --statement {position}{}{}",
-            self.program, self.source, self.server
-        )
     }
 
     /// The hint for a source folder that cannot be listed.
@@ -339,9 +323,8 @@ mod tests {
             error: std::io::ErrorKind::NotFound.into(),
         };
 
-        let resolve = "hint: check status and inspect the target. Make sure no run is active and the statement has stopped. If it still needs a resolution, record what happened:
-  housemartin resolve --migration 3 --section down --statement 2 --ran
-  housemartin resolve --migration 3 --section down --statement 2 --not-run";
+        let review = "hint: check status and inspect the target. Make sure no run is active and the statement has stopped. Review the current attempt before resolving:
+  housemartin status";
         let unlock = "hint: check status and make sure the run and its queries have stopped. Only clear the lock if it still matches:
   housemartin unlock --lock-id id --since '2026-01-02 03:04:05.006'";
         let inspect = "hint: check the lock guard and follow the lock recovery steps in the README before proceeding:
@@ -350,9 +333,10 @@ mod tests {
   housemartin new \"<name>\"";
 
         let cases = [
-            (failed.into(), Some(resolve)),
-            (not_written.into(), Some(resolve)),
-            (waiting.into(), Some(resolve)),
+            (failed.into(), Some(review)),
+            (RunError::LedgerChanged.into(), Some(review)),
+            (not_written.into(), Some(review)),
+            (waiting.into(), Some(review)),
             (not_parsed.into(), None),
             (locked.into(), Some(unlock)),
             (not_released.clone().into(), Some(inspect)),
@@ -369,7 +353,7 @@ mod tests {
             (differs.into(), None),
             (not_recorded.into(), None),
             (folder.into(), Some(new)),
-            (lost_with_statement.into(), Some(resolve)),
+            (lost_with_statement.into(), Some(review)),
             (lost(None).into(), None),
         ];
         for (error, expected) in cases {

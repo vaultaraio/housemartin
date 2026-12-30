@@ -23,15 +23,21 @@ pub(super) fn as_written(value: &str) -> String {
     }
 }
 
+pub(super) fn status_hint(program: &str, options: &str) -> String {
+    format!(
+        "hint: check status and inspect the target. Make sure no run is active and the statement has stopped. Review the current attempt before resolving:\n  {program} status{options}\n"
+    )
+}
+
 /// The hint that gives the two commands which resolve a statement. `options` is what a command
 /// repeats of what was typed, each option after a space.
 pub(super) fn resolve_hint(
     program: &str,
-    (version, section, position): (u64, &str, u32),
+    (version, section, position, revision): (u64, &str, u32, &str),
     options: &str,
 ) -> String {
     let command = format!(
-        "  {program} resolve --migration {version} --section {section} --statement {position}{options}"
+        "  {program} resolve --migration {version} --section {section} --statement {position} --at {revision}{options}"
     );
     format!(
         "hint: check status and inspect the target. Make sure no run is active and the statement has stopped. If it still needs a resolution, record what happened:\n\

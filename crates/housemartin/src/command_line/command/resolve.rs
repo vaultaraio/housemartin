@@ -35,7 +35,7 @@ pub(super) fn resolve(
         (Resolution::NotRun, "not run", "sends the statement again")
     };
     let runner = runner.with_label(arguments.label.clone().unwrap_or_default());
-    wait_for(runner.resolve(statement, resolution))??;
+    wait_for(runner.resolve(statement, resolution, arguments.at.clone()))??;
 
     // The name of a section is also the name of the one command that sends its statements.
     let section = section.name();

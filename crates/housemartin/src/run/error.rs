@@ -172,6 +172,11 @@ pub enum RunError {
         "the target or the plan for the down changed after the preview. This run reverted nothing. Check the target and preview the down again before confirming it"
     )]
     DownChanged,
+    /// The reviewed ledger is missing, unverifiable or has changed.
+    #[error(
+        "the reviewed ledger revision has changed or could not be verified. Check status again and inspect the target before resolving"
+    )]
+    LedgerChanged,
     /// The down failed after the runner accepted its plan under the lock.
     /// The original error keeps its kind even when only the lock release failed.
     #[error(
@@ -227,7 +232,7 @@ pub enum RunError {
     },
     /// A statement was sent and failed. The ledger records it as unknown.
     #[error(
-        "statement {position} of the {} of migration {version} (`{name}`) has query id `{query_id}`. The ledger records its outcome as unknown. Check `status` and inspect the target. Once the query has stopped, record what happened with `resolve` using version {version}, section {} and position {position}. The request failed with {answer}",
+        "statement {position} of the {} of migration {version} (`{name}`) has query id `{query_id}`. The ledger records its outcome as unknown. Check `status` and inspect the target. Make sure the run and query have stopped. If the statement is still waiting, use `resolve` with the reviewed ledger revision and version {version}, section {} and position {position}. The request failed with {answer}",
         .section.name(), .section.name()
     )]
     StatementFailed {
@@ -246,7 +251,7 @@ pub enum RunError {
     },
     /// A statement was sent, and the runner could not confirm the write of its outcome.
     #[error(
-        "statement {position} of the {} of migration {version} (`{name}`) was sent with query id `{query_id}`. The runner could not confirm the outcome row. Check `status`, make sure the query has stopped and inspect the target. If the statement still needs a resolution, use `resolve` with version {version}, section {} and position {position}. {}",
+        "statement {position} of the {} of migration {version} (`{name}`) was sent with query id `{query_id}`. The runner could not confirm the outcome row. Check `status`, make sure the query has stopped and inspect the target. If the statement still needs a resolution, use `resolve` with the reviewed ledger revision and version {version}, section {} and position {position}. {}",
         .section.name(), .section.name(), unrecorded_outcome(.answer.as_deref(), .error)
     )]
     OutcomeNotWritten {
@@ -332,6 +337,7 @@ impl RunError {
             Self::Ledger(error) => error.kind(),
             Self::Plan(error) => error.kind(),
             Self::DownChanged => "down-changed",
+            Self::LedgerChanged => "ledger-changed",
             Self::DownInterrupted { error, .. } => error.kind(),
             Self::LedgerNotIdentified { .. } => "ledger-not-identified",
             Self::Resolve(error) => error.kind(),
@@ -411,6 +417,6 @@ fn left_to_resolve(statement: Option<&StatementWithNoOutcome>) -> String {
         |answer| format!("the statement request failed with {answer}"),
     );
     format!(
-        "statement {position} of the {section} of migration {version} (`{name}`) was sent with query id `{query_id}`. This run left it as started. Check `status`, make sure the query has stopped and inspect the target. If it still needs a resolution, record what happened with `resolve`, which takes version {version}, section {section} and position {position}. For this attempt, {answer}"
+        "statement {position} of the {section} of migration {version} (`{name}`) was sent with query id `{query_id}`. This run left it as started. Check `status`, make sure the query has stopped and inspect the target. If it still needs a resolution, use `resolve` with the reviewed ledger revision and version {version}, section {section} and position {position}. For this attempt, {answer}"
     )
 }

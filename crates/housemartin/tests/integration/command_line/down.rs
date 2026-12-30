@@ -77,8 +77,10 @@ async fn an_interrupted_count_advises_a_preview_to_the_original_version() {
     ] {
         assert!(failed.err.contains(part), "{}", failed.err);
     }
+    // The source path itself can contain the word "resolve".
+    let advice = failed.err.replace(&options, "");
     for unsafe_command in ["run the command again", "down 2", "--yes", "resolve"] {
-        assert!(!failed.err.contains(unsafe_command), "{}", failed.err);
+        assert!(!advice.contains(unsafe_command), "{}", failed.err);
     }
     let rows = target.rows().await;
     assert_eq!(rows.len(), 12);

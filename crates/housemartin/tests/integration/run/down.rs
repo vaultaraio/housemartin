@@ -6,7 +6,7 @@ use housemartin::{
     DownCommand, PreparedDown, Resolution, RunError, Runner, Section, StatementToResolve, UpCommand,
 };
 
-use crate::target::{DatabaseUser, Target};
+use crate::target::{DatabaseUser, Target, revision_of};
 
 const LAST: DownCommand = DownCommand::Count(NonZeroU64::MIN);
 
@@ -55,7 +55,7 @@ async fn an_up_or_resolution_invalidates_a_prepared_down() {
         position: 1,
     };
     runner
-        .resolve(statement, Resolution::NotRun)
+        .resolve(statement, Resolution::NotRun, revision_of(&runner).await)
         .await
         .expect("a stored down can be resolved");
     assert_refused(&target, before_resolve).await;
@@ -242,12 +242,7 @@ async fn preparing_a_down_is_read_only() {
 async fn an_unverifiable_ledger_cannot_be_approved() {
     let target = Target::new().await;
     // Tables in an Ordinary database have a zero UUID on ClickHouse 27.1.1.785.
-    target
-        .execute(&format!(
-            "CREATE DATABASE {} ENGINE = Ordinary SETTINGS allow_deprecated_database_ordinary = 1",
-            target.ledger
-        ))
-        .await;
+    target.create_ordinary_ledger_database().await;
     let runner = trades(&target);
     runner.up(UpCommand::All).await.expect("the up succeeds");
     let rows = target.rows().await;

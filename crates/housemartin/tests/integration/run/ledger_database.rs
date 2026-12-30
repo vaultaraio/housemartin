@@ -10,7 +10,7 @@ use housemartin::{
 
 use super::failure::{create_the_missing_table, into_a_missing_table, one_table};
 use crate::stored_row::row;
-use crate::target::{DatabaseUser, LOCK_BY_HAND, Target, holder_by_hand};
+use crate::target::{DatabaseUser, LOCK_BY_HAND, Target, holder_by_hand, revision_of};
 
 #[tokio::test]
 #[ignore = "needs a ClickHouse server"]
@@ -125,7 +125,7 @@ async fn every_other_command_uses_the_ledger_database_that_the_runner_was_given(
         position: 2,
     };
     runner
-        .resolve(statement, Resolution::NotRun)
+        .resolve(statement, Resolution::NotRun, revision_of(&runner).await)
         .await
         .expect("the statement can be resolved");
     runner
@@ -177,7 +177,8 @@ async fn a_different_database_refuses_every_command_before_the_lock() {
         "SELECT 1;\n-- housemartin:down\nSELECT 2;\n".into(),
     )]);
     let original = target.client.clone().with_database(&target.data);
-    housemartin::runner!(original, source.clone())
+    let initial = housemartin::runner!(original, source.clone());
+    initial
         .up(UpCommand::All)
         .await
         .expect("the first up creates the ledger");
@@ -194,6 +195,7 @@ async fn a_different_database_refuses_every_command_before_the_lock() {
         format!(r#"{{"housemartin:database:v1":"{}"}}"#, target.data)
     );
 
+    let reviewed = revision_of(&initial).await;
     let switched = target.client.clone().with_database(&other.data);
     let runner = housemartin::runner!(switched.clone(), source);
     let expected = RunError::DatabaseDiffers {
@@ -221,7 +223,7 @@ async fn a_different_database_refuses_every_command_before_the_lock() {
     assert_eq!(runner.up(UpCommand::All).await, Err(expected.clone()));
     assert_eq!(runner.down(down).await, Err(expected.clone()));
     assert_eq!(
-        runner.resolve(statement, Resolution::Ran).await,
+        runner.resolve(statement, Resolution::Ran, reviewed).await,
         Err(expected.clone())
     );
     assert_eq!(runner.unlock(&holder_by_hand()).await, Err(expected));
