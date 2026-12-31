@@ -218,9 +218,10 @@ macro_rules! source {
 ///
 /// A result goes to standard output. An error goes to standard error as
 /// `error (<kind>): <message>`, where the kind is the error's stable name. After some errors a hint
-/// follows on standard error, with the command to type next. `status` shows the same hints in its
-/// text. A hint is for people: a program reads the kind and never the hint. The status is 0 when the
-/// command did what was asked, 1 when it was refused or failed and 2 when it was typed wrong.
+/// follows on standard error, with each command to type next. The text of `status` can give a hint
+/// too, under a lock that is held and under a statement that waits for a person. A hint is for
+/// people: a program reads the kind and never the hint. The status is 0 when the command did what
+/// was asked, 1 when it was refused or failed and 2 when it was typed wrong.
 #[cfg(feature = "cli")]
 #[macro_export]
 macro_rules! command_line {

@@ -16,8 +16,7 @@ mod unlock;
 
 use clickhouse::Client;
 use housemartin_core::{
-    DownCommand, LedgerState, Plan, PlanError, Section, Settings, Source, StatementToResolve,
-    UpCommand,
+    DownCommand, LedgerState, Plan, PlanError, Section, Settings, Source, UpCommand,
 };
 
 use ledger::LedgerWriter;
@@ -213,110 +212,6 @@ impl Runner {
     /// `DownCommand::To(version_to_keep)` because repeating a count can revert more migrations.
     pub async fn down(&self, command: DownCommand) -> Result<Plan, RunError> {
         self.run(Command::Down(command), None).await
-    }
-
-    /// Records what a person found on the target about a statement: that it ran, or that it did
-    /// not. It is the way out when a statement waits for a person. `statement` holds the version,
-    /// the section and the position that the error which named the statement gives. After
-    /// [`Resolution::Ran`] the next `up` or `down` leaves the statement out, and after
-    /// [`Resolution::NotRun`] it sends it again.
-    ///
-    /// A statement that waits is not the only one that can be resolved. So can a finished
-    /// statement of a migration that stopped partway, when a person undid it by hand and resolves
-    /// it as not run. A resolution can also record work already done on a stored down, even
-    /// before a `down` has sent it. A failed parse check alone calls for no resolution.
-    ///
-    /// This only records the resolution. Check the target first and make sure that no run or
-    /// query for the statement is still active.
-    /// Keep the revision from [`Status::revision`], or from [`RunError::StatementFailed`], with
-    /// the statement that was reviewed.
-    /// If the ledger changes or the runner cannot verify the revision, review status and
-    /// the target again before deciding what happened. Never refresh a revision automatically.
-    /// The source is used for its settings only.
-    ///
-    /// The run reads its lock before it writes the row and before it releases the lock. When the
-    /// lock is no longer its own, because it was cleared or replaced while the run was alive, the
-    /// run stops and ends with [`RunError::LockLost`].
-    ///
-    /// Dropping the future, as a timeout or a `select` can, may leave the lock or guard in place.
-    /// The row may already have been written. Check [`Runner::status`] before proceeding.
-    ///
-    /// ```no_run
-    /// use housemartin::{LedgerRevision, Resolution, RunError, Runner, StatementToResolve};
-    ///
-    /// // The operator reviews one status, checks the target and submits all three together.
-    /// async fn record_review(
-    ///     runner: &Runner,
-    ///     statement: StatementToResolve,
-    ///     answer: Resolution,
-    ///     reviewed: LedgerRevision,
-    /// ) -> Result<(), RunError> {
-    ///     runner.resolve(statement, answer, reviewed).await
-    /// }
-    /// ```
-    ///
-    /// # Errors
-    ///
-    /// [`RunError::LedgerChanged`] means the table identity or last sequence number changed,
-    /// or the runner could not verify the identity. [`RunError::Resolve`] means the reviewed
-    /// statement cannot be resolved. [`RunError::kind`] names the first error that stopped the run.
-    pub async fn resolve(
-        &self,
-        statement: StatementToResolve,
-        resolution: Resolution,
-        revision: LedgerRevision,
-    ) -> Result<(), RunError> {
-        let target = self.target().await?;
-        ledger::check_before_lock(&target).await?;
-        revision.check_identity(&target).await?;
-        let holder = lock::take(&target).await?;
-        target
-            .then_release(holder, async |run| {
-                revision.record(run, statement, resolution).await
-            })
-            .await
-    }
-
-    /// Clears the lock that a dead run left, and writes one row `unlocked` to the ledger. The row
-    /// holds what the cleared lock said, with the build and the label of this runner and the
-    /// database user.
-    ///
-    /// Pass the whole holder from [`Runner::status`] or [`RunError::Locked`], including its
-    /// opaque ID. Two acquisitions can share the same time, user, build and label.
-    ///
-    /// **Verify first that the run and every outstanding request have stopped.** Never call
-    /// this automatically. Clearing a live writer's lock between its last check and a write
-    /// can still give two rows the same sequence number.
-    ///
-    /// On one server the runner takes an exclusive guard, reads the named lock again, checks
-    /// ledger access, then holds the guard through takeover, recording and release. The source
-    /// supplies only the settings. A different holder survives a delayed request.
-    ///
-    /// Known limit: a crash, cancellation or lost reply may leave the guard, either lock or
-    /// an unconfirmed row. Stop writers, inspect the target and follow the lock recovery
-    /// steps in the README. Never repeat an unconfirmed change automatically.
-    ///
-    /// ```no_run
-    /// use housemartin::{LockHolder, RunError, Runner};
-    ///
-    /// // The operator supplies the holder after verifying that the run and its requests have ended.
-    /// async fn clear_verified_lock(runner: &Runner, holder: &LockHolder) -> Result<(), RunError> {
-    ///     runner.unlock(holder).await
-    /// }
-    /// ```
-    ///
-    /// # Errors
-    ///
-    /// [`RunError::NotLocked`] for no visible lock, [`RunError::LockDiffers`] for a different
-    /// holder, [`RunError::LockNotIdentified`] for an older or unreadable lock and
-    /// [`RunError::LockGuarded`] for an existing guard. A failed request gives
-    /// [`RunError::RequestFailed`]. After takeover, [`RunError::UnlockNotRecorded`] means
-    /// the row may be missing. [`RunError::LockNotReleased`] means the row was written but
-    /// release was unconfirmed. Losing the lock before release gives [`RunError::LockLost`].
-    pub async fn unlock(&self, holder: &LockHolder) -> Result<(), RunError> {
-        let target = self.target().await?;
-        ledger::check_before_lock(&target).await?;
-        unlock::clear(&target, holder).await
     }
 
     /// Only the server knows which database it selected when the client supplied no name.

@@ -1,5 +1,5 @@
-//! The ledger revision as a value, with its text form. The requests that read and check a
-//! revision are in `resolve`.
+//! The ledger revision as a value, with its text form. An error of a run holds one, so the value
+//! stands apart from the requests that read and check it, which are with the ledger.
 
 /// The table identity and last checked sequence number from one status or history, or after the
 /// outcome row of a failed statement.

@@ -4,9 +4,53 @@ use housemartin_core::RowKind;
 
 use super::error::{LockHolder, RunError};
 use super::ledger::{LedgerWriter, NewRow, row_not_written};
-use super::{LockedRun, RequestError, Target, lock};
+use super::{LockedRun, RequestError, Runner, Target, ledger, lock};
 
-pub(super) async fn clear(target: &Target<'_>, holder: &LockHolder) -> Result<(), RunError> {
+impl Runner {
+    /// Clears the lock that a dead run left, and writes one row `unlocked` to the ledger. The row
+    /// holds what the cleared lock said, with the build and the label of this runner and the
+    /// database user.
+    ///
+    /// Pass the whole holder from [`Runner::status`] or [`RunError::Locked`], including its
+    /// opaque ID. Two acquisitions can share the same time, user, build and label.
+    ///
+    /// **Verify first that the run and every outstanding request have stopped.** Never call
+    /// this automatically. Clearing a live writer's lock between its last check and a write
+    /// can still give two rows the same sequence number.
+    ///
+    /// On one server the runner takes an exclusive guard, reads the named lock again, checks
+    /// ledger access, then holds the guard through takeover, recording and release. The source
+    /// supplies only the settings. A different holder survives a delayed request.
+    ///
+    /// Known limit: a crash, cancellation or lost reply may leave the guard, either lock or
+    /// an unconfirmed row. Stop writers, inspect the target and follow the lock recovery
+    /// steps in the README. Never repeat an unconfirmed change automatically.
+    ///
+    /// ```no_run
+    /// use housemartin::{LockHolder, RunError, Runner};
+    ///
+    /// // The operator supplies the holder after verifying that the run and its requests have ended.
+    /// async fn clear_verified_lock(runner: &Runner, holder: &LockHolder) -> Result<(), RunError> {
+    ///     runner.unlock(holder).await
+    /// }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`RunError::NotLocked`] for no visible lock, [`RunError::LockDiffers`] for a different
+    /// holder, [`RunError::LockNotIdentified`] for an older or unreadable lock and
+    /// [`RunError::LockGuarded`] for an existing guard. A failed request gives
+    /// [`RunError::RequestFailed`]. After takeover, [`RunError::UnlockNotRecorded`] means
+    /// the row may be missing. [`RunError::LockNotReleased`] means the row was written but
+    /// release was unconfirmed. Losing the lock before release gives [`RunError::LockLost`].
+    pub async fn unlock(&self, holder: &LockHolder) -> Result<(), RunError> {
+        let target = self.target().await?;
+        ledger::check_before_lock(&target).await?;
+        clear(&target, holder).await
+    }
+}
+
+async fn clear(target: &Target<'_>, holder: &LockHolder) -> Result<(), RunError> {
     let (guard, own, cleared) = lock::take_over(target, holder).await?;
     let run = LockedRun {
         target,

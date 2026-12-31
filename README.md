@@ -131,10 +131,10 @@ use housemartin::{LedgerRevision, Resolution, RunError, Runner, StatementToResol
 async fn record_review(
     runner: &Runner,
     statement: StatementToResolve,
-    answer: Resolution,
+    resolution: Resolution,
     revision: LedgerRevision,
 ) -> Result<(), RunError> {
-    runner.resolve(statement, answer, revision).await
+    runner.resolve(statement, resolution, revision).await
 }
 ```
 

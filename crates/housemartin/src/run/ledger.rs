@@ -1,5 +1,5 @@
-//! The ledger on the server: its database, its table, how its rows are read, and how one row is
-//! written with the next sequence number.
+//! The ledger on the server: its database, its table, how its rows and its revision are read, and
+//! how one row is written with the next sequence number.
 
 use clickhouse::Row;
 use clickhouse::sql::Identifier;
@@ -8,12 +8,13 @@ use serde::{Deserialize, Serialize};
 
 use super::error::{LockHolder, RunError, request_failed};
 use super::lock::{self, StepError};
+use super::revision::LedgerRevision;
 use super::{LockedRun, Target};
 
 #[derive(Debug, PartialEq, Eq, clickhouse::Row, serde::Deserialize)]
 pub(super) struct LedgerIdentity {
-    pub(super) current_database: String,
-    pub(super) ledger_uuid: String,
+    current_database: String,
+    ledger_uuid: String,
 }
 
 pub(super) async fn identify(target: &Target<'_>) -> Result<Option<LedgerIdentity>, RunError> {
@@ -192,7 +193,7 @@ pub(super) async fn check_read_access(target: &Target<'_>) -> Result<(), RunErro
 }
 
 /// Reads the whole ledger, in no order: the core sorts the rows.
-async fn read(target: &Target<'_>) -> Result<Vec<LedgerRow>, RunError> {
+async fn read_rows(target: &Target<'_>) -> Result<Vec<LedgerRow>, RunError> {
     let rows: Vec<StoredRow> = target
         .client
         .query(READ_LEDGER)
@@ -224,7 +225,7 @@ impl From<StoredRow> for LedgerRow {
 /// Reads the ledger and has the core check it. It creates nothing: when the ledger's database or
 /// its table does not exist, the result is the state of a ledger with no row.
 pub(super) async fn read_state(target: &Target<'_>) -> Result<(LedgerState, u64), RunError> {
-    let rows = match read(target).await {
+    let rows = match read_rows(target).await {
         Err(RunError::RequestFailed { error, .. }) if error.is_unknown_table_or_database() => {
             return Ok((LedgerState::default(), 0));
         }
@@ -242,6 +243,50 @@ pub(super) async fn checked(
     check_binding(target, read_comment(target).await?.as_deref())?;
     let last = rows.len() as u64;
     Ok((LedgerState::read(rows)?, last))
+}
+
+impl LedgerRevision {
+    // A lost reply to the optional identity check must withhold the revision without
+    // hiding a readable ledger. Reading the rows and verifying their binding are mandatory.
+    async fn ledger_uuid(target: &Target<'_>) -> Option<String> {
+        let table = identify(target).await.ok()??;
+        (table.current_database == target.current_database).then_some(table.ledger_uuid)
+    }
+
+    // One read of the identity is enough: the run holds the lock and has just written row `last`,
+    // and writers must stop before a table is replaced. A status holds no lock, so it reads twice.
+    pub(super) async fn after_row(target: &Target<'_>, last: u64) -> Option<Self> {
+        let uuid = Self::ledger_uuid(target).await?;
+        Some(Self { uuid, last })
+    }
+
+    pub(super) async fn read(target: &Target<'_>) -> Result<(LedgerState, Option<Self>), RunError> {
+        Self::with_rows(target, read_state(target)).await
+    }
+
+    // The identity is read before and after the rows. A table that replaces the ledger in between
+    // must never give its identity to the old rows, even at the same sequence number.
+    pub(super) async fn with_rows<T>(
+        target: &Target<'_>,
+        read: impl Future<Output = Result<(T, u64), RunError>>,
+    ) -> Result<(T, Option<Self>), RunError> {
+        let before = Self::ledger_uuid(target).await;
+        let (rows, last) = read.await?;
+        let revision = match before {
+            Some(uuid) if Self::ledger_uuid(target).await.as_ref() == Some(&uuid) => {
+                Some(Self { uuid, last })
+            }
+            _ => None,
+        };
+        Ok((rows, revision))
+    }
+
+    pub(super) async fn check_identity(&self, target: &Target<'_>) -> Result<(), RunError> {
+        if Self::ledger_uuid(target).await.as_ref() != Some(&self.uuid) {
+            return Err(RunError::LedgerChanged);
+        }
+        Ok(())
+    }
 }
 
 /// The columns that a run writes. The server fills in `at` and `user` from their defaults.
@@ -279,7 +324,7 @@ impl<'a> LedgerWriter<'a> {
     /// the run that holds the lock may call it.
     pub(super) async fn open(run: LockedRun<'a>) -> Result<(Self, LedgerState), RunError> {
         create_table(run.target).await?;
-        let (state, last) = checked(run.target, read(run.target).await?).await?;
+        let (state, last) = checked(run.target, read_rows(run.target).await?).await?;
         Ok((Self::new(run, last), state))
     }
 
