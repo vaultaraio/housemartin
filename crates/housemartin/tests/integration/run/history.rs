@@ -34,7 +34,6 @@ async fn history_reads_an_empty_or_busy_target_without_changing_it() {
     assert_eq!(empty.ledger_database, target.ledger);
     assert!(empty.rows.is_empty());
     assert!(empty.lock_holder.is_none());
-    assert!(!empty.lock_guarded);
     assert!(empty.revision.is_none());
     assert!(!target.has_database(&target.ledger).await);
 
@@ -58,11 +57,9 @@ async fn history_reads_an_empty_or_busy_target_without_changing_it() {
                 .await
             },
             async || {
-                let busy = runner.history().await.expect("a guarded lock");
+                let busy = runner.history().await.expect("a held lock");
                 assert_eq!(busy.lock_holder.as_ref(), Some(&held));
-                assert!(busy.lock_guarded);
                 assert_eq!(target.lock_comment().await, LOCK_BY_HAND);
-                assert!(target.has_table(&target.ledger, "lock_guard").await);
             },
         )
         .await
@@ -128,7 +125,6 @@ async fn history_keeps_each_start_after_a_lost_reply() {
             .during(up, async || {
                 let busy = runner.history().await.expect("read during up");
                 assert!(busy.lock_holder.is_some());
-                assert!(!busy.lock_guarded);
                 assert!(busy.rows[3].missing_outcome);
             })
             .await

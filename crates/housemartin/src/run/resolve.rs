@@ -40,7 +40,7 @@ impl Runner {
     /// lock is no longer its own, because it was cleared or replaced while the run was alive, the
     /// run stops and ends with [`RunError::LockLost`].
     ///
-    /// Dropping the future, as a timeout or a `select` can, may leave the lock or guard in place.
+    /// Dropping the future, as a timeout or a `select` can, may leave the lock in place.
     /// The row may already have been written. Check [`Runner::status`] before proceeding.
     ///
     /// ```no_run

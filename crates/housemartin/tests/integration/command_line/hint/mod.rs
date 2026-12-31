@@ -85,8 +85,7 @@ fn resolve_commands(
 pub(super) fn unlock_hint(program: &str, since: &str, options: &str) -> String {
     format!(
         "hint: check status and make sure the run and its queries have stopped. Only clear the lock if it still matches:\n\
-         \x20 {program} unlock --lock-id {} --since {}{options}\n",
-        crate::target::holder_by_hand().id,
+         \x20 {program} unlock --since {}{options}\n",
         as_written(since)
     )
 }

@@ -78,7 +78,6 @@ async fn a_statement_that_waits_for_a_person_is_shown_under_its_migration() {
         server: server(),
         ledger_database: ledger.clone(),
         revision: Some(revision),
-        lock_guarded: false,
         lock: None,
         migrations: vec![
             migration(1, "first", Some("0001_first.sql"), "applied"),
@@ -104,18 +103,8 @@ async fn a_statement_that_waits_for_a_person_is_shown_under_its_migration() {
     assert_shows(tool, &args, &text, &expected).await;
     target.lock_by_hand(LOCK_BY_HAND).await;
     let locked = run_apart(tool(), &args).await;
-    assert!(locked.out.contains("unlock --lock-id"), "{}", locked.out);
+    assert!(locked.out.contains("unlock --since"), "{}", locked.out);
     assert!(!locked.out.contains(" resolve --"));
-    target.drop_lock().await;
-    target
-        .execute(&format!(
-            "CREATE TABLE {ledger}.lock_guard (held UInt8) ENGINE = Null"
-        ))
-        .await;
-    let guarded = run_apart(tool(), &args).await;
-    assert!(guarded.out.contains("lock guard: held"), "{}", guarded.out);
-    assert!(!guarded.out.contains(" resolve --"));
-    assert!(!guarded.out.contains(" unlock --"));
 }
 
 #[tokio::test]
@@ -179,7 +168,6 @@ async fn an_applied_migration_with_no_file_is_marked() {
         server: server(),
         ledger_database: ledger.clone(),
         revision: Some(revision),
-        lock_guarded: false,
         lock: None,
         migrations: vec![
             ShownMigration {
@@ -267,7 +255,6 @@ async fn a_migration_that_a_down_left_partway_is_listed_as_partly_reverted() {
         server: server(),
         ledger_database: ledger.clone(),
         revision: Some(revision),
-        lock_guarded: false,
         lock: None,
         migrations: vec![ShownMigration {
             reasons: vec![

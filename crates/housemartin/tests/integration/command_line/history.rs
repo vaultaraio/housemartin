@@ -28,7 +28,6 @@ struct Report {
     revision: Option<String>,
     #[serde(deserialize_with = "Deserialize::deserialize")]
     lock: Option<LockHolder>,
-    lock_guarded: bool,
     rows: Vec<Row>,
 }
 
@@ -147,7 +146,6 @@ async fn history_shows_every_row_and_adds_the_details_only_on_request() {
     let revision = target.revision().await.to_string();
     let url = server_url();
     let ledger = &target.ledger;
-    let lock_id = &held.id;
     let [at_1, at_2, at_3, at_4, at_5, at_6, at_7, at_8, at_9, at_10] =
         std::array::from_fn(|index| history.rows[index].at.as_str());
     let (elapsed_2, elapsed_5) = (stored[1].elapsed_ms, stored[4].elapsed_ms);
@@ -172,9 +170,8 @@ async fn history_shows_every_row_and_adds_the_details_only_on_request() {
              current database: \"default\"\n\
              ledger database: {ledger:?}\n\
              ledger revision: {revision}\n\
-             lock: user \"someone\" since \"2026-01-02 03:04:05.006\" UTC, build \"another 1.0\", label \"late run\", lock ID {lock_id:?}\n\
-             lock guarded: false\n\
-             Lock, guard and rows are read separately. A request may still be running. Check status and the target before resolving.\n\
+             lock: user \"someone\" since \"2026-01-02 03:04:05.006\" UTC, build \"another 1.0\", label \"late run\"\n\
+             Lock and rows are read separately. A request may still be running. Check status and the target before resolving.\n\
              seq=1 {at_1:?} UTC started format=1 {by} version=1 name=\"first\" section=\"up\" position=1 query_id=\"{ledger}-1\"{text_1}\n\
              seq=2 {at_2:?} UTC unknown format=1 {by} version=1 name=\"first\" section=\"up\" position=1 elapsed_ms={elapsed_2} error_code=60{message_2}\n\
              seq=3 {at_3:?} UTC resolved format=1 {by} version=1 name=\"first\" section=\"up\" position=1 ran=false\n\
@@ -203,7 +200,6 @@ async fn history_shows_every_row_and_adds_the_details_only_on_request() {
         assert_eq!(report.ledger_database, target.ledger);
         assert_eq!(report.revision, Some(revision.clone()));
         assert_eq!(report.lock, Some(held.clone()));
-        assert!(!report.lock_guarded);
         assert_eq!(report.rows.len(), stored.len());
         for (index, shown) in report.rows.iter().enumerate() {
             shown.check_json(&stored[index], &history.rows[index], details);
@@ -304,8 +300,7 @@ async fn a_target_with_no_ledger_has_an_empty_history() {
          ledger database: {ledger:?}\n\
          ledger revision: unavailable\n\
          lock: none\n\
-         lock guarded: false\n\
-         Lock, guard and rows are read separately. A request may still be running. Check status and the target before resolving.\n"
+         Lock and rows are read separately. A request may still be running. Check status and the target before resolving.\n"
     );
     assert_eq!(human.out, expected);
 
@@ -319,7 +314,6 @@ async fn a_target_with_no_ledger_has_an_empty_history() {
     assert_eq!(&report.ledger_database, ledger);
     assert!(report.revision.is_none());
     assert!(report.lock.is_none());
-    assert!(!report.lock_guarded);
     assert!(report.rows.is_empty());
     assert!(!target.has_database(ledger).await);
 }

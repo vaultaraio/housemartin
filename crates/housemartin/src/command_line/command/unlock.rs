@@ -1,5 +1,5 @@
 //! `unlock` clears the lock that a dead run left. It cannot check that no run is alive, so it shows
-//! the lock, and a person must answer `yes` or name the lock by its ID.
+//! the lock, and a person must answer `yes` or name the lock by its time.
 
 use std::io::Write;
 
@@ -20,12 +20,6 @@ pub(super) fn unlock(
     let runner = runner.with_label(arguments.label.clone().unwrap_or_default());
     let status = wait_for(runner.status())??;
     write_result(out, format_args!("{}", server_text(&server)))?;
-    if status.is_guarded() {
-        return Err(RunError::LockGuarded {
-            database: status.ledger_database().to_owned(),
-        }
-        .into());
-    }
     let Some(holder) = status.lock_holder() else {
         return Err(RunError::NotLocked {
             database: status.ledger_database().to_owned(),
@@ -40,22 +34,6 @@ pub(super) fn unlock(
         lock_text(holder),
     );
     write_result(out, format_args!("{shown}"))?;
-    let id = &holder.id;
-    if id.is_empty() {
-        return Err(RunError::LockNotIdentified {
-            database: status.ledger_database().to_owned(),
-        }
-        .into());
-    }
-    if let Some(named) = &arguments.lock_id
-        && named != id
-    {
-        return Err(RunError::LockDiffers {
-            database: status.ledger_database().to_owned(),
-            holder: Box::new(holder.clone()),
-        }
-        .into());
-    }
     // Every text shows the time with ` UTC` after it, so the time is taken in that form too.
     if let Some(named) = &arguments.since
         && named != since
@@ -66,9 +44,9 @@ pub(super) fn unlock(
             held: since.clone(),
         });
     }
-    let action = format!("clear the lock {id} held since {since} UTC");
-    let option = format!("--lock-id {id}");
-    command_line.confirm(&server, &action, &option, arguments.lock_id.is_some())?;
+    let action = format!("clear the lock held since {since} UTC");
+    let option = format!("--since \"{since}\"");
+    command_line.confirm(&server, &action, &option, arguments.since.is_some())?;
     wait_for(runner.unlock(holder))??;
     write_result(
         out,

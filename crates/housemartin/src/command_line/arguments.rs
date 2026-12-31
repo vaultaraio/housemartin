@@ -275,15 +275,8 @@ pub(super) struct ResolutionFlags {
 pub(super) struct UnlockArguments {
     #[arg(
         long,
-        value_name = "ID",
-        help = "Clear only the lock with this ID from status, without asking"
-    )]
-    pub(super) lock_id: Option<String>,
-    #[arg(
-        long,
         value_name = "TIME",
-        requires = "lock_id",
-        help = "Also check the time shown for --lock-id"
+        help = "Name the lock to clear by its time, as it is shown, and do not ask"
     )]
     pub(super) since: Option<String>,
     #[arg(

@@ -68,7 +68,7 @@ The text is for people and may change. With `--json` it prints one JSON object w
 
 ```text
 $ housemartin status --url http://localhost:8123 --json
-{"server":{"url":"http://localhost:8123","database":null},"ledger_database":"housemartin","revision":null,"lock":null,"lock_guarded":false,"migrations":[{"version":1,"name":"create_trades","file":"0001_create_trades.sql","state":"pending","reasons":[],"ahead":false}],"up":{"outcome":"apply","count":1}}
+{"server":{"url":"http://localhost:8123","database":null},"ledger_database":"housemartin","revision":null,"lock":null,"migrations":[{"version":1,"name":"create_trades","file":"0001_create_trades.sql","state":"pending","reasons":[],"ahead":false}],"up":{"outcome":"apply","count":1}}
 ```
 
 The exit status is 0 whenever the status was read, also when an `up` would be refused.
@@ -204,13 +204,10 @@ To look at a target before you act, call `status`. It shows who holds the lock a
 let status = runner.status().await?;
 
 println!("ledger database: {}", status.ledger_database());
-if status.is_guarded() {
-    println!("A lock release or takeover may be in progress.");
-}
 if let Some(holder) = status.lock_holder() {
     println!(
-        "locked by user {} since {} UTC, build {}, label {}, lock ID {}",
-        holder.user, holder.since, holder.build, holder.label, holder.id
+        "locked by user {} since {} UTC, build {}, label {}",
+        holder.user, holder.since, holder.build, holder.label
     );
 }
 for migration in status.listing().migrations() {
@@ -299,13 +296,7 @@ When no answer came from the server, the statement may still be running, and the
 
 ### A run was killed
 
-A killed run leaves its lock, and a lock never expires. The next run is refused with `locked`, and `status` shows who holds the lock. Use `housemartin unlock` only after checking the lock and the outstanding requests, as [lock recovery](#lock-recovery) says. It shows the lock before asking for `yes`. A script needs `--lock-id <ID>` supplied by the person who inspected the lock. Find the ID in `status`, `status --json` at `lock.id`, or the `locked` error. Two runs can have the same time. The optional `--since "<time>"` checks the time as well and is refused on its own. There is no `--yes`. Use `--label <text>` to label the row.
-
-### Lock recovery
-
-On one server, a guard prevents two operators from replacing or releasing the same lock at once. It never expires. A missing reply can hide a completed change or a request still in flight. **Never retry an uncertain change or remove a guard just because the lock looks old.** Clearing a live writer's lock is still not safe: a statement that it has sent goes on.
-
-A guard that is left behind shows in `status` as `lock guard: held`. Stop every writer first, prove that every run and request has ended, and then follow [the lock recovery steps](docs/recovery.md#lock-recovery). They also cover `lock-not-identified`, a lock with no ID that the tool can read.
+A killed run leaves its lock, and a lock never expires. The next run is refused with `locked`, and `status` shows who holds the lock. Make sure first that the run and its queries have stopped: clearing the lock of a live run stops that run, and a statement that it has sent goes on. Then `housemartin unlock` shows the lock and asks for `yes`. A script gives `--since "<time>"`, with the time that a person saw, and is asked nothing. There is no `--yes`. Use `--label <text>` to label the row.
 
 ### A down stops partway
 

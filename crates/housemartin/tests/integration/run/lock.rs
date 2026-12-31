@@ -1,204 +1,9 @@
 //! The lock against a real server: a run that finds it changes nothing, and a run that took it
 //! releases it or says that it could not.
 
-use housemartin::{DownCommand, LockHolder, RunError, UpCommand};
-use tokio::sync::Notify;
+use housemartin::{DownCommand, RunError, UpCommand};
 
-use crate::relay::Pause;
 use crate::target::{DatabaseUser, LOCK_BY_HAND, Target, holder_by_hand, macro_build};
-
-#[tokio::test]
-#[ignore = "needs a ClickHouse server"]
-async fn delayed_acquisition_does_not_cross_abandoned_guard() {
-    let target = Target::new().await;
-    let files = [
-        (
-            "0001_first.sql",
-            "SELECT 1;\n-- housemartin:irreversible\n".into(),
-        ),
-        (
-            "0002_second.sql",
-            format!(
-                "CREATE TABLE {}.t (id UInt8) ENGINE = Null;\n-- housemartin:irreversible\n",
-                target.data
-            ),
-        ),
-    ];
-    target.up(&files[..1]).await;
-    let rows = target.rows().await;
-    let source = target.source(&files);
-    let releasing = Notify::new();
-    let acquiring = Notify::new();
-    let lost = Notify::new();
-    let first = async {
-        let error = Pause::BeforeThenLose(
-            |sql| sql.starts_with("CREATE TABLE") && sql.contains(".lock_guard "),
-            |sql| sql.starts_with("DROP TABLE") && sql.ends_with(".lock"),
-        )
-        .during(
-            async |client| {
-                housemartin::runner!(client, source.clone())
-                    .up(UpCommand::To(1))
-                    .await
-            },
-            async || {
-                releasing.notify_one();
-                acquiring.notified().await;
-            },
-        )
-        .await
-        .expect_err("the release answer was lost");
-        assert_eq!(error.kind(), "lock-not-released");
-        lost.notify_one();
-    };
-    let second = async {
-        releasing.notified().await;
-        let error = Pause::Before(|sql| sql.starts_with("CREATE TABLE") && sql.contains(".lock "))
-            .during(
-                async |client| {
-                    housemartin::runner!(client, source.clone())
-                        .up(UpCommand::All)
-                        .await
-                },
-                async || {
-                    acquiring.notify_one();
-                    lost.notified().await;
-                    assert!(!target.has_lock().await);
-                    assert!(target.has_table(&target.ledger, "lock_guard").await);
-                },
-            )
-            .await
-            .expect_err("the first release was interrupted");
-        assert_eq!(error.kind(), "lock-guarded");
-    };
-    tokio::join!(first, second);
-    assert!(!target.has_table(&target.data, "t").await);
-    assert_eq!(target.rows().await, rows);
-    assert!(target.has_table(&target.ledger, "lock_guard").await);
-}
-
-async fn assert_unreadable_guard_blocks_a_change(target: &Target) {
-    let ledger = &target.ledger;
-    let user = DatabaseUser::of_a_run(target).await;
-    target
-        .execute(&format!(
-            "REVOKE SELECT ON {ledger}.lock_guard FROM {}",
-            user.name
-        ))
-        .await;
-    let restricted = housemartin::runner!(
-        target.client.clone().with_user(&user.name),
-        target.source(&[])
-    );
-    for outcome in [
-        restricted.status().await.map(drop),
-        restricted.up(UpCommand::All).await.map(drop),
-    ] {
-        let Err(RunError::RequestFailed { purpose, error }) = outcome else {
-            panic!("expected a failed guard check, got {outcome:?}");
-        };
-        assert_eq!(purpose, "check the lock guard");
-        assert_eq!(error.error_code, 497);
-    }
-    assert!(target.rows().await.is_empty());
-    assert!(!target.has_lock().await);
-}
-
-#[tokio::test]
-#[ignore = "needs a ClickHouse server"]
-async fn abandoned_guard_blocks_a_change() {
-    let target = Target::new().await;
-    let ledger = &target.ledger;
-    let with_client = |client| housemartin::runner!(client, target.source(&[]));
-    let runner = with_client(target.client.clone());
-    let error = Pause::LoseAnswer(|sql| sql.starts_with("DROP TABLE") && sql.ends_with(".lock"))
-        .during(
-            async |client| with_client(client).up(UpCommand::All).await,
-            async || {},
-        )
-        .await
-        .expect_err("the answer to the release was lost");
-    assert_eq!(error.kind(), "lock-not-released");
-    assert!(!target.has_lock().await);
-    assert!(target.has_table(ledger, "lock_guard").await);
-    let status = runner.status().await.expect("a guarded target is visible");
-    assert!(status.is_guarded());
-    assert!(status.lock_holder().is_none());
-    let blocked = runner
-        .up(UpCommand::All)
-        .await
-        .expect_err("the guard remains");
-    assert_eq!(blocked.kind(), "lock-guarded");
-    assert!(blocked.to_string().contains("README"));
-    assert_unreadable_guard_blocks_a_change(&target).await;
-    let clear_guard = format!("DROP TABLE {ledger}.lock_guard");
-    target.execute(&clear_guard).await;
-    target.up(&[]).await;
-
-    target.lock_by_hand(LOCK_BY_HAND).await;
-    let error = Pause::LoseAnswer(|sql| sql.starts_with("REPLACE TABLE"))
-        .during(
-            async |client| with_client(client).unlock(&holder_by_hand()).await,
-            async || {},
-        )
-        .await
-        .expect_err("the answer to the takeover was lost");
-    assert_eq!(error.kind(), "request-failed");
-    let current = target.lock_holder().await;
-    assert_ne!(current.id, holder_by_hand().id);
-    let blocked = runner
-        .unlock(&current)
-        .await
-        .expect_err("the guard remains");
-    assert_eq!(blocked.kind(), "lock-guarded");
-    assert_eq!(target.lock_holder().await, current);
-    assert!(target.rows().await.is_empty());
-    target.execute(&clear_guard).await;
-    runner
-        .unlock(&current)
-        .await
-        .expect("the interrupted operator has stopped");
-    assert_eq!(target.kinds().await, ["unlocked"]);
-    assert!(!target.has_lock().await);
-    assert!(!target.has_table(ledger, "lock_guard").await);
-
-    target.lock_by_hand(LOCK_BY_HAND).await;
-    let error =
-        Pause::LoseEveryAnswer(|body| body.contains("unlocked") || body.ends_with("WHERE seq = 2"))
-            .during(
-                async |client| with_client(client).unlock(&holder_by_hand()).await,
-                async || {},
-            )
-            .await
-            .expect_err("the answer to the insert was lost");
-    assert_eq!(error.kind(), "unlock-not-recorded");
-    assert!(target.has_table(ledger, "lock_guard").await);
-    let held = target.lock_holder().await;
-    let blocked = runner
-        .unlock(&held)
-        .await
-        .expect_err("the insert may still be running");
-    assert_eq!(blocked.kind(), "lock-guarded");
-    assert_eq!(target.kinds().await, ["unlocked", "unlocked"]);
-
-    target.execute(&clear_guard).await;
-    let error =
-        Pause::LoseAnswer(|sql| sql.starts_with("DROP TABLE") && sql.ends_with(".lock_guard"))
-            .during(
-                async |client| with_client(client).unlock(&held).await,
-                async || {},
-            )
-            .await
-            .expect_err("the answer to the guard release was lost");
-    let RunError::RequestFailed { purpose, error } = error else {
-        panic!("expected an unconfirmed guard release, got {error}");
-    };
-    assert_eq!(purpose, "release the lock guard");
-    assert_eq!(error.error_code, 0);
-    assert!(!target.has_table(ledger, "lock_guard").await);
-    assert!(!target.has_lock().await);
-    assert_eq!(target.kinds().await, ["unlocked", "unlocked", "unlocked"]);
-}
 
 #[tokio::test]
 #[ignore = "needs a ClickHouse server"]
@@ -216,7 +21,6 @@ async fn a_run_refuses_a_target_whose_lock_was_taken_by_hand() {
     assert_eq!(
         error,
         RunError::Locked {
-            guarded: false,
             database: ledger.clone(),
             holder: Box::new(holder_by_hand()),
         }
@@ -229,7 +33,7 @@ async fn a_run_refuses_a_target_whose_lock_was_taken_by_hand() {
         "by hand",
         "make sure that no run is alive",
         &format!("`{ledger}`"),
-        "`unlock`, which takes these five values",
+        "`unlock`, which takes these four values",
     ] {
         assert!(message.contains(part), "{message:?} does not show {part:?}");
     }
@@ -360,7 +164,7 @@ async fn a_lock_that_cannot_be_released_fails_the_run() {
         &macro_build(),
         "label ``",
         "make sure that no run is alive",
-        "`unlock`, which takes these five values",
+        "`unlock`, which takes these four values",
     ] {
         assert!(message.contains(part), "{message:?} does not show {part:?}");
     }
@@ -373,16 +177,6 @@ async fn a_lock_that_cannot_be_released_fails_the_run() {
     let left = target.lock_holder().await;
     assert_eq!(left, **holder);
     user.may_drop_the_lock(&target).await;
-    let blocked = runner
-        .unlock(holder)
-        .await
-        .expect_err("the guard was left in place");
-    assert_eq!(blocked.kind(), "lock-guarded");
-    assert_eq!(target.lock_holder().await, **holder);
-    target
-        .execute(&format!("DROP TABLE {}.lock_guard", target.ledger))
-        .await;
-    assert_guard_creation_denied(&target, &user, holder).await;
     runner
         .unlock(holder)
         .await
@@ -392,39 +186,6 @@ async fn a_lock_that_cannot_be_released_fails_the_run() {
         ["started", "finished", "applied", "unlocked"]
     );
     assert!(!target.has_lock().await);
-}
-
-async fn assert_guard_creation_denied(target: &Target, user: &DatabaseUser, holder: &LockHolder) {
-    let rows = target.rows().await;
-    let comment = target.lock_comment().await;
-    let grant = format!("CREATE TABLE ON {}.lock_guard", target.ledger);
-    target
-        .execute(&format!("REVOKE {grant} FROM {}", user.name))
-        .await;
-    let outcome =
-        Pause::After(|sql| sql.starts_with("CREATE TABLE") && sql.contains(".lock_guard "))
-            .during(
-                async |client| {
-                    housemartin::runner!(client.with_user(&user.name), target.source(&[]))
-                        .unlock(holder)
-                        .await
-                },
-                async || {
-                    // A retry would now succeed, hiding the first failure.
-                    target
-                        .execute(&format!("GRANT {grant} TO {}", user.name))
-                        .await;
-                },
-            )
-            .await;
-    let Err(RunError::RequestFailed { purpose, error }) = outcome else {
-        panic!("expected a refused guard creation, got {outcome:?}");
-    };
-    assert_eq!(purpose, "guard the lock");
-    assert_eq!(error.error_code, 497);
-    assert_eq!(target.lock_comment().await, comment);
-    assert_eq!(target.rows().await, rows);
-    assert!(!target.has_table(&target.ledger, "lock_guard").await);
 }
 
 #[tokio::test]

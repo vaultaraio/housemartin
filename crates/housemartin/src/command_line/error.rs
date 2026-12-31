@@ -81,7 +81,7 @@ pub(super) enum CommandLineError {
         option: String,
     },
     #[error(
-        "`--since` names the time `{named}`, but this lock has been held since `{held}`. Nothing was changed. Check `status` and verify the lock ID and time"
+        "`--since` names the time `{named}`, but this lock has been held since `{held}`. Nothing was changed. Check `status` and verify the time of the lock"
     )]
     SinceDiffers { named: String, held: String },
     #[error(

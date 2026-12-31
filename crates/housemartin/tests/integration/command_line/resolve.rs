@@ -208,7 +208,6 @@ async fn a_resolve_on_a_locked_target_is_refused_and_no_row_is_written() {
     let ran = run_apart(program_of(target.source(&[])), &typed).await;
 
     let locked = RunError::Locked {
-        guarded: false,
         database: target.ledger.clone(),
         holder: Box::new(holder_by_hand()),
     };

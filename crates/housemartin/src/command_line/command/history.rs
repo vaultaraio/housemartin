@@ -35,7 +35,6 @@ struct Report<'a> {
     ledger_database: &'a str,
     revision: Option<String>,
     lock: Option<&'a LockHolder>,
-    lock_guarded: bool,
     rows: Vec<Row<'a>>,
 }
 
@@ -86,7 +85,6 @@ impl<'a> Report<'a> {
             ledger_database: &history.ledger_database,
             revision: history.revision.as_ref().map(ToString::to_string),
             lock: history.lock_holder.as_ref(),
-            lock_guarded: history.lock_guarded,
             rows: history
                 .rows
                 .iter()
@@ -111,13 +109,12 @@ impl<'a> Report<'a> {
         ));
         lines.push(match self.lock {
             Some(holder) => format!(
-                "lock: user {:?} since {:?} UTC, build {:?}, label {:?}, lock ID {:?}",
-                holder.user, holder.since, holder.build, holder.label, holder.id
+                "lock: user {:?} since {:?} UTC, build {:?}, label {:?}",
+                holder.user, holder.since, holder.build, holder.label
             ),
             None => "lock: none".into(),
         });
-        lines.push(format!("lock guarded: {}", self.lock_guarded));
-        lines.push("Lock, guard and rows are read separately. A request may still be running. Check status and the target before resolving.".into());
+        lines.push("Lock and rows are read separately. A request may still be running. Check status and the target before resolving.".into());
         lines.extend(self.rows.iter().map(Row::text));
         lines.join("\n") + "\n"
     }

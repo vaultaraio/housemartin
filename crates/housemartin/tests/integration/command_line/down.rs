@@ -242,7 +242,6 @@ async fn a_down_that_the_lock_refuses_after_its_plan_ends_with_the_error_of_the_
     let ran = run_apart(tool(), &arguments).await;
 
     let error = RunError::Locked {
-        guarded: false,
         database: target.ledger.clone(),
         holder: Box::new(holder_by_hand()),
     };

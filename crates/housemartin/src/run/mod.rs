@@ -121,7 +121,7 @@ impl Runner {
         self
     }
 
-    /// Keeps the ledger, lock and guard in the database `name`. Every command uses this
+    /// Keeps the ledger and lock in the database `name`. Every command uses this
     /// database in place of the one named in the source's settings.
     ///
     /// It is for runs that work on different data: tests that run side by side on one server, and
@@ -131,7 +131,7 @@ impl Runner {
     /// to `z`, digits and underscores, not empty, and no digit first.
     ///
     /// **A ledger of its own is a lock of its own.** Two runs with different ledger databases do
-    /// not see each other's lock, guard or rows. So two such runs that change the same
+    /// not see each other's lock or rows. So two such runs that change the same
     /// tables are not kept apart, and neither knows what the other applied. Give every runner that
     /// works on the same data the same name, because a runner with another name finds an empty
     /// ledger, and its `up` would send every migration again.
@@ -181,7 +181,7 @@ impl Runner {
     /// the lock is no longer its own, because it was cleared or replaced while the run was alive,
     /// the run stops and ends with [`RunError::LockLost`].
     ///
-    /// Dropping the future, as a timeout or a `select` can, may leave a lock, a guard or a
+    /// Dropping the future, as a timeout or a `select` can, may leave a lock or a
     /// statement marked as started. Check [`Runner::status`] and inspect the target before proceeding.
     ///
     /// # Errors
@@ -199,7 +199,7 @@ impl Runner {
     /// The run checks its lock before each write and before releasing it. If the lock was
     /// cleared or replaced, the run stops with [`RunError::LockLost`] as the cause.
     ///
-    /// Dropping the future, as a timeout or a `select` can, may leave a lock, a guard or a
+    /// Dropping the future, as a timeout or a `select` can, may leave a lock or a
     /// statement marked as started. Check [`Runner::status`] and inspect the target before proceeding.
     ///
     /// # Errors

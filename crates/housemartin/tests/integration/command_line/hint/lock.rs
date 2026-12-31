@@ -47,7 +47,6 @@ async fn the_unlock_command_of_a_hint_as_a_shell_reads_it_clears_the_lock() {
     let refused = run_apart(program_of(source.clone()), &["up", "--url", &url]).await;
 
     let locked = RunError::Locked {
-        guarded: false,
         database: target.ledger.clone(),
         holder: Box::new(holder_by_hand()),
     };
@@ -67,12 +66,6 @@ async fn the_unlock_command_of_a_hint_as_a_shell_reads_it_clears_the_lock() {
     // It changes a target, so it must name the server of this test and no other.
     assert!(
         words.windows(2).any(|pair| pair == ["--url", &url]),
-        "{words:?}"
-    );
-    assert!(
-        words
-            .windows(2)
-            .any(|pair| pair == ["--lock-id", &holder_by_hand().id]),
         "{words:?}"
     );
     // The time holds a space, and the shell gives it back as one word with no quote.
