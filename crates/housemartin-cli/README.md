@@ -42,7 +42,7 @@ Use the exact `--at` value from the review, shown as `ledger revision` or `revis
 
 For a deliberate repair of a finished statement or work already done on a stored down, verify the exact SQL and its effects and supply the revision from that review. A failed parse check alone calls for no resolution. `--label <text>` records a label with the decision.
 
-Before using `housemartin unlock`, check `status`. A held guard (`lock_guarded` in JSON) can outlive the lock. A status reader needs `SELECT` on each of `ledger`, `lock` and `lock_guard` that exists. Stop all older writers before upgrading. For an interrupted release or takeover, or a lock without an ID, follow the [lock recovery steps](https://github.com/vaultaraio/housemartin#lock-recovery).
+Before using `housemartin unlock`, check `status`. A held guard (`lock_guarded` in JSON) can outlive the lock. A status reader needs `SELECT` on each of `ledger`, `lock` and `lock_guard` that exists. For an interrupted release or takeover, or a lock without an ID, follow the [lock recovery steps](https://github.com/vaultaraio/housemartin#lock-recovery).
 
 Verify that the holder and its outstanding requests have stopped. Inspect the lock ID (`lock.id` in JSON). Confirm the displayed lock with `yes`, or pass the inspected ID to a script as `--lock-id <ID>`. Two runs can start in the same millisecond. The optional `--since "<time>"` checks the time too and is refused by itself. Never have a script fetch an ID and clear a lock automatically.
 

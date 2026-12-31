@@ -688,7 +688,7 @@ The *current database* is the name the server gives in answer to `SELECT current
 
 The Rust client sends settings after the database on both queries and inserts (`clickhouse` 0.15.3, `src/query.rs` and `src/insert_formatted.rs`, read on 26 December 2026). If a caller supplied a `database` setting, the runner replaces it with the selected name. Otherwise an empty setting could override the name and select a new default mid-run. Checked on ClickHouse 27.1.1.785 on 26 December 2026 with the [runner tests](../crates/housemartin/tests/integration/run/ledger_database.rs).
 
-The *database binding* is the comment of the table `ledger`. It is a JSON object with exactly one member, `housemartin:database:v1`, whose value is the nonempty current database name as a string. The runner reads it from [system.tables](https://clickhouse.com/docs/reference/system-tables/tables) by the ledger's database and table name. A different name gives `database-differs`. An existing ledger without a visible, recognized binding gives `ledger-not-bound`, including for an empty, malformed or unsupported comment. See [Recovering an older ledger](../README.md#recovering-an-older-ledger).
+The *database binding* is the comment of the table `ledger`. It is a JSON object with exactly one member, `housemartin:database:v1`, whose value is the nonempty current database name as a string. The runner reads it from [system.tables](https://clickhouse.com/docs/reference/system-tables/tables) by the ledger's database and table name. A different name gives `database-differs`. An existing ledger without a visible, recognized binding gives `ledger-not-bound`, including for an empty, malformed or unsupported comment. See [a ledger with no binding](recovery.md#a-ledger-with-no-binding).
 
 Before creating a database, taking a lock or taking one over, a run checks the binding. If the metadata shows no table it tries ``SELECT seq FROM `housemartin`.ledger LIMIT 0`` directly. Only code 60 or 81 from that read permits first use. A success requires reading the comment again, since another run may just have created the ledger. Other request errors end the run with `request-failed`.
 
@@ -755,7 +755,7 @@ The table needs one column, because a server refuses a `CREATE TABLE` with none.
 
 The comment is a JSON object with five strings. `user` is the database user, `since` the server's time in UTC, and `build` and `label` those of the run. Every acquisition, including a takeover, gets a fresh opaque `id`. Treat it as text, compare it exactly and never reuse it. The runner obtains three values together with `SELECT currentUser(), toString(now64(3, 'UTC')), lower(hex(generateUUIDv4()))` ([UUID functions](https://clickhouse.com/docs/reference/functions/regular-functions/uuid-functions#generateUUIDv4)).
 
-The ID must contain 32 hexadecimal digits and at least one nonzero digit. A missing or invalid ID reads as the empty string. A malformed object, including one with unexpected keys, reads as five empty strings. Such locks need [manual recovery](../README.md#lock-recovery).
+The ID must contain 32 hexadecimal digits and at least one nonzero digit. A missing or invalid ID reads as the empty string. A malformed object, including one with unexpected keys, reads as five empty strings. Such locks need [manual recovery](recovery.md#lock-recovery).
 
 The *guard* is a second table in this database ([record 0073](adr/0073-guard-lock-changes.md)). Only the run whose exclusive creation succeeds may replace or release an existing lock.
 
@@ -771,7 +771,7 @@ CREATE TABLE `housemartin`.lock_guard (held UInt8) ENGINE = Null
 
 A failed ownership read before a row gives `request-failed`, or `outcome-not-written` for an outcome row. A failure before `started` prevents sending the statement. A failed ownership read at release or failed lock drop gives `lock-not-released`. A failed guard request gives `request-failed` unless refused for contention. After an unconfirmed lock drop leave the guard in place, even when status shows no lock.
 
-**Limits.** Neither table expires. Never retry an uncertain change. A delayed writer can still send a row after its last check. Clearing a live run's lock can therefore give two rows the same sequence number. Stop every older writer and rule out outstanding requests before upgrading or recovering an interrupted change. See [lock recovery](../README.md#lock-recovery).
+**Limits.** Neither table expires. Never retry an uncertain change. A delayed writer can still send a row after its last check. Clearing a live run's lock can therefore give two rows the same sequence number. Stop every writer and rule out outstanding requests before recovering an interrupted change. See [lock recovery](recovery.md#lock-recovery).
 
 Checked on ClickHouse 27.1.1.785 on 30 December 2026 in the [lock](../crates/housemartin/tests/integration/run/lock.rs), [ownership](../crates/housemartin/tests/integration/run/lock_check.rs) and [unlock](../crates/housemartin/tests/integration/run/unlock.rs) tests.
 
@@ -1007,7 +1007,7 @@ Every other column holds the default of its type. The server fills in `at` and `
 
 A failure in steps 1 to 4 leaves the target unchanged. An existing guard at step 5 gives `lock-guarded`. If a check under the guard fails, try to drop only that guard. A failed replacement gives `request-failed` and leaves the guard. The server may already have replaced the lock.
 
-A failure in steps 6 to 8 gives `unlock-not-recorded` with the first failure. The named lock is gone. An invalid ledger or a coded refusal of the row still leads to a guarded release attempt. A missing answer to a request can hide an insert still in flight. With no server code, leave the guard and the unlock's own lock for [manual recovery](../README.md#lock-recovery). Inspect the ledger for a row before deciding what happened.
+A failure in steps 6 to 8 gives `unlock-not-recorded` with the first failure. The named lock is gone. An invalid ledger or a coded refusal of the row still leads to a guarded release attempt. A missing answer to a request can hide an insert still in flight. With no server code, leave the guard and the unlock's own lock for [manual recovery](recovery.md#lock-recovery). Inspect the ledger for a row before deciding what happened.
 
 After recording the row, a lost lock gives `lock-lost`, an unconfirmed lock release gives `lock-not-released` and an unconfirmed guard drop gives `request-failed`. Never repeat the unlock automatically. A successful release removes both tables.
 
@@ -1217,7 +1217,7 @@ With `--json`, `status` prints one JSON object and a line end, and nothing else 
 | `server` | object with `url`, the address in use, written as it was given, and `database`, the database that the option, its variable or the address names, or `null` |
 | `ledger_database` | text |
 | `revision` | [Ledger revision](#the-ledger-revision) as text or `null` when absent or unverifiable |
-| `lock` | `null`, or an object with `id`, `user`, `since`, `build` and `label`. An empty ID calls for [manual recovery](../README.md#lock-recovery) |
+| `lock` | `null`, or an object with `id`, `user`, `since`, `build` and `label`. An empty ID calls for [manual recovery](recovery.md#lock-recovery) |
 | `lock_guarded` | `true` if the guard was held, otherwise `false` |
 | `migrations` | array with one object for each entry of the listing, in its order: `version` (number), `name`, `file` (text or `null`), `state` (`applied`, `partly-reverted`, `partly-applied` or `pending`), `reasons` (array) and `ahead` (`true` or `false`) |
 | a reason | object with `kind`, the details of that kind with the names of [the error kinds](#error-kinds), and `message`; a `section` is `up` or `down` |
