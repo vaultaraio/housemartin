@@ -74,6 +74,17 @@ impl Typed {
                 }
                 cause => self.hint_for_run(cause),
             },
+            RunError::StatementFailed {
+                version,
+                section,
+                position,
+                answer,
+                revision: Some(revision),
+                ..
+            } if answer.error_code != 0 => {
+                let statement = (*version, section.name(), *position);
+                Some(self.hint_at_failure(statement, &revision.to_string()))
+            }
             RunError::StatementFailed { .. }
             | RunError::OutcomeNotWritten { .. }
             | RunError::Plan(PlanError::StatementWaitingForAPerson { .. })
@@ -117,19 +128,32 @@ impl Typed {
     }
 
     /// A statement can still be running when a status shows it as waiting.
-    pub(super) fn hint_for_statement(
+    pub(super) fn hint_for_statement(&self, statement: (u64, &str, u32), revision: &str) -> Hint {
+        Hint {
+            advice: "check status and inspect the target. Make sure no run is active and the statement has stopped. If it still needs a resolution, record what happened",
+            commands: self.resolve_commands(statement, revision),
+        }
+    }
+
+    /// An answer with an error code does not prove that the work of the statement ended, so this
+    /// does not say that the statement has stopped.
+    fn hint_at_failure(&self, statement: (u64, &str, u32), revision: &str) -> Hint {
+        Hint {
+            advice: "if the statement could have changed something before it failed, or left work running, check the target first. Then record whether it ran",
+            commands: self.resolve_commands(statement, revision),
+        }
+    }
+
+    fn resolve_commands(
         &self,
         (version, section, position): (u64, &str, u32),
         revision: &str,
-    ) -> Hint {
+    ) -> Vec<String> {
         let command = format!(
             "{} resolve --migration {version} --section {section} --statement {position} --at {revision}{}{}",
             self.program, self.source, self.server
         );
-        Hint {
-            advice: "check status and inspect the target. Make sure no run is active and the statement has stopped. If it still needs a resolution, record what happened",
-            commands: vec![format!("{command} --ran"), format!("{command} --not-run")],
-        }
+        vec![format!("{command} --not-run"), format!("{command} --ran")]
     }
 
     /// A lock from an older runner has no ID to confirm.
@@ -227,7 +251,9 @@ mod tests {
     use housemartin_core::{PlanError, Section};
 
     use super::Typed;
-    use crate::{FolderError, LockHolder, RequestError, RunError, StatementWithNoOutcome};
+    use crate::{
+        FolderError, LedgerRevision, LockHolder, RequestError, RunError, StatementWithNoOutcome,
+    };
 
     // This test is inline because a test of the command line cannot cause each of these errors and
     // know its whole message before the run. It holds every error that has a hint, because the
@@ -255,14 +281,25 @@ mod tests {
             })
         };
 
-        let failed = RunError::StatementFailed {
+        let failed_with = |answer, revision: Option<&LedgerRevision>| RunError::StatementFailed {
             version: 3,
             name: name(),
             section,
             position: 2,
             query_id: query_id(),
-            answer: answer(),
+            answer,
+            revision: revision.cloned().map(Box::new),
         };
+        let failed = failed_with(answer(), None);
+        let revision: LedgerRevision = "12345678-1234-1234-1234-123456789abc:7"
+            .parse()
+            .expect("the revision of the test is well formed");
+        // The hint reads the error code and never the message.
+        let refused = || RequestError {
+            error_code: 60,
+            message: "an error of this test".into(),
+        };
+        let answered = failed_with(refused(), Some(&revision));
         let not_written = RunError::OutcomeNotWritten {
             version: 3,
             name: name(),
@@ -326,6 +363,9 @@ mod tests {
 
         let review = "hint: check status and inspect the target. Make sure no run is active and the statement has stopped. Review the current attempt before resolving:
   housemartin status";
+        let at_failure = "hint: if the statement could have changed something before it failed, or left work running, check the target first. Then record whether it ran:
+  housemartin resolve --migration 3 --section down --statement 2 --at 12345678-1234-1234-1234-123456789abc:7 --not-run
+  housemartin resolve --migration 3 --section down --statement 2 --at 12345678-1234-1234-1234-123456789abc:7 --ran";
         let unlock = "hint: check status and make sure the run and its queries have stopped. Only clear the lock if it still matches:
   housemartin unlock --lock-id id --since '2026-01-02 03:04:05.006'";
         let inspect = "hint: check the lock guard and follow the lock recovery steps in the README before proceeding:
@@ -335,6 +375,19 @@ mod tests {
 
         let cases = [
             (failed.into(), Some(review)),
+            (answered.clone().into(), Some(at_failure)),
+            (
+                RunError::DownInterrupted {
+                    version_to_keep: 0,
+                    reverted: Vec::new(),
+                    planned: 1,
+                    error: Box::new(answered),
+                }
+                .into(),
+                Some(at_failure),
+            ),
+            (failed_with(answer(), Some(&revision)).into(), Some(review)),
+            (failed_with(refused(), None).into(), Some(review)),
             (RunError::LedgerChanged.into(), Some(review)),
             (not_written.into(), Some(review)),
             (waiting.into(), Some(review)),

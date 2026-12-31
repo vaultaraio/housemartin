@@ -840,7 +840,7 @@ The `message` of an error from the server is its text, without the line feed at 
 
 `elapsed_ms` is the time that the runner measured around the request. A time that does not fit in the column is stored as the largest value of the column, 4294967295.
 
-This version never writes `refused`, because [the refused list has no entry](adr/0046-the-refused-list-starts-empty.md). After an `unknown` row the run ends, no closing row is written, and the next `up` or `down` is refused with `statement-waiting-for-a-person` until a person [resolves](#resolve) the statement.
+This version never writes `refused`, because [the refused list has no entry](adr/0046-the-refused-list-starts-empty.md). After an `unknown` row the run ends, no closing row is written, and the next `up` or `down` is refused with `statement-waiting-for-a-person` until a person [resolves](#resolve) the statement. After the `unknown` row of a statement that failed, the runner reads the UUID of the ledger's table once, and `statement-failed` holds the [ledger revision](#the-ledger-revision) whose sequence number is that of the `unknown` row, or none when the table cannot be identified ([record 0077](adr/0077-a-failed-statement-can-be-resolved-where-it-failed.md)).
 
 When the write of `started` is unconfirmed, the runner does not send the statement. When it cannot confirm the outcome row, it ends with `outcome-not-written` and reports what the statement request returned. Either row might have been written before the connection failed. Check the ledger and inspect the target. When [the lock](#the-lock) is no longer the run's own before the outcome write, the run ends with `lock-lost`, reports the statement and its answer, and leaves the `started` row without an outcome.
 
@@ -864,7 +864,7 @@ When the write of `started` is unconfirmed, the runner does not send the stateme
 | `lock-differs` | The lock is not the one that an unlock named | the ledger's database, and `id`, `user`, `since`, `build` and `label` of the lock |
 | `unlock-not-recorded` | A step of an unlock failed after the takeover | the ledger's database, `id`, `user`, `since`, `build` and `label` of the cleared lock, and the error of the step |
 | `statement-not-parsed` | The server refused the parse check with an error code | version, name, section, position, and the answers |
-| `statement-failed` | A statement was sent and failed | version, name, section, position, query id, and the request's error |
+| `statement-failed` | A statement was sent and failed | version, name, section, position, query id, the request's error, and the ledger revision after its outcome row when the run could identify the ledger's table |
 | `outcome-not-written` | The runner could not confirm the write of an outcome | version, name, section, position, query id, the statement's error if it failed, and the error of the write |
 | `lock-lost` | A run read its lock before a row or before the release, and the table `lock` was gone or its comment did not hold the five values that the run wrote | the ledger's database; `id`, `user`, `since`, `build` and `label` of the run's own lock; the same five of the lock that was found, or that none was found; and, when a statement was sent and has no outcome row, its version, name, section, position, query id and the statement's error if it failed |
 
@@ -901,11 +901,11 @@ The error holds the three values as they were given. The errors `statement-waiti
 
 ### The ledger revision
 
-The revision is the visible nonzero UUID of the ledger table in [system.tables](https://clickhouse.com/docs/reference/system-tables/tables), a colon and its last checked sequence number, 0 for an empty table. The runner checks the current database and UUID as for [a prepared down](#a-prepared-down). The UUID has 8, 4, 4, 4 and 12 hexadecimal digits separated by hyphens. The sequence number is an unsigned decimal integer up to 18446744073709551615. Keep this value from the review. Refreshing it automatically could apply an old decision to a later attempt.
+The revision is the visible nonzero UUID of the ledger table in [system.tables](https://clickhouse.com/docs/reference/system-tables/tables), a colon and its last checked sequence number, 0 for an empty table. The runner checks the current database and UUID as for [a prepared down](#a-prepared-down). The UUID has 8, 4, 4, 4 and 12 hexadecimal digits separated by hyphens. The sequence number is an unsigned decimal integer up to 18446744073709551615. Keep this value from the review. Refreshing it automatically could apply an old decision to a later attempt. A revision comes from a status, from a history, or from the error `statement-failed` of the run that wrote the outcome row.
 
 ### The steps of a resolve
 
-A person reviews [status](#status), checks that the run and its queries have stopped and inspects the target. Keep that ledger revision with the version, section, position and decision ([record 0075](adr/0075-resolve-only-the-reviewed-ledger.md)). Use the same target and settings. A lost answer can hide a successful write. A status that already shows a confirmed outcome calls for no resolution of that failure.
+A person reviews [status](#status), checks that the run and its queries have stopped and inspects the target. Keep that ledger revision with the version, section, position and decision ([record 0075](adr/0075-resolve-only-the-reviewed-ledger.md)). Use the same target and settings. A lost answer can hide a successful write. A status that already shows a confirmed outcome calls for no resolution of that failure. After a `statement-failed` that holds a revision, that revision stands for the review of the ledger; the person still inspects the target.
 
 1. Read the current database with `SELECT currentDatabase()` and check [the database binding](#the-database-binding). Verify the reviewed ledger UUID before taking the lock. Create no database or ledger.
 2. Take [the lock](#the-lock).
@@ -1325,7 +1325,7 @@ The exit status is 0 when the command did what was asked, also when there was no
 | `--migration <version>` | The version of the statement's migration: a whole number from 1 to 18446744073709551615 |
 | `--section <up\|down>` | The section of the statement: `up` or `down`, in lowercase |
 | `--statement <position>` | The position of the statement in its section: a whole number from 1 to 4294967295 |
-| `--at <UUID:LAST>` | The [ledger revision](#the-ledger-revision) from the status reviewed for this decision |
+| `--at <UUID:LAST>` | The [ledger revision](#the-ledger-revision) from the status reviewed for this decision, or from the hint under `statement-failed` |
 | `--ran` | The resolution: the statement ran |
 | `--not-run` | The resolution: the statement did not run |
 | `--label <text>` | [The label](adr/0049-where-the-build-and-the-label-come-from.md) of the run, stored as given. Without the option the label is empty |
@@ -1379,14 +1379,17 @@ After the line of some errors, a command writes a *hint* to standard error: a li
 
 | Error | The hint gives |
 | --- | --- |
-| `statement-failed`, `outcome-not-written`, `statement-waiting-for-a-person`, `ledger-changed` | `status` for a fresh review of the attempt and target |
+| `statement-failed`, when the server answered with an error code other than 0 and the error holds a revision | both `resolve` commands, each with that revision as `--at`, after a check of the target if the statement could have changed something or left work running |
+| any other `statement-failed`, `outcome-not-written`, `statement-waiting-for-a-person`, `ledger-changed` | `status` for a fresh review of the attempt and target |
 | `request-failed` after `down` accepted its plan under the lock | `status` and a fresh `down --to N --dry-run` using the original stopping version, to review only after inspecting the target |
 | `locked` without a guard | `unlock --lock-id <ID> --since "<time>"` after checking that the holder and its queries have stopped |
 | `locked` with a guard, `lock-not-released` | `status` to inspect the lock and guard |
 | `folder-not-read` | `new`, to make the folder and its first migration |
 | `lock-lost` that holds a statement | `status` for a fresh review of the attempt and target |
 
-No other error has one. `lock-lost` with no statement has none, because it leaves no statement of this run to resolve, and a lock that is there is not one that this run may clear. `unlock-not-recorded` has none because its lock is already cleared. `statement-not-parsed` never has a hint. A failure of a parse request or a preview never creates a statement to resolve. A preview can still see a statement waiting from a different run. Before resolving, check `status`, make sure the run and query have stopped, and verify the outcome on the target.
+Where a hint or the text of `status` gives both `resolve` commands, the one with `--not-run` comes first.
+
+No other error has one. `lock-lost` with no statement has none, because it leaves no statement of this run to resolve, and a lock that is there is not one that this run may clear. `unlock-not-recorded` has none because its lock is already cleared. `statement-not-parsed` never has a hint. A failure of a parse request or a preview never creates a statement to resolve. A preview can still see a statement waiting from a different run. Before resolving a statement that `status` shows, make sure the run and query have stopped, and verify the outcome on the target.
 
 A command in a hint starts with the file name of the program that was started. It repeats `--source`, `--url`, `--user`, `--database` and `--ask-password` as they were typed, and the command `new` repeats `--source` alone. A `--source` that names the default folder is not repeated. A value that a POSIX shell would split or change is in single quotes. An address is repeated only after the command accepted it, by the rules of [the options that name the server](#the-options-that-name-the-server). A hint never holds the password that was typed at the terminal, or anything that came from a variable.
 

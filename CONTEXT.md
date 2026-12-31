@@ -47,7 +47,7 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 ## What the tool records
 
 **Ledger** — the table in the target where the tool records everything it did to the target: every attempt to apply or revert a migration, and each act on the target as a whole, such as clearing a lock. _Avoid_: bookkeeping table, history table, schema_migrations.
-**Ledger revision** — the ledger table's nonzero UUID and the last sequence number checked together in a status or a history.
+**Ledger revision** — the ledger table's nonzero UUID and the last sequence number checked together in a status or a history, or given by a run with the outcome row of its failed statement.
 **Row** (of the ledger) — one event. A row is never changed and never deleted.
 **Kind** — what a row records: `started`, `finished`, `refused`, `unknown` or `resolved` for a statement, `applied`, `reverted` or `adopted` for a migration, and `unlocked` for the target.
 **Closing row** — the `applied` or `reverted` row that the runner writes after the last statement of a migration of a plan.

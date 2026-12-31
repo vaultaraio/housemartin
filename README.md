@@ -121,9 +121,9 @@ When a person will confirm a down, call `let prepared = runner.prepare_down(comm
 
 After a down accepts its plan under the lock, `Runner::down` and `PreparedDown::execute` report a failure as `RunError::DownInterrupted`. Match its boxed `error` for the original cause. `kind()` still gives that cause’s kind. `reverted` lists the versions whose closing rows this run confirmed, `planned` counts the original migrations, and `version_to_keep` is the highest applied version the plan would leave, or 0 for none. A lost reply can hide a successful write or lock release. Check `Runner::status` and inspect the target. If every planned reversion was confirmed, the down is complete. Check the lock. If work remains, review a fresh plan with `DownCommand::To(version_to_keep)` against the original plan before confirming it.
 
-A statement with an unknown outcome blocks `up` and `down` until a person resolves it. Review `runner.status().await?`, inspect the target and verify that the run and all its queries have stopped. If the outcome row reached the ledger despite a lost reply, the statement may already be finished. Check the attempt before choosing a resolution.
+A statement with an unknown outcome blocks `up` and `down` until a person resolves it. `RunError::StatementFailed` holds `revision`, the ledger revision after its outcome row: once a person has checked the target, pass it to `resolve`. An `answer.error_code` of 0 means that no answer came and the statement may still be running. With `None`, or for any other error, review `runner.status().await?`, inspect the target and verify that the run and all its queries have stopped. If the outcome row reached the ledger despite a lost reply, the statement may already be finished. Check the attempt before choosing a resolution.
 
-Keep the statement, decision and `LedgerRevision` from that review together. Get the revision from `Status::revision()`. With `None`, stop and verify the ledger identity. After `RunError::LedgerChanged`, review the new status and target again. Never attach a fresh revision to an earlier decision.
+Keep the statement, decision and `LedgerRevision` from that review together. Get the revision from that error or from `Status::revision()`. With `None`, stop and verify the ledger identity. After `RunError::LedgerChanged`, review the new status and target again. Never attach a fresh revision to an earlier decision.
 
 ```rust
 use housemartin::{LedgerRevision, Resolution, RunError, Runner, StatementToResolve};
@@ -300,7 +300,20 @@ A failed parse check sends no migration statement for execution. If the server r
 
 Each attempt to send a migration statement gets its own query id. A later attempt gets a different id, even for the same statement. Use the original id to check for a running query before resolving an unknown outcome.
 
-After a failure, an unconfirmed outcome write or a lost lock with a statement in flight, run `status` with the same server, database and source. A lost reply can hide a successful write. Verify that the run and query have stopped, check the lock and guard, and inspect what actually changed. A server error alone cannot tell you whether the statement ran.
+When the server answers a statement with an error and the ledger revision is available, `up` and `down` give the two `resolve` commands under the error. Here statement 2 of migration 2 misspells the table `trades` as `tradez` (ClickHouse 27.1.1.785, 30 December 2026):
+
+```text
+$ housemartin up --url http://localhost:8123
+error (statement-failed): statement 2 of the up of migration 2 (`add_venue`) failed: Code: 60. DB::Exception: Could not find table: tradez. (UNKNOWN_TABLE) (version 27.1.1.785 (official build))
+Its query id is `housemartin-8`. No `up` or `down` runs until `resolve` records whether it ran: version 2, section up, position 2
+hint: if the statement could have changed something before it failed, or left work running, check the target first. Then record whether it ran:
+  housemartin resolve --migration 2 --section up --statement 2 --at 182df07e-0354-4681-a7e4-50c643fff7df:9 --url http://localhost:8123 --not-run
+  housemartin resolve --migration 2 --section up --statement 2 --at 182df07e-0354-4681-a7e4-50c643fff7df:9 --url http://localhost:8123 --ran
+```
+
+The misspelled table changed nothing, so paste the `--not-run` line, correct the statement in its file and run `up` again. Use `--ran` only after confirming the effect on the target.
+
+After a lost reply, an unconfirmed outcome write or a lost lock with a statement in flight, and whenever a row followed the failure, run `status` with the same server, database and source. A lost reply can hide a successful write. Verify that the run and query have stopped, check the lock and guard, and inspect what actually changed. A server error alone cannot tell you whether the statement ran.
 
 ```text
 $ housemartin status --url http://localhost:8123

@@ -1,108 +1,25 @@
-//! The hint for a statement that a person must resolve: its commands, that one of them works, and
-//! which of the options that were typed a hint repeats.
+//! The hint for a statement that a person must resolve: its commands, and which of the options that
+//! were typed a hint repeats.
 
 use std::num::NonZeroU64;
 use std::process::ExitCode;
 
 use housemartin::__private::Terminal;
 use housemartin::{
-    DownCommand, LockHolder, PlanError, RequestError, RunError, Section, StatementWithNoOutcome,
-    UpCommand,
+    DownCommand, LockHolder, PlanError, RunError, Section, StatementWithNoOutcome, UpCommand,
 };
 
-use super::{as_written, resolve_hint, run_named, status_hint, url_option};
+use super::{
+    as_written, failed_statement_hint, person_who_is_not_asked, resolve_hint,
+    second_statement_fails, status_hint, url_option,
+};
 use crate::command_line::{
-    BUILD, environment, folder_with, no_shown_question, program_of, ran_as, run_apart, server_url,
-    tool,
+    environment, folder_with, no_shown_question, program_of, ran_as, run_apart, server_url, tool,
 };
 use crate::target::{DatabaseUser, Target, revision_of};
 
 /// The password of the database users of these tests, on a throwaway server.
 const PASSWORD: &str = "a-hint-password";
-
-/// One migration whose second statement passes the parse check and fails when it runs.
-fn second_statement_fails(target: &Target) -> [(&'static str, String); 1] {
-    let data = &target.data;
-    let sql =
-        format!("SELECT 1;\nINSERT INTO {data}.missing SELECT 1;\n-- housemartin:irreversible\n");
-    [("0001_first.sql", sql)]
-}
-
-#[tokio::test]
-#[ignore = "needs a ClickHouse server"]
-async fn a_failed_statement_leads_to_status_whose_second_command_records_it_as_not_run() {
-    let target = Target::new().await;
-    let files = second_statement_fails(&target);
-    let source = target.source(&files);
-    let url = server_url();
-    let up = ["/opt/app/bin/trades-admin", "up", "--url", &url];
-
-    let ran = run_named(program_of(source.clone()), &up).await;
-
-    let rows = target.rows().await;
-    assert_eq!(rows.len(), 4);
-    let unknown = &rows[3];
-    let failed = RunError::StatementFailed {
-        version: 1,
-        name: "first".into(),
-        section: Section::Up,
-        position: 2,
-        query_id: format!("{}-3", target.ledger),
-        answer: RequestError {
-            error_code: unknown.error_code,
-            message: unknown.message.clone(),
-        },
-    };
-    let hint = status_hint("trades-admin", &url_option());
-    let err = format!("error (statement-failed): {failed}\n{hint}");
-    ran_as(&ran, ExitCode::FAILURE, "", &err);
-
-    let refused = run_named(program_of(source.clone()), &up).await;
-
-    let err = waiting_line() + &hint;
-    ran_as(&refused, ExitCode::FAILURE, "", &err);
-
-    // The command is taken from the output as a person would copy it.
-    let status = run_named(
-        program_of(source.clone()),
-        &["/opt/app/bin/trades-admin", "status", "--url", &url],
-    )
-    .await;
-    let commands = resolve_hint(
-        "trades-admin",
-        (1, "up", 2, &target.revision().await.to_string()),
-        &url_option(),
-    );
-    assert!(
-        status.out.contains(&super::indented(&commands, "     ")),
-        "{}",
-        status.out
-    );
-    let command = status
-        .out
-        .lines()
-        .find(|line| line.ends_with("--not-run"))
-        .map(str::trim)
-        .expect("the last line of the hint is a command");
-    // It changes a target, so it must name the server of this test and no other.
-    assert!(command.contains(&format!("{} ", url_option())), "{command}");
-    let words: Vec<&str> = command.split(' ').collect();
-
-    let resolved = run_named(program_of(source), &words).await;
-
-    let out = format!(
-        "server: {url}\n\
-         recorded statement 2 of the up of migration 1 as not run\n\
-         the next up sends the statement again\n"
-    );
-    ran_as(&resolved, ExitCode::SUCCESS, &out, "");
-    let row = target
-        .written_by(BUILD, "")
-        .await
-        .row(5, "resolved", 1, "first")
-        .statement("up", 2, "");
-    assert_eq!(target.rows().await[4..], [row]);
-}
 
 #[tokio::test]
 #[ignore = "needs a ClickHouse server"]
@@ -232,16 +149,16 @@ async fn an_interrupted_down_preserves_both_resolution_choices() {
         .await;
     let url = server_url();
     let arguments = ["down", "2", "--yes", "--url", &url];
-    let failed = run_apart(program_of(target.source(&[])), &arguments).await;
+    // With `--yes` a down has no question to ask, so a question after the failure fails the test.
+    let on_a_terminal = program_of(target.source(&[])).with_terminal(person_who_is_not_asked());
+    let failed = run_apart(on_a_terminal, &arguments).await;
     assert_eq!(failed.status, ExitCode::FAILURE);
-    let hint = status_hint("housemartin", &url_option());
+    let revision = target.revision().await.to_string();
+    let statement = (1, "down", 2, revision.as_str());
+    let hint = failed_statement_hint("housemartin", statement, &url_option());
     let status = run_apart(program_of(target.source(&[])), &["status", "--url", &url]).await;
     assert!(status.out.contains(&super::indented(
-        &resolve_hint(
-            "housemartin",
-            (1, "down", 2, &target.revision().await.to_string()),
-            &url_option(),
-        ),
+        &resolve_hint("housemartin", statement, &url_option()),
         "     "
     )));
     for part in [
@@ -249,8 +166,7 @@ async fn an_interrupted_down_preserves_both_resolution_choices() {
         "confirmed reverted versions [2] (1 of 2)",
         &format!("{}-12", target.ledger),
         "Code: 60.",
-        "unknown",
-        "no run",
+        "until `resolve` records whether it ran",
         &hint,
     ] {
         assert!(failed.err.contains(part), "{}", failed.err);

@@ -1,9 +1,10 @@
-//! Errors explain what stopped the runner and what to check next.
-//! The server's answer comes last because it can span many lines.
+//! Errors explain what stopped the runner and what to check next. A failed statement gives what its
+//! request gave first. The others keep the server's answer last because it can span many lines.
 
 use housemartin_core::{LedgerError, PlanError, ResolveError, Section};
 
 use super::request_error::RequestError;
+use super::revision::LedgerRevision;
 
 /// Who holds the lock: what the comment of the lock's table says.
 /// [`Runner::unlock`](crate::Runner::unlock) takes it to name the lock that it clears.
@@ -29,10 +30,10 @@ pub struct LockHolder {
 /// The text of a message is for people and may change. [`RunError::kind`] is the error's stable
 /// name in the format.
 ///
-/// A `Box` holds each lock holder, the `answer` of [`RunError::OutcomeNotWritten`], the `error`
-/// of [`RunError::UnlockNotRecorded`] or [`RunError::DownInterrupted`] and the `statement` of
-/// [`RunError::LockLost`]. Bind the box first, then match its contents (checked with Rust
-/// 1.99.1 on 23 December 2026).
+/// A `Box` holds each lock holder, the `answer` of [`RunError::OutcomeNotWritten`], the
+/// `revision` of [`RunError::StatementFailed`], the `error` of [`RunError::UnlockNotRecorded`] or
+/// [`RunError::DownInterrupted`] and the `statement` of [`RunError::LockLost`]. Bind the box first,
+/// then match its contents (checked with Rust 1.99.1 on 23 December 2026).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum RunError {
@@ -232,8 +233,8 @@ pub enum RunError {
     },
     /// A statement was sent and failed. The ledger records it as unknown.
     #[error(
-        "statement {position} of the {} of migration {version} (`{name}`) has query id `{query_id}`. The ledger records its outcome as unknown. Check `status` and inspect the target. Make sure the run and query have stopped. If the statement is still waiting, use `resolve` with the reviewed ledger revision and version {version}, section {} and position {position}. The request failed with {answer}",
-        .section.name(), .section.name()
+        "statement {position} of the {} of migration {version} (`{name}`) {}: {answer}\nIts query id is `{query_id}`. No `up` or `down` runs until `resolve` records whether it ran: version {version}, section {}, position {position}",
+        .section.name(), how_it_failed(.answer), .section.name()
     )]
     StatementFailed {
         /// The version of the migration.
@@ -248,6 +249,10 @@ pub enum RunError {
         query_id: String,
         /// What the request gave.
         answer: RequestError,
+        /// The ledger revision after the outcome row of this statement, to give to
+        /// [`Runner::resolve`](crate::Runner::resolve). `None` when the run could not identify the
+        /// ledger's table.
+        revision: Option<Box<LedgerRevision>>,
     },
     /// A statement was sent, and the runner could not confirm the write of its outcome.
     #[error(
@@ -369,6 +374,16 @@ fn holder_text(holder: &LockHolder) -> String {
         label,
     } = holder;
     format!("user `{user}`, since {since} UTC, build `{build}`, label `{label}`, lock ID `{id}`")
+}
+
+/// An error code of 0 means that ClickHouse sent no error: the reply was lost, or something
+/// between the runner and the server wrote it.
+fn how_it_failed(answer: &RequestError) -> &'static str {
+    if answer.error_code == 0 {
+        "got no answer from the server, so it may still be running"
+    } else {
+        "failed"
+    }
 }
 
 fn second_answer(answer: Option<&RequestError>) -> String {

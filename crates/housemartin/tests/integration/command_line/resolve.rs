@@ -368,7 +368,7 @@ async fn review_commands(target: &Target, output: &str) -> [String; 2] {
     );
     assert_eq!(
         copied,
-        [format!("{expected} --ran"), format!("{expected} --not-run")]
+        [format!("{expected} --not-run"), format!("{expected} --ran")]
     );
     copied
         .try_into()
@@ -396,11 +396,11 @@ async fn a_copied_resolution_cannot_retry_a_later_insert() {
     let hint = status_hint("housemartin", &url_option());
     let failed = run(&up).await;
     assert_eq!(failed.status, ExitCode::FAILURE);
-    assert!(failed.err.contains("statement-failed") && failed.err.ends_with(&hint));
-    assert!(!failed.err.contains(" resolve --"));
+    assert!(failed.err.contains("statement-failed"));
+    assert_eq!(review_commands(&target, &failed.err).await, review().await);
     assert_eq!(target.kinds().await, ["started", "unknown"]);
     assert!(!target.has_table(data, "trades").await);
-    let [_, first] = review().await;
+    let [first, _] = review().await;
     let copied = first.split_whitespace().collect::<Vec<_>>();
     assert_eq!(run(&copied).await.status, ExitCode::SUCCESS);
 
@@ -441,7 +441,7 @@ async fn a_copied_resolution_cannot_retry_a_later_insert() {
         ["started", "unknown", "resolved", "started"]
     );
     refuse().await;
-    let [ran, second] = review().await;
+    let [second, ran] = review().await;
     assert_ne!(first, second);
     assert_eq!(
         run(&ran.split_whitespace().collect::<Vec<_>>())

@@ -40,6 +40,7 @@ impl Status {
     }
 
     /// Pass this revision to [`Runner::resolve`] after reviewing this status and the target.
+    /// [`RunError::StatementFailed`] holds the same value for the ledger as that run left it.
     /// A missing ledger or an unverifiable table identity gives `None`.
     #[must_use]
     pub fn revision(&self) -> Option<LedgerRevision> {
