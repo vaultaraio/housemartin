@@ -34,7 +34,7 @@ pub(super) fn macro_build() -> String {
 }
 
 /// What no other test, and no other run of the tests, puts in a name.
-fn unique() -> String {
+pub(super) fn unique() -> String {
     static COUNTER: AtomicU32 = AtomicU32::new(0);
     let nanoseconds = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -377,7 +377,7 @@ impl Drop for DatabaseUser {
     }
 }
 
-fn send_by_hand(address: &str, sql: &str) -> std::io::Result<()> {
+pub(super) fn send_by_hand(address: &str, sql: &str) -> std::io::Result<()> {
     let limit = Duration::from_secs(5);
     let mut stream = address
         .to_socket_addrs()?

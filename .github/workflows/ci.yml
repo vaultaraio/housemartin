@@ -65,6 +65,7 @@ jobs:
           curl -sSfL --retry 3 -o "$archive" "https://clickhouse-builds.s3.amazonaws.com/REFs/master/c961c6377bbfb0d0d05dcccc5bf4bab4825b65ff/masterci/build_amd_release/$archive"
           echo "e607b168713f98cfaadb0c7eff1ad53417595ffea6e3b48b8eb2d82aff92595f  $archive" | sha256sum -c -
           tar -xzf "$archive"
+          echo "CLICKHOUSE_CLUSTER_PROGRAM=$PWD/clickhouse-common-static-$version/usr/bin/clickhouse" >> "$GITHUB_ENV"
           # With no configuration file the server keeps its default settings: it listens on localhost only, and it
           # writes its data in the folder that it starts in.
           mkdir clickhouse-server
@@ -77,6 +78,9 @@ jobs:
           done
           # This prints the version that answers. If none answers, it fails the step and shows the end of the log.
           curl -sSf --max-time 5 "http://localhost:8123/?query=SELECT%20version()" || { tail -n 50 server.log; exit 1; }
+      # The server above is not part of the cluster, which has three servers and ports of its own.
+      - name: Start the cluster for the tests
+        run: just cluster-start
       - name: Check
         env:
           CLICKHOUSE_HOST: localhost
