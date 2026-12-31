@@ -300,7 +300,6 @@ async fn a_resolve_on_a_locked_target_is_refused_and_changes_nothing() {
     assert_eq!(
         error,
         RunError::Locked {
-            guarded: false,
             database: ledger.clone(),
             holder: Box::new(holder_by_hand()),
         }
@@ -382,7 +381,6 @@ async fn a_lost_finished_reply_cannot_turn_an_old_resolution_into_a_repair() {
         [row(4, "started", 1, &insert), row(5, "finished", 1, "")]
     );
     let status = runner.status().await.expect("status");
-    assert!(!status.is_guarded());
     assert!(status.lock_holder().is_none());
     assert_eq!(status.listing().migrations()[0].reasons(), &[]);
     assert_ne!(status.revision().expect("the current revision"), reviewed);

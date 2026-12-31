@@ -51,7 +51,7 @@ After `Resolution::NotRun` the next `up` sends the statement again, and after `R
 
 ## A statement with no answer, and every other unknown outcome
 
-After a lost reply, an unconfirmed outcome write or a lost lock with a statement in flight, and whenever a row followed the failure, run `status` with the same server, database and source. A lost reply can hide a successful write. Verify that the run and query have stopped, check the lock and guard, and inspect what actually changed. A server error alone cannot tell you whether the statement ran.
+After a lost reply, an unconfirmed outcome write or a lost lock with a statement in flight, and whenever a row followed the failure, run `status` with the same server, database and source. A lost reply can hide a successful write. Verify that the run and query have stopped, check the lock, and inspect what actually changed. A server error alone cannot tell you whether the statement ran.
 
 ```text
 $ housemartin status --url http://localhost:8123
@@ -59,7 +59,7 @@ $ housemartin status --url http://localhost:8123
 
 Each attempt to send a migration statement gets its own query id. A later attempt gets a different id, even for the same statement. Use the original id to check for a running query before resolving an unknown outcome. `history` shows the id on each `started` row, and marks a start that has no outcome row directly after it. The mark says nothing about whether the statement took effect.
 
-If a statement still waits, the ledger revision is available and status saw no lock or guard, status offers both choices. For example, after verifying that statement 2 never ran, use the `--not-run` command from the reviewed status. Use `--ran` only after confirming the effects. Keep the same credentials and connection settings, including any environment variables. Here `$reviewed` holds the value you inspected.
+If a statement still waits, the ledger revision is available and status saw no lock, status offers both choices. For example, after verifying that statement 2 never ran, use the `--not-run` command from the reviewed status. Use `--ran` only after confirming the effects. Keep the same credentials and connection settings, including any environment variables. Here `$reviewed` holds the value you inspected.
 
 ```text
 $ housemartin resolve --migration 1 --section up --statement 2 --at "$reviewed" --url http://localhost:8123 --not-run
@@ -94,24 +94,9 @@ A failed parse check sends no migration statement for execution. If the server r
 
 ## A lock that a dead run left
 
-A killed run leaves its lock, and a lock never expires. Use `housemartin unlock` only after checking the [lock and outstanding requests](#lock-recovery). It shows the lock before asking for `yes`. A script needs `--lock-id <ID>` supplied by the person who inspected the lock. Find the ID in `status`, `status --json` at `lock.id`, or the `locked` error. Two runs can have the same time. The optional `--since "<time>"` checks the time as well and is refused on its own. There is no `--yes`. Use `--label <text>` to label the row.
+A killed run leaves its lock, and a lock never expires. Make sure first that the run and all its queries have stopped: clearing the lock of a live run stops that run, and a statement that it has sent goes on. Then `housemartin unlock` shows the lock and asks for `yes`. A script gives `--since "<time>"`, with the time that a person saw in `status` or in the `locked` error, and is asked nothing. A program must not read the time and pass it on by itself. There is no `--yes`. Use `--label <text>` to label the row.
 
-From Rust: a killed run can leave its lock. Keep the entire `LockHolder` you inspected, including `id`, from `Runner::status` or `RunError::Locked`. When matching `RunError::Locked`, check the `guarded` field. If it or `Status::is_guarded()` is true, wait for the release or takeover to finish. If interrupted, follow the [lock recovery steps](#lock-recovery). Only after a person verifies that the run and all its requests have stopped should the caller use `runner.unlock(&holder).await?`. Never clear a lock automatically.
-
-## Lock recovery
-
-A writer needs `CREATE TABLE`, `DROP TABLE` and `SELECT` for both `lock` and `lock_guard` in the ledger database, in addition to the [ledger permissions](format.md#the-ledgers-database-and-table).
-
-On one server, a guard prevents two operators from replacing or releasing the same lock at once. It never expires. A missing reply can hide a completed change or a request still in flight. **Never retry an uncertain change or remove a guard just because the lock looks old.** Clearing a live writer's lock is still not safe: a statement that it has sent goes on.
-
-1. Verify the server, ledger database and current database. Check `status`. Stop new runs and prove that every earlier run, operator and query has stopped, including requests queued in clients or proxies. Check deployment records and [system.processes](https://clickhouse.com/docs/operations/system-tables/processes). An empty list alone cannot rule out a delayed request. If there is any uncertainty, leave the tables alone.
-2. With an account that sees both tables, inspect their definitions and comments, the ledger's last rows and the target. For the default ledger database, use `SHOW TABLES FROM housemartin` and `SHOW CREATE TABLE housemartin.lock` or `SHOW CREATE TABLE housemartin.lock_guard` for each present table. Check the guard even when there is no lock. A held guard appears in the text of `status` and as `lock_guarded: true` in its JSON. A status reader needs `SELECT` on each of `ledger`, `lock` and `lock_guard` that exists. Save this evidence. An `unlocked` row records the original lock comment and ID. An interrupted takeover may have replaced the lock without writing that row.
-3. If `lock_guard` is present, verify that it is the tool's guard and the change is no longer in progress. Restore any missing permissions. With writers still stopped, have **one** operator remove only that guard using `DROP TABLE housemartin.lock_guard` in this example. If the reply is lost, return to step 1. A delayed acquisition may have left a new lock without applying any migration.
-4. Read `status` again. With no lock, there is nothing to unlock. For a verified stale lock with an ID, run `unlock` and confirm the inspected ID. If it changed, stop and investigate the new holder. A new unlock records the lock it actually clears. It cannot reconstruct a missing earlier row.
-5. For `lock-not-identified`, investigate malformed or unfamiliar metadata first. Only when the table is verified to be a lock of this tool whose comment holds no ID, and all writers and requests are still stopped, archive the comment and have one operator remove that table with `DROP TABLE housemartin.lock`. This manual step writes no ledger row. Never invent an ID or use a time to clear it.
-6. Verify the tables, target and ledger again. Resolve any unfinished statement only after checking what ran. Then let the writers run again.
-
-Use the actual ledger database in place of `housemartin`. The [lock tests](../crates/housemartin/tests/integration/run/lock.rs) and [unlock tests](../crates/housemartin/tests/integration/run/unlock.rs) exercise these failure and recovery paths on ClickHouse 27.1.1.785 (30 December 2026).
+From Rust, once a person has made sure of the same, call `runner.unlock(&holder).await?` with the `LockHolder` that was inspected, from `Runner::status` or `RunError::Locked`. Never clear a lock automatically.
 
 ## A ledger of another database
 

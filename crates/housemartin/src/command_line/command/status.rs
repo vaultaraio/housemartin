@@ -49,7 +49,6 @@ struct Report<'a> {
     ledger_database: &'a str,
     revision: Option<String>,
     lock: Option<&'a LockHolder>,
-    lock_guarded: bool,
     migrations: Vec<Entry<'a>>,
     up: Up<'a>,
 }
@@ -130,7 +129,6 @@ impl<'a> Report<'a> {
             ledger_database: status.ledger_database(),
             revision: status.revision().map(|revision| revision.to_string()),
             lock: status.lock_holder(),
-            lock_guarded: status.is_guarded(),
             migrations: status
                 .listing()
                 .migrations()
@@ -155,16 +153,9 @@ impl<'a> Report<'a> {
                 lock_text(holder)
             ),
         });
-        if self.lock_guarded {
-            lines.push("lock guard: held. Wait for the release or takeover. If interrupted, follow the lock recovery steps in the README.".to_owned());
-        } else if let Some(holder) = self.lock {
-            if let Some(hint) = typed.hint_for_lock(holder) {
-                lines.extend(hint.lines().iter().map(|line| format!("  {line}")));
-            } else {
-                lines.push(
-                    "  Unidentified lock. Follow the lock recovery steps in the README.".to_owned(),
-                );
-            }
+        if let Some(holder) = self.lock {
+            let hint = typed.hint_for_lock(holder).lines();
+            lines.extend(hint.iter().map(|line| format!("  {line}")));
         }
         lines.push("migrations:".to_owned());
         let version_width = self.widest(|entry| entry.version.to_string());
@@ -292,8 +283,10 @@ impl<'a> Reason<'a> {
             position,
         } = self.details
         {
-            if report.lock.is_some() || report.lock_guarded {
-                lines.push("Wait for the lock and guard to clear, then check status again before resolving.".into());
+            if report.lock.is_some() {
+                lines.push(
+                    "Wait for the lock to clear, then check status again before resolving.".into(),
+                );
             } else if let Some(revision) = report.revision.as_deref() {
                 lines.extend(
                     typed

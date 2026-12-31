@@ -4,7 +4,6 @@
 use housemartin::{LedgerError, LedgerState, LockHolder, RunError, Runner, UpCommand};
 
 use super::failure::{one_table, refuse_rows_of_kind};
-use crate::relay::Pause;
 use crate::stored_row::{StoredRow, row};
 use crate::target::{DatabaseUser, LOCK_BY_HAND, Target, holder_by_hand};
 
@@ -45,6 +44,7 @@ async fn an_unlock_clears_a_stale_lock_and_the_next_up_runs() {
         .unlock(&holder)
         .await
         .expect("the lock can be cleared");
+    runner.status().await.expect("the ledger can be read");
 
     assert_eq!(target.rows().await, [unlocked_row(&target, 1).await]);
     assert!(!target.has_lock().await);
@@ -64,45 +64,47 @@ async fn an_unlock_clears_a_stale_lock_and_the_next_up_runs() {
         ]
     );
     assert!(target.has_table(&target.data, "t").await);
+    let tables: String = target
+        .value(&format!(
+            "SELECT arrayStringConcat(groupArray(name), ',') FROM system.tables \
+             WHERE database = '{}'",
+            target.ledger
+        ))
+        .await;
+    assert_eq!(tables, "ledger");
 }
 
 #[tokio::test]
 #[ignore = "needs a ClickHouse server"]
-async fn concurrent_unlocks_record_one_row() {
-    let target = Target::new().await;
-    target.lock_by_hand(LOCK_BY_HAND).await;
-    let runner = unlocker(&target);
-    let held = holder_by_hand();
-    Pause::Before(|sql| sql.starts_with("REPLACE TABLE"))
-        .during(
-            async |client| {
-                Runner::new(client, target.source(&[]), "the unlocker")
-                    .with_label("cleared by a person")
-                    .unlock(&held)
-                    .await
-            },
-            async || {
-                let other = runner
-                    .unlock(&held)
-                    .await
-                    .expect_err("the takeover is in progress");
-                assert_eq!(other.kind(), "lock-guarded");
-                assert_eq!(target.lock_comment().await, LOCK_BY_HAND);
-            },
-        )
-        .await
-        .expect("one operator clears the lock");
-    assert_eq!(target.rows().await, [unlocked_row(&target, 1).await]);
-    let status = runner.status().await.expect("readable ledger");
-    assert!(status.lock_holder().is_none());
-    let (_, files) = one_table(&target);
-    target.up(&files).await;
-    let rows = target.rows().await;
-    assert_eq!(
-        rows.iter().map(|row| row.seq).collect::<Vec<_>>(),
-        [1, 2, 3, 4]
-    );
-    runner.status().await.expect("unique sequence numbers");
+async fn two_unlocks_at_once_leave_a_readable_ledger_and_no_lock() {
+    // Which of the two runs ahead is up to the server, so one round says little.
+    for round in 0..12 {
+        let target = Target::new().await;
+        target.lock_by_hand(LOCK_BY_HAND).await;
+        let (first, second) = (unlocker(&target), unlocker(&target));
+        let held = holder_by_hand();
+
+        let ends = tokio::join!(first.unlock(&held), second.unlock(&held));
+
+        let ends = format!("round {round}, the unlocks ended with {ends:?}");
+        let status = first
+            .status()
+            .await
+            .unwrap_or_else(|error| panic!("{ends}: {error}"));
+        assert!(status.lock_holder().is_none(), "{ends}");
+        assert!(!target.has_lock().await, "{ends}");
+        let kinds = target.kinds().await;
+        assert!(
+            kinds == ["unlocked"] || kinds == ["unlocked", "unlocked"],
+            "{ends}: {kinds:?}"
+        );
+        let (_, files) = one_table(&target);
+        housemartin::runner!(target.client.clone(), target.source(&files))
+            .up(UpCommand::All)
+            .await
+            .unwrap_or_else(|error| panic!("{ends}: {error}"));
+        assert!(target.has_table(&target.data, "t").await, "{ends}");
+    }
 }
 
 #[tokio::test]
@@ -135,12 +137,7 @@ async fn while_an_unlock_writes_its_row_the_lock_names_its_own_run() {
         .expect_err("the unlock holds the lock");
 
     assert_eq!(error.kind(), "locked");
-    let RunError::Locked {
-        guarded: true,
-        holder,
-        ..
-    } = error
-    else {
+    let RunError::Locked { holder, .. } = error else {
         panic!("expected a lock, got {error:?}");
     };
     assert_eq!(holder.build, "the unlocker");
@@ -167,10 +164,6 @@ async fn an_unlock_that_names_another_lock_is_refused_and_changes_nothing() {
     let runner = housemartin::runner!(target.client.clone(), target.source(&[]));
     let held = holder_by_hand();
     let named = [
-        LockHolder {
-            id: "f5110000000000000000000000000000".into(),
-            ..held.clone()
-        },
         LockHolder {
             user: "another".into(),
             ..held.clone()
@@ -258,45 +251,6 @@ async fn an_unlock_of_a_target_with_no_lock_is_refused_and_creates_nothing() {
         ))
         .await;
     assert_eq!((databases, tables), (0, 0));
-}
-
-#[tokio::test]
-#[ignore = "needs a ClickHouse server"]
-async fn a_legacy_lock_requires_safe_recovery() {
-    let target = Target::new().await;
-    let runner = unlocker(&target);
-    let legacy = r#"{"user":"someone","since":"2026-01-02 03:04:05.006","build":"another 1.0","label":"by hand"}"#;
-    let broken = |id: &str| LOCK_BY_HAND.replace(&holder_by_hand().id, id);
-    let extra = LOCK_BY_HAND.replace('}', r#","other":1}"#);
-    let held = holder_by_hand();
-    let array = serde_json::to_string(&[held.id, held.user, held.since, held.build, held.label])
-        .expect("an array of strings");
-    for comment in [
-        legacy,
-        "unreadable",
-        &extra,
-        &array,
-        &broken(""),
-        &broken("1"),
-        &broken(&"z".repeat(32)),
-        &broken(&"0".repeat(32)),
-    ] {
-        target.lock_by_hand(comment).await;
-        let status = runner.status().await.expect("status can show an old lock");
-        let held = status.lock_holder().expect("the lock is visible");
-        if comment == legacy {
-            assert_eq!(held.user, "someone");
-        }
-        assert!(held.id.is_empty(), "{comment}");
-        let error = runner.unlock(held).await.expect_err("there is no lock ID");
-        assert_eq!(error.kind(), "lock-not-identified");
-        let up = runner.up(UpCommand::All).await;
-        assert_eq!(up.expect_err("unidentified lock"), error);
-        assert!(error.to_string().contains("README"));
-        assert_eq!(target.lock_comment().await, comment);
-        assert!(!target.has_table(&target.ledger, "ledger").await);
-        target.drop_lock().await;
-    }
 }
 
 #[tokio::test]

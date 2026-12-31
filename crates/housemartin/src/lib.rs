@@ -194,8 +194,8 @@ macro_rules! source {
 ///   `resolve --migration <version> --section <up|down> --statement <position> --at <UUID:LAST>` with `--ran` or
 ///   `--not-run`, and `--label <text>` for a label on the row. It sends no statement of a migration.
 /// - `unlock` clears a stale lock after a person verifies that the run and its requests
-///   have stopped. Confirm with `yes` or supply `--lock-id <ID>` from the inspected lock.
-///   A script must get this ID from that person. `--since "<time>"` can add a time check.
+///   have stopped. It shows the lock and asks. `--since "<time>"` names it and asks nothing;
+///   a script gets that time from the person who looked.
 ///   `--label <text>` gives a label for the row.
 /// - `--help` describes the program, or a command when it follows one.
 /// - `--version` prints the build: the package name and the package version of the crate that calls

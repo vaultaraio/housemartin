@@ -8,8 +8,7 @@ use super::error::{LockHolder, RunError, request_failed};
 use super::ledger::StoredRow;
 use super::{LedgerRevision, Runner, Target, ledger, lock, statement};
 
-/// What [`Runner::history`] read: every row of the ledger, with the lock and the guard as they
-/// were seen before the rows were read.
+/// What [`Runner::history`] read: the lock, and then every row of the ledger.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct History {
     /// The current database, as the server named it at the start of the command.
@@ -19,9 +18,6 @@ pub struct History {
     pub ledger_database: String,
     /// Who held the lock, or `None` when no lock was seen.
     pub lock_holder: Option<LockHolder>,
-    /// `true` if the guard was seen. An interrupted release or takeover can leave the guard
-    /// behind even when the lock is gone.
-    pub lock_guarded: bool,
     /// The ledger revision of these rows. It is `None` when there is no ledger, or when its table
     /// could not be identified as the same one before and after the read.
     pub revision: Option<LedgerRevision>,
@@ -70,7 +66,7 @@ impl Runner {
     /// writes no row and sends no statement of a migration, and a lock that is held does not
     /// refuse it. A target with no ledger gives no rows.
     ///
-    /// **The target can change during the read.** The runner reads the lock, the guard and the
+    /// **The target can change during the read.** The runner reads the lock and the
     /// rows separately, in that order, so a start can lack its outcome while its statement is
     /// still running. Before a [`resolve`](Self::resolve), verify that the run and all its
     /// requests have stopped, check the target and take a fresh [`status`](Self::status).
@@ -93,7 +89,6 @@ impl Runner {
     pub async fn history(&self) -> Result<History, RunError> {
         let target = self.target().await?;
         let lock_holder = lock::holder(&target).await?;
-        let lock_guarded = lock::is_guarded(&target).await?;
         let (mut rows, revision) =
             LedgerRevision::with_rows(&target, read_history(&target)).await?;
         mark_starts(&mut rows, target.ledger_database);
@@ -101,7 +96,6 @@ impl Runner {
             current_database: target.current_database,
             ledger_database: target.ledger_database.to_string(),
             lock_holder,
-            lock_guarded,
             revision,
             rows,
         })

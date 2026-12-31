@@ -21,7 +21,6 @@ pub(super) struct Shown {
     pub(super) revision: Option<String>,
     #[serde(deserialize_with = "Deserialize::deserialize")]
     pub(super) lock: Option<ShownLock>,
-    pub(super) lock_guarded: bool,
     pub(super) migrations: Vec<ShownMigration>,
     pub(super) up: ShownUp,
 }
@@ -37,7 +36,6 @@ pub(super) struct ShownServer {
 #[derive(Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ShownLock {
-    pub(super) id: String,
     pub(super) user: String,
     pub(super) since: String,
     pub(super) build: String,

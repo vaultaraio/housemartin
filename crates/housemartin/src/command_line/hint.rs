@@ -95,16 +95,8 @@ impl Typed {
                 advice: "check status and inspect the target. Make sure no run is active and the statement has stopped. Review the current attempt before resolving",
                 commands: vec![self.status_command()],
             }),
-            RunError::Locked {
-                holder,
-                guarded: false,
-                ..
-            } => self.hint_for_lock(holder),
-            RunError::Locked { guarded: true, .. } | RunError::LockNotReleased { .. } => {
-                Some(Hint {
-                    advice: "check the lock guard and follow the lock recovery steps in the README before proceeding",
-                    commands: vec![self.status_command()],
-                })
+            RunError::Locked { holder, .. } | RunError::LockNotReleased { holder, .. } => {
+                Some(self.hint_for_lock(holder))
             }
             _ => None,
         }
@@ -156,22 +148,15 @@ impl Typed {
         vec![format!("{command} --not-run"), format!("{command} --ran")]
     }
 
-    /// A lock from an older runner has no ID to confirm.
-    pub(super) fn hint_for_lock(&self, holder: &LockHolder) -> Option<Hint> {
-        if holder.id.is_empty() {
-            return None;
-        }
+    pub(super) fn hint_for_lock(&self, holder: &LockHolder) -> Hint {
         let since = quoted(&holder.since);
-        Some(Hint {
+        Hint {
             advice: "check status and make sure the run and its queries have stopped. Only clear the lock if it still matches",
             commands: vec![format!(
-                "{} unlock --lock-id {} --since {since}{}{}",
-                self.program,
-                quoted(&holder.id),
-                self.source,
-                self.server
+                "{} unlock --since {since}{}{}",
+                self.program, self.source, self.server
             )],
-        })
+        }
     }
 
     /// The hint for a source folder that cannot be listed.
@@ -275,7 +260,6 @@ mod tests {
         };
         let holder = || {
             Box::new(LockHolder {
-                id: "id".into(),
                 since: "2026-01-02 03:04:05.006".into(),
                 ..LockHolder::default()
             })
@@ -323,7 +307,6 @@ mod tests {
             answer_without_data: None,
         };
         let locked = RunError::Locked {
-            guarded: false,
             database: database(),
             holder: holder(),
         };
@@ -367,9 +350,7 @@ mod tests {
   housemartin resolve --migration 3 --section down --statement 2 --at 12345678-1234-1234-1234-123456789abc:7 --not-run
   housemartin resolve --migration 3 --section down --statement 2 --at 12345678-1234-1234-1234-123456789abc:7 --ran";
         let unlock = "hint: check status and make sure the run and its queries have stopped. Only clear the lock if it still matches:
-  housemartin unlock --lock-id id --since '2026-01-02 03:04:05.006'";
-        let inspect = "hint: check the lock guard and follow the lock recovery steps in the README before proceeding:
-  housemartin status";
+  housemartin unlock --since '2026-01-02 03:04:05.006'";
         let new = "hint: to make the folder and its first migration, run this command with a name of your own in place of `<name>`; to read another folder, give `--source <folder>`:
   housemartin new \"<name>\"";
 
@@ -393,7 +374,7 @@ mod tests {
             (waiting.into(), Some(review)),
             (not_parsed.into(), None),
             (locked.into(), Some(unlock)),
-            (not_released.clone().into(), Some(inspect)),
+            (not_released.clone().into(), Some(unlock)),
             (
                 RunError::DownInterrupted {
                     version_to_keep: 0,
@@ -402,7 +383,7 @@ mod tests {
                     error: Box::new(not_released),
                 }
                 .into(),
-                Some(inspect),
+                Some(unlock),
             ),
             (differs.into(), None),
             (not_recorded.into(), None),

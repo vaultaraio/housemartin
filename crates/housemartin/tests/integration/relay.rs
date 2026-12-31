@@ -70,7 +70,6 @@ pub(super) fn serve(
 
 pub(super) enum Pause {
     Before(fn(&str) -> bool),
-    BeforeThenLose(fn(&str) -> bool, fn(&str) -> bool),
     After(fn(&str) -> bool),
     LoseAnswer(fn(&str) -> bool),
     LoseEveryAnswer(fn(&str) -> bool),
@@ -111,8 +110,7 @@ impl Pause {
                 let sql = String::from_utf8_lossy(body);
                 if waiting {
                     match (&self, reply) {
-                        (Self::Before(matches) | Self::BeforeThenLose(matches, _), None)
-                            if matches(&sql) => {}
+                        (Self::Before(matches), None) if matches(&sql) => {}
                         (Self::After(matches), Some(_)) if matches(&sql) => {}
                         (
                             Self::LoseAnswer(matches) | Self::LoseEveryAnswer(matches),
@@ -123,10 +121,7 @@ impl Pause {
                     waiting = false;
                     arrived.send(()).map_err(io::Error::other)?;
                     resumed.recv_timeout(TIMEOUT).map_err(io::Error::other)?;
-                } else if let (
-                    Self::BeforeThenLose(_, lose) | Self::LoseEveryAnswer(lose),
-                    Some(answer),
-                ) = (&self, reply)
+                } else if let (Self::LoseEveryAnswer(lose), Some(answer)) = (&self, reply)
                     && lose(&sql)
                 {
                     answer.clear();

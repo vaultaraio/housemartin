@@ -9,11 +9,7 @@ use super::revision::LedgerRevision;
 /// Who holds the lock: what the comment of the lock's table says.
 /// [`Runner::unlock`](crate::Runner::unlock) takes it to name the lock that it clears.
 #[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct LockHolder {
-    /// This ID identifies one acquisition. It is empty for an older or unreadable lock.
-    #[serde(default)]
-    pub id: String,
     /// The database user of the run that took the lock.
     pub user: String,
     /// The server's clock in UTC when the lock was taken.
@@ -89,12 +85,10 @@ pub enum RunError {
     },
     /// Another run holds the lock of the target.
     #[error(
-        "another run holds the lock in the ledger's database `{database}`: {}; nothing was changed; make sure that no run is alive and all requests have ended before using `unlock`, which takes these five values. If a lock guard remains, follow the recovery steps in the README",
+        "another run holds the lock in the ledger's database `{database}`: {}; nothing was changed; make sure that no run is alive and all requests have ended before using `unlock`, which takes these four values",
         holder_text(.holder)
     )]
     Locked {
-        /// This is true if the runner saw a lock guard. Check status before acting.
-        guarded: bool,
         /// The ledger's database, which holds the table of the lock.
         database: String,
         /// What the table of the lock says about its run.
@@ -107,22 +101,6 @@ pub enum RunError {
     )]
     NotLocked {
         /// The ledger's database, where the unlock looked for the lock.
-        database: String,
-    },
-    /// A release or takeover is in progress or was interrupted.
-    #[error(
-        "the lock guard in {database:?} is held. Wait for the release or takeover to finish. If it was interrupted, follow the lock recovery steps in the README"
-    )]
-    LockGuarded {
-        /// The database that holds the guard.
-        database: String,
-    },
-    /// The lock has no usable ID, so an unlock cannot safely name it.
-    #[error(
-        "the lock in {database:?} has no recognized ID. Stop all writers and follow the lock recovery steps in the README"
-    )]
-    LockNotIdentified {
-        /// The database that holds the lock.
         database: String,
     },
     /// The lock of the target is not the one that an unlock named.
@@ -138,7 +116,7 @@ pub enum RunError {
     },
     /// An unlock cleared the lock that was named, and then a step of it failed.
     #[error(
-        "the lock that was named is cleared ({}). The ledger may hold no row `unlocked` for it. Check `status` and follow the lock recovery steps in the README if a guard remains. The named lock is gone, so do not unlock it again. The failure was {}",
+        "the lock that was named is cleared ({}). The ledger may hold no row `unlocked` for it. Check `status`. The named lock is gone, so do not unlock it again. The failure was {}",
         holder_text(.holder), .error
     )]
     UnlockNotRecorded {
@@ -151,7 +129,7 @@ pub enum RunError {
     },
     /// The run did its work and could not confirm release of the lock.
     #[error(
-        "the run finished its work but could not confirm release of the lock in `{database}` ({}). Check `status` and the lock guard. If the guard remains, follow the recovery steps in the README. If this lock remains, make sure that no run is alive and all requests have ended before using `unlock`, which takes these five values. The request failed with {error}",
+        "the run finished its work but could not confirm release of the lock in `{database}` ({}). Check `status`. If this lock remains, make sure that no run is alive and all requests have ended before using `unlock`, which takes these four values. The request failed with {error}",
         holder_text(.holder)
     )]
     LockNotReleased {
@@ -335,8 +313,6 @@ impl RunError {
             Self::DatabaseDiffers { .. } => "database-differs",
             Self::LedgerNotBound { .. } => "ledger-not-bound",
             Self::Locked { .. } => "locked",
-            Self::LockGuarded { .. } => "lock-guarded",
-            Self::LockNotIdentified { .. } => "lock-not-identified",
             Self::NotLocked { .. } => "not-locked",
             Self::LockDiffers { .. } => "lock-differs",
             Self::UnlockNotRecorded { .. } => "unlock-not-recorded",
@@ -369,13 +345,12 @@ pub(super) fn request_failed(
 
 fn holder_text(holder: &LockHolder) -> String {
     let LockHolder {
-        id,
         user,
         since,
         build,
         label,
     } = holder;
-    format!("user `{user}`, since {since} UTC, build `{build}`, label `{label}`, lock ID `{id}`")
+    format!("user `{user}`, since {since} UTC, build `{build}`, label `{label}`")
 }
 
 /// An error code of 0 means that ClickHouse sent no error: the reply was lost, or something
