@@ -68,9 +68,12 @@ impl Runner {
         resolution: Resolution,
         revision: LedgerRevision,
     ) -> Result<(), RunError> {
-        let target = self.target().await?;
+        let target = self.run_target().await?;
         ledger::check_before_lock(&target).await?;
         revision.check_identity(&target).await?;
+        if target.cluster.is_some() {
+            ledger::create_database(&target).await?;
+        }
         let holder = lock::take(&target).await?;
         target
             .then_release(holder, async |run| {

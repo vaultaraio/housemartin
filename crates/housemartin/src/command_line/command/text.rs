@@ -4,14 +4,18 @@
 use super::server::Server;
 use crate::{LockHolder, Plan, PlannedMigration, Section};
 
-/// The lines that say which server a command works on, and which database when one is named. Each
-/// line has its line end.
+/// The lines that say which server a command works on, and which database and which cluster when
+/// one is named. Each line has its line end.
 pub(super) fn server_text(server: &Server) -> String {
     let database = server
         .database
         .as_ref()
         .map_or_else(String::new, |database| format!("database: {database}\n"));
-    format!("server: {}\n{database}", server.url)
+    let cluster = server
+        .cluster
+        .as_ref()
+        .map_or_else(String::new, |cluster| format!("cluster: {cluster}\n"));
+    format!("server: {}\n{database}{cluster}", server.url)
 }
 
 /// The words that say who holds the lock, with no line end, because each command goes on with

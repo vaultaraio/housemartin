@@ -8,7 +8,8 @@ use housemartin::{
     UpCommand,
 };
 
-use crate::target::{Target, revision_of};
+use crate::relay::Pause;
+use crate::target::{DatabaseUser, Target, revision_of};
 
 /// Applies one irreversible migration and returns the runner that did it.
 async fn applied_once(target: &Target) -> Runner {
@@ -223,4 +224,49 @@ async fn a_ledger_with_a_gap_is_refused() {
     );
     assert_eq!(target.rows().await.len(), 2);
     assert!(!target.has_lock().await);
+}
+
+#[tokio::test]
+#[ignore = "needs a ClickHouse server"]
+async fn an_account_with_no_right_to_read_the_clusters_is_held_to_how_the_ledger_was_made() {
+    let target = Target::new().await;
+    applied_once(&target).await;
+    let account = DatabaseUser::of_a_run(&target).await;
+    let client = target.client.clone().with_user(&account.name);
+    let denied = client
+        .query("SELECT count() FROM system.clusters")
+        .fetch_one::<u64>()
+        .await
+        .expect_err("the account may not read the clusters")
+        .to_string();
+    assert!(denied.contains("Code: 497"), "{denied}");
+
+    let up = housemartin::runner!(client, target.source(&[]))
+        .with_cluster("default")
+        .up(UpCommand::All)
+        .await;
+
+    let expected = RunError::ClusterDiffers {
+        database: target.ledger.clone(),
+        cluster: Some("default".into()),
+        engine: "MergeTree".into(),
+    };
+    assert_eq!(up, Err(expected));
+}
+
+#[tokio::test]
+#[ignore = "needs a ClickHouse server"]
+async fn a_read_of_the_clusters_that_fails_for_another_reason_ends_the_command() {
+    let target = Target::new().await;
+    let source = target.source(&[]);
+
+    let status = Pause::LoseAnswer(|sql| sql.contains("system.clusters"))
+        .during(
+            async |client| housemartin::runner!(client, source).status().await,
+            async || {},
+        )
+        .await;
+
+    let error = status.expect_err("the server's answer is lost");
+    assert_eq!(error.kind(), "request-failed", "{error}");
 }

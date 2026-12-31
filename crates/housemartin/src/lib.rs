@@ -1,5 +1,6 @@
 //! Schema migrations for ClickHouse. This crate builds a source into a program with [`source!`] or
-//! reads one from a folder with [`read_folder`], carries out an `up` or a `down` on one server,
+//! reads one from a folder with [`read_folder`], carries out an `up` or a `down` on one server or
+//! a named cluster,
 //! records a person's resolve, clears a stale lock, reads the status and the history of a target
 //! and makes a dry run of an `up` or of a `down`: it reads the files and talks to the server, and
 //! the rules for a source, a ledger, a plan and a resolve come from the core, which it re-exports.
@@ -213,6 +214,7 @@ macro_rules! source {
 ///   so is one whose query holds anything but a database.
 /// - `--user <name>`, the variable `HOUSEMARTIN_USER`.
 /// - `--database <name>`, the variable `HOUSEMARTIN_DATABASE`.
+/// - `--cluster <name>`, the variable `HOUSEMARTIN_CLUSTER`, as [`Runner::with_cluster`].
 /// - The password is never a flag. It is the variable `HOUSEMARTIN_PASSWORD`, or with
 ///   `--ask-password` the answer to a question on the terminal, which does not show what is typed.
 ///

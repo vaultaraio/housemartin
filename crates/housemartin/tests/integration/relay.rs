@@ -13,6 +13,7 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(super) fn serve(
     listener: TcpListener,
+    upstream_address: String,
     mut intercept: impl FnMut(&[u8], Option<&mut Vec<u8>>) -> io::Result<()>,
 ) -> io::Result<()> {
     let timeout = Some(TIMEOUT);
@@ -57,7 +58,7 @@ pub(super) fn serve(
         if !headers.to_ascii_lowercase().contains("\r\nconnection:") {
             headers.insert_str(headers.len() - 2, "Connection: close\r\n");
         }
-        let mut upstream = TcpStream::connect(server::address())?;
+        let mut upstream = TcpStream::connect(&upstream_address)?;
         upstream.set_read_timeout(timeout)?;
         upstream.write_all(headers.as_bytes())?;
         upstream.write_all(&body)?;
@@ -106,7 +107,7 @@ impl Pause {
         let (resume, resumed) = mpsc::channel();
         let task = std::thread::spawn(move || {
             let mut waiting = true;
-            serve(listener, |body, reply| {
+            serve(listener, server::address(), |body, reply| {
                 let sql = String::from_utf8_lossy(body);
                 if waiting {
                     match (&self, reply) {

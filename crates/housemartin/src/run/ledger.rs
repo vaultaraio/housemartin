@@ -31,7 +31,7 @@ pub(super) async fn identify(target: &Target<'_>) -> Result<Option<LedgerIdentit
         .map_err(request_failed("identify the ledger"))
 }
 
-const CREATE_TABLE: &str = "CREATE TABLE IF NOT EXISTS ?.ledger (
+const TABLE_COLUMNS: &str = " (
     seq UInt64,
     at DateTime64(3, 'UTC') DEFAULT now64(3),
     kind LowCardinality(String),
@@ -51,11 +51,20 @@ const CREATE_TABLE: &str = "CREATE TABLE IF NOT EXISTS ?.ledger (
     build LowCardinality(String),
     label String,
     CONSTRAINT housemartin_database CHECK currentDatabase() = ?
-)
+)";
+
+const ONE_SERVER_ENGINE: &str = "
 ENGINE = MergeTree
 ORDER BY seq
-SETTINGS non_replicated_deduplication_window = 10000
-COMMENT ?";
+SETTINGS non_replicated_deduplication_window = 10000";
+
+// The path names no shard, so every server of the cluster holds every row. The ID of a server names
+// its replica, so no server needs a macro. The window is 100 years, so that the last 10000 inserts
+// alone decide whether a repeat of a row is dropped, as on one server.
+const CLUSTER_ENGINE: &str = "
+ENGINE = ReplicatedMergeTree('/clickhouse/housemartin/{database}/ledger', '{server_uuid}')
+ORDER BY seq
+SETTINGS replicated_deduplication_window_seconds = 3153600000";
 
 #[derive(Serialize, Deserialize)]
 enum DatabaseBinding {
@@ -63,27 +72,29 @@ enum DatabaseBinding {
     Version1(String),
 }
 
-/// Asks first whether the database exists, because `CREATE DATABASE IF NOT EXISTS` fails for an
-/// account with no right to create a database, even when a person has already created it.
+/// On one server it asks first whether the database exists, because `CREATE DATABASE IF NOT
+/// EXISTS` fails for an account with no right to create a database, even when a person has already
+/// created it. On a cluster it does not ask, because a server that was added later lacks the
+/// database, and the lock would then be made on the other servers only, where no unlock clears it.
 pub(super) async fn create_database(target: &Target<'_>) -> Result<(), RunError> {
     let purpose = "create the ledger's database";
-    let existing: u64 = target
-        .client
-        .query("SELECT count() FROM system.databases WHERE name = ?")
-        .bind(target.ledger_database)
-        .fetch_one()
-        .await
-        .map_err(request_failed(purpose))?;
-    if existing == 0 {
-        target
+    if target.cluster.is_none() {
+        let existing: u64 = target
             .client
-            .query("CREATE DATABASE IF NOT EXISTS ?")
-            .bind(Identifier(target.ledger_database))
-            .execute()
+            .query("SELECT count() FROM system.databases WHERE name = ?")
+            .bind(target.ledger_database)
+            .fetch_one()
             .await
             .map_err(request_failed(purpose))?;
+        if existing != 0 {
+            return Ok(());
+        }
     }
-    Ok(())
+    target
+        .own_statement("CREATE DATABASE IF NOT EXISTS ?", "")
+        .execute()
+        .await
+        .map_err(request_failed(purpose))
 }
 
 #[expect(
@@ -93,15 +104,29 @@ pub(super) async fn create_database(target: &Target<'_>) -> Result<(), RunError>
 async fn create_table(target: &Target<'_>) -> Result<(), RunError> {
     let binding = DatabaseBinding::Version1(target.current_database.clone());
     let comment = serde_json::to_string(&binding).expect("a database name is written as JSON");
+    let engine = match target.cluster {
+        None => ONE_SERVER_ENGINE,
+        Some(_) => CLUSTER_ENGINE,
+    };
+    let rest = format!("{TABLE_COLUMNS}{engine}\nCOMMENT ?");
     target
-        .client
-        .query(CREATE_TABLE)
-        .bind(Identifier(target.ledger_database))
+        .own_statement("CREATE TABLE IF NOT EXISTS ?.ledger", &rest)
         .bind(&target.current_database)
         .bind(comment)
         .execute()
         .await
         .map_err(request_failed("create the ledger's table"))
+}
+
+/// The engine of the table `ledger`, or `None` when the server shows no such table.
+pub(super) async fn read_engine(target: &Target<'_>) -> Result<Option<String>, RunError> {
+    target
+        .client
+        .query("SELECT engine FROM system.tables WHERE database = ? AND name = 'ledger' LIMIT 1")
+        .bind(target.ledger_database)
+        .fetch_optional::<String>()
+        .await
+        .map_err(request_failed("read the ledger's engine"))
 }
 
 async fn read_comment(target: &Target<'_>) -> Result<Option<String>, RunError> {
@@ -197,7 +222,7 @@ pub(super) async fn check_read_access(target: &Target<'_>) -> Result<(), RunErro
 /// Reads the whole ledger, in no order: the core sorts the rows.
 async fn read_rows(target: &Target<'_>) -> Result<Vec<LedgerRow>, RunError> {
     let rows: Vec<StoredRow> = target
-        .client
+        .ledger_client
         .query(READ_LEDGER)
         .bind(Identifier(target.ledger_database))
         .fetch_all()
@@ -371,7 +396,7 @@ impl<'a> LedgerWriter<'a> {
         let unanswered = self.send(&row).await?;
         let stored = self
             .target
-            .client
+            .ledger_client
             .query(READ_ROWS_WITH_NUMBER)
             .bind(Identifier(self.target.ledger_database))
             .bind(row.seq)
@@ -392,9 +417,9 @@ impl<'a> LedgerWriter<'a> {
         }
     }
 
-    /// Sends the insert of one row, and again while no answer comes, 3 sends at most. In a
+    /// Sends the insert of one row, and again while it may be stored or not, 3 sends at most. In a
     /// table with a deduplication window, the token makes the server store the row once. `Some` is
-    /// the error of the last send when none got an answer.
+    /// the error of the last send when no send settled that.
     async fn send(
         &self,
         row: &NewRow,
@@ -416,7 +441,7 @@ impl<'a> LedgerWriter<'a> {
         let table = format!("`{}`.ledger", self.target.ledger_database);
         let mut insert = self
             .target
-            .client
+            .ledger_client
             .insert_unescaped::<NewRow>(&table)
             .await?
             .with_setting("async_insert", "0")

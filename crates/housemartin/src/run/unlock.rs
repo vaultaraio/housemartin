@@ -36,7 +36,7 @@ impl Runner {
     /// the row may be missing. [`RunError::LockNotReleased`] means the row was written but
     /// release was unconfirmed. Losing the lock before release gives [`RunError::LockLost`].
     pub async fn unlock(&self, holder: &LockHolder) -> Result<(), RunError> {
-        let target = self.target().await?;
+        let target = self.run_target().await?;
         ledger::check_before_lock(&target).await?;
         clear(&target, holder).await
     }

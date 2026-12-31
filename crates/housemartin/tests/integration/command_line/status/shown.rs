@@ -31,6 +31,8 @@ pub(super) struct ShownServer {
     pub(super) url: String,
     #[serde(deserialize_with = "Deserialize::deserialize")]
     pub(super) database: Option<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub(super) cluster: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Deserialize)]
@@ -138,5 +140,6 @@ pub(super) fn server() -> ShownServer {
     ShownServer {
         url: server_url(),
         database: None,
+        cluster: None,
     }
 }

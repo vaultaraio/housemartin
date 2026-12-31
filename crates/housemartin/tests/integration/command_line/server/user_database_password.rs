@@ -1,5 +1,5 @@
 //! The user, the database and the password: where each comes from, and that a variable that is
-//! not UTF-8 is refused, for all four variables.
+//! not UTF-8 is refused, for each variable that the command line reads.
 
 use std::ffi::OsString;
 use std::process::ExitCode;
@@ -287,6 +287,7 @@ fn a_variable_that_is_not_utf8_is_refused() {
         ("HOUSEMARTIN_USER", with_address),
         ("HOUSEMARTIN_DATABASE", with_address),
         ("HOUSEMARTIN_PASSWORD", with_address),
+        ("HOUSEMARTIN_CLUSTER", with_address),
     ] {
         let value = OsString::from_vec(vec![b'a', 0xff]);
         let variables = Environment::Given(BTreeMap::from([(name.to_owned(), value)]));

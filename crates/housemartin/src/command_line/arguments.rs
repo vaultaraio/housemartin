@@ -189,6 +189,12 @@ pub(super) struct ServerOptions {
     pub(super) database: Option<String>,
     #[arg(
         long,
+        value_name = "NAME",
+        help = "The cluster that shares one ledger and one lock [variable: HOUSEMARTIN_CLUSTER]"
+    )]
+    pub(super) cluster: Option<String>,
+    #[arg(
+        long,
         help = "Ask for the password on the terminal; without it the password is the variable HOUSEMARTIN_PASSWORD"
     )]
     pub(super) ask_password: bool,

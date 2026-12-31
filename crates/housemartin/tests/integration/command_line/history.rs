@@ -37,6 +37,8 @@ struct Server {
     url: String,
     #[serde(deserialize_with = "Deserialize::deserialize")]
     database: Option<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    cluster: Option<String>,
 }
 
 /// A row holds only the keys of its kind, so a key that is absent is read as `None`.
@@ -196,6 +198,7 @@ async fn history_shows_every_row_and_adds_the_details_only_on_request() {
         let report: Report = serde_json::from_str(object).expect("a typed report");
         assert_eq!(report.server.url, url);
         assert!(report.server.database.is_none());
+        assert!(report.server.cluster.is_none());
         assert_eq!(report.current_database, "default");
         assert_eq!(report.ledger_database, target.ledger);
         assert_eq!(report.revision, Some(revision.clone()));

@@ -1,7 +1,8 @@
-//! How a command line is told its server: the address, the user, the database and the password,
-//! and what is refused before any request.
+//! How a command line is told its server: the address, the user, the database, the password and
+//! the cluster, and what is refused before any request.
 
 mod address;
+mod cluster;
 mod user_database_password;
 
 use std::process::ExitCode;

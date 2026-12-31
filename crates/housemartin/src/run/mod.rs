@@ -15,10 +15,13 @@ mod status;
 mod unlock;
 
 use clickhouse::Client;
+use clickhouse::query::Query;
+use clickhouse::sql::Identifier;
 use housemartin_core::{
     DownCommand, LedgerState, Plan, PlanError, Section, Settings, Source, UpCommand,
 };
 
+use error::request_failed;
 use ledger::LedgerWriter;
 
 pub use dry_run::PreparedDown;
@@ -42,6 +45,11 @@ pub use status::Status;
 /// A cached ledger can make an applied migration look pending, so the runner sends
 /// `use_query_cache=0` with every request. It leaves the caller's client and any
 /// `SETTINGS` clause in a migration unchanged.
+///
+/// Before it changes anything, a command can end with [`RunError::ClusterNotNamed`] on a server
+/// of a cluster when no cluster is named, or with [`RunError::ClusterDiffers`] when the ledger was
+/// made with a cluster named and now none is, or the other way round. With
+/// [`Runner::with_cluster`], a run can also end with [`RunError::ClusterNotWhole`].
 #[derive(Debug, Clone)]
 pub struct Runner {
     client: Client,
@@ -49,11 +57,16 @@ pub struct Runner {
     build: String,
     label: String,
     ledger_database: String,
+    cluster: Option<String>,
 }
 
 /// A command uses the same current database even if the user's default changes between requests.
 struct Target<'a> {
     client: Client,
+    /// Reads and writes the rows of the ledger. With a cluster named, its settings make a read
+    /// through any server give each row that the servers of the cluster confirmed.
+    ledger_client: Client,
+    cluster: Option<&'a str>,
     current_database: String,
     ledger_database: &'a str,
     build: &'a str,
@@ -110,7 +123,19 @@ impl Runner {
             build: build.into(),
             label: String::new(),
             ledger_database,
+            cluster: None,
         }
+    }
+
+    /// Keeps one ledger and one lock for all servers of a cluster. `name` is its name in the
+    /// configuration of the servers. Each server needs the cluster there, and a keeper.
+    /// `up`, `down`, `resolve` and `unlock` need every server of the cluster alive. The migrations
+    /// are sent as they are written, so a statement that must run on every server says
+    /// `ON CLUSTER` itself. An empty name names no cluster.
+    #[must_use]
+    pub fn with_cluster(mut self, name: impl Into<String>) -> Self {
+        self.cluster = Some(name.into()).filter(|name| !name.is_empty());
+        self
     }
 
     /// Sets the label that every row of a run holds, and the lock too. It is empty unless set,
@@ -216,7 +241,11 @@ impl Runner {
 
     /// Only the server knows which database it selected when the client supplied no name.
     async fn target(&self) -> Result<Target<'_>, RunError> {
-        let client = self.client.clone().with_setting("use_query_cache", "0");
+        let mut client = self.client.clone().with_setting("use_query_cache", "0");
+        if self.cluster.is_some() {
+            // With -1 a statement that says `ON CLUSTER` is waited for with no limit of time.
+            client = client.with_setting("distributed_ddl_task_timeout", "-1");
+        }
         let current_database = client
             .query("SELECT currentDatabase()")
             .fetch_one::<String>()
@@ -231,14 +260,47 @@ impl Runner {
         } else {
             client.with_database(&current_database)
         };
-        Ok(Target {
+        let mut ledger_client = client.clone();
+        if self.cluster.is_some() {
+            ledger_client = ledger_client.with_setting("select_sequential_consistency", "1");
+        }
+        let target = Target {
             client,
+            ledger_client,
+            cluster: self.cluster.as_deref(),
             current_database,
             ledger_database: &self.ledger_database,
             build: &self.build,
             label: &self.label,
             format: self.source.settings().format() as u16,
-        })
+        };
+        target.check_how_the_ledger_is_kept().await?;
+        Ok(target)
+    }
+
+    /// The target for a run. With a cluster named, it checks that every server of the cluster
+    /// answers, and each write of a row of the ledger then waits until every server has the row.
+    async fn run_target(&self) -> Result<Target<'_>, RunError> {
+        let mut target = self.target().await?;
+        if let Some(cluster) = target.cluster {
+            let servers = target
+                .client
+                .query("SELECT count() FROM clusterAllReplicas(?, system.one)")
+                .bind(cluster)
+                // With 1, which a profile can set, a server that does not answer is not counted.
+                .with_setting("skip_unavailable_shards", "0")
+                .fetch_one::<u64>()
+                .await
+                .map_err(|error| RunError::ClusterNotWhole {
+                    cluster: cluster.to_string(),
+                    error: error.into(),
+                })?;
+            target.ledger_client = target
+                .ledger_client
+                .with_setting("insert_quorum", servers.to_string())
+                .with_setting("insert_quorum_parallel", "0");
+        }
+        Ok(target)
     }
 
     async fn under_lock<T>(
@@ -246,7 +308,7 @@ impl Runner {
         prepared: Option<&PreparedDown<'_>>,
         work: impl AsyncFnOnce(LockedRun<'_>) -> Result<T, RunError>,
     ) -> Result<T, RunError> {
-        let target = self.target().await?;
+        let target = self.run_target().await?;
         if let Some(prepared) = prepared {
             // A stale confirmation must give `down-changed` before a binding error can mask it.
             prepared.check_target(&target).await?;
@@ -303,7 +365,64 @@ impl Runner {
     }
 }
 
+/// The clusters that hold this server and at least one more, and the engine of the ledger. The list
+/// is empty on a server with no keeper, because the servers cannot share a ledger without one.
+const CLUSTERS_AND_ENGINE: &str = "SELECT (SELECT groupArray(cluster) FROM (SELECT cluster \
+     FROM system.clusters GROUP BY cluster HAVING max(is_local) AND count() > 1 ORDER BY cluster) \
+     WHERE (SELECT count() FROM system.tables WHERE database = 'system' AND name = 'zookeeper') > 0), \
+     (SELECT any(engine) FROM system.tables WHERE database = ? AND name = 'ledger')";
+
 impl Target<'_> {
+    /// Starts a statement that creates, replaces or drops the ledger's database or a table in it.
+    /// `before` ends with the name of that database or table, where the first `?` stands for the
+    /// database, and `after` is the rest. With a cluster named, it runs on every server.
+    fn own_statement(&self, before: &str, after: &str) -> Query {
+        let ledger_database = Identifier(self.ledger_database);
+        let Some(cluster) = self.cluster else {
+            let sql = format!("{before}{after}");
+            return self.client.query(&sql).bind(ledger_database);
+        };
+        self.client
+            .query(&format!("{before} ON CLUSTER ?{after}"))
+            .bind(ledger_database)
+            .bind(Identifier(cluster))
+            // Without this, an error of the server can arrive as a success (2 of 20 sends on
+            // ClickHouse 27.1.1.785, 31 December 2026).
+            .with_setting("wait_end_of_query", "1")
+    }
+
+    /// Refuses a server of a cluster when no cluster is named, and a ledger that was made with a
+    /// cluster named when none is named now, or the other way round.
+    async fn check_how_the_ledger_is_kept(&self) -> Result<(), RunError> {
+        let answer = self
+            .client
+            .query(CLUSTERS_AND_ENGINE)
+            .bind(self.ledger_database)
+            .fetch_one::<(Vec<String>, Option<String>)>()
+            .await
+            .map_err(request_failed("read the clusters of the server"));
+        let (clusters, engine) = match answer {
+            // An account with no right to read `system.clusters` can still read the engine.
+            Err(RunError::RequestFailed { error, .. }) if error.is_access_denied() => {
+                (Vec::new(), ledger::read_engine(self).await?)
+            }
+            answer => answer?,
+        };
+        if let Some(engine) = engine.filter(|engine| !engine.is_empty())
+            && engine.starts_with("Replicated") != self.cluster.is_some()
+        {
+            return Err(RunError::ClusterDiffers {
+                database: self.ledger_database.to_string(),
+                cluster: self.cluster.map(String::from),
+                engine,
+            });
+        }
+        if self.cluster.is_none() && !clusters.is_empty() {
+            return Err(RunError::ClusterNotNamed { clusters });
+        }
+        Ok(())
+    }
+
     async fn check_ledger_before_takeover(&self) -> Result<(), RunError> {
         ledger::check_before_lock(self).await?;
         ledger::check_read_access(self).await

@@ -204,10 +204,17 @@ fn server_options(options: &ServerOptions) -> String {
         url,
         user,
         database,
+        cluster,
         ask_password,
     } = options;
     let mut text = String::new();
-    for (option, value) in [("--url", url), ("--user", user), ("--database", database)] {
+    let with_a_value = [
+        ("--url", url),
+        ("--user", user),
+        ("--database", database),
+        ("--cluster", cluster),
+    ];
+    for (option, value) in with_a_value {
         if let Some(value) = value {
             text.push_str(&format!(" {option} {}", quoted(value)));
         }
