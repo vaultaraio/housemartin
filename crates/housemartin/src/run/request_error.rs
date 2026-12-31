@@ -17,9 +17,15 @@ pub struct RequestError {
 
 impl From<clickhouse::error::Error> for RequestError {
     fn from(error: clickhouse::error::Error) -> Self {
+        Self::of(&error)
+    }
+}
+
+impl RequestError {
+    fn of(error: &clickhouse::error::Error) -> Self {
         let message = match error {
-            clickhouse::error::Error::BadResponse(text) => text,
-            other => with_causes(&other),
+            clickhouse::error::Error::BadResponse(text) => text.clone(),
+            other => with_causes(other),
         };
         let error_code = message
             .strip_prefix("Code: ")
@@ -31,6 +37,11 @@ impl From<clickhouse::error::Error> for RequestError {
             message,
         }
     }
+}
+
+/// Whether no server error code came back for a request, so the server may have carried it out.
+pub(super) fn got_no_answer(error: &clickhouse::error::Error) -> bool {
+    RequestError::of(error).error_code == 0
 }
 
 /// The text of an error and then of each of its causes. The client's text often ends with its first

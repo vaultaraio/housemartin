@@ -94,7 +94,7 @@ impl LedgerRevision {
         let mut writer = LedgerWriter::new(run, self.last);
         let migration = statement.migration_in(&state)?;
         let row = NewRow {
-            section: statement.section.name(),
+            section: statement.section.name().to_string(),
             position: statement.position,
             ran: resolution == Resolution::Ran,
             ..writer.row(RowKind::Resolved, statement.version, migration.name())

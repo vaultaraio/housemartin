@@ -276,9 +276,10 @@ pub enum RunError {
         /// This error prevented the runner from confirming the outcome row.
         error: RequestError,
     },
-    /// The lock of the run was cleared or replaced while the run was alive, so the run stopped.
+    /// The lock of the run was cleared or replaced while the run was alive, or another writer wrote
+    /// the row with the sequence number that the run was writing, so the run stopped.
     #[error(
-        "the lock of this run in the ledger's database `{database}` ({}) was cleared or replaced while the run was alive, most likely by an `unlock`; {}; the run stopped there: it wrote nothing more to the ledger, sent no further statement and left alone any lock that is there; {}",
+        "the lock of this run in the ledger's database `{database}` ({}) was cleared or replaced while the run was alive, most likely by an `unlock`, or another writer wrote the row with the sequence number that this run was writing; {}; the run stopped there: it wrote nothing more to the ledger, sent no further statement and left alone any lock that is not its own; {}",
         holder_text(.holder), found_lock(.found.as_deref()),
         left_to_resolve(.statement.as_deref())
     )]
@@ -287,7 +288,8 @@ pub enum RunError {
         database: String,
         /// What this run wrote in the lock about itself.
         holder: Box<LockHolder>,
-        /// What the lock that was found in its place says. `None` when no lock was found.
+        /// What the lock that was found says, which is what `holder` says when the run's own lock
+        /// is still there. `None` when no lock was found.
         found: Option<Box<LockHolder>>,
         /// The statement that was sent and has no outcome row. `None` when no statement is left to
         /// resolve.

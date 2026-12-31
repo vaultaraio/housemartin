@@ -363,17 +363,18 @@ async fn a_lost_finished_reply_cannot_turn_an_old_resolution_into_a_repair() {
         .expect("the first insert failed");
     create_the_missing_table(&target).await;
 
-    let error = Pause::LoseAnswer(|body| body.contains("finished"))
-        .during(
-            async |client| {
-                housemartin::runner!(client, target.source(&files))
-                    .up(housemartin::UpCommand::All)
-                    .await
-            },
-            async || {},
-        )
-        .await
-        .expect_err("the answer to row 5 was lost");
+    let error =
+        Pause::LoseEveryAnswer(|body| body.contains("finished") || body.ends_with("WHERE seq = 5"))
+            .during(
+                async |client| {
+                    housemartin::runner!(client, target.source(&files))
+                        .up(housemartin::UpCommand::All)
+                        .await
+                },
+                async || {},
+            )
+            .await
+            .expect_err("the answer to row 5 was lost");
     assert_eq!(error.kind(), "outcome-not-written");
     let before = target.rows().await;
     assert_eq!(

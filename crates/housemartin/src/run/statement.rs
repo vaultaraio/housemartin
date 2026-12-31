@@ -36,7 +36,7 @@ async fn carry_out_statement(
 ) -> Result<(), RunError> {
     let version = migration.version().get();
     let row = |writer: &LedgerWriter<'_>, kind| NewRow {
-        section: section.name(),
+        section: section.name().to_string(),
         position: statement.position(),
         ..writer.row(kind, version, migration.name())
     };

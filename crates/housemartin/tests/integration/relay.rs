@@ -73,6 +73,7 @@ pub(super) enum Pause {
     BeforeThenLose(fn(&str) -> bool, fn(&str) -> bool),
     After(fn(&str) -> bool),
     LoseAnswer(fn(&str) -> bool),
+    LoseEveryAnswer(fn(&str) -> bool),
 }
 
 impl Pause {
@@ -113,15 +114,19 @@ impl Pause {
                         (Self::Before(matches) | Self::BeforeThenLose(matches, _), None)
                             if matches(&sql) => {}
                         (Self::After(matches), Some(_)) if matches(&sql) => {}
-                        (Self::LoseAnswer(matches), Some(answer)) if matches(&sql) => {
-                            answer.clear()
-                        }
+                        (
+                            Self::LoseAnswer(matches) | Self::LoseEveryAnswer(matches),
+                            Some(answer),
+                        ) if matches(&sql) => answer.clear(),
                         _ => return Ok(()),
                     }
                     waiting = false;
                     arrived.send(()).map_err(io::Error::other)?;
                     resumed.recv_timeout(TIMEOUT).map_err(io::Error::other)?;
-                } else if let (Self::BeforeThenLose(_, lose), Some(answer)) = (&self, reply)
+                } else if let (
+                    Self::BeforeThenLose(_, lose) | Self::LoseEveryAnswer(lose),
+                    Some(answer),
+                ) = (&self, reply)
                     && lose(&sql)
                 {
                     answer.clear();

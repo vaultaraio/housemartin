@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use super::error::{LockHolder, RunError, request_failed};
 use super::lock::{self, StepError};
+use super::request_error::got_no_answer;
 use super::revision::LedgerRevision;
 use super::{LockedRun, Target};
 
@@ -53,6 +54,7 @@ const CREATE_TABLE: &str = "CREATE TABLE IF NOT EXISTS ?.ledger (
 )
 ENGINE = MergeTree
 ORDER BY seq
+SETTINGS non_replicated_deduplication_window = 10000
 COMMENT ?";
 
 #[derive(Serialize, Deserialize)]
@@ -289,15 +291,16 @@ impl LedgerRevision {
     }
 }
 
-/// The columns that a run writes. The server fills in `at` and `user` from their defaults.
-#[derive(Default, Row, Serialize)]
+/// The columns that a run writes, in the order of the `SELECT` that reads a row back. The server
+/// fills in `at` and `user` from their defaults.
+#[derive(Default, PartialEq, Row, Serialize, Deserialize)]
 pub(super) struct NewRow {
     pub(super) seq: u64,
-    pub(super) kind: &'static str,
+    pub(super) kind: String,
     pub(super) format: u16,
     pub(super) version: u64,
     pub(super) name: String,
-    pub(super) section: &'static str,
+    pub(super) section: String,
     pub(super) position: u32,
     pub(super) text: String,
     pub(super) checksum: String,
@@ -310,7 +313,12 @@ pub(super) struct NewRow {
     pub(super) label: String,
 }
 
-/// Writes the rows of one run. Each gets the next sequence number and is written once.
+const READ_ROWS_WITH_NUMBER: &str = "SELECT seq, kind, format, version, name, section, position, \
+     text, checksum, down, ran, error_code, message, elapsed_ms, build, label \
+     FROM ?.ledger WHERE seq = ?";
+
+/// Writes the rows of one run. Each gets the next sequence number. The server can hold the row of
+/// another writer under that number, so the writer reads its row back.
 pub(super) struct LedgerWriter<'a> {
     pub(super) target: &'a Target<'a>,
     /// What the lock of this run says.
@@ -344,7 +352,7 @@ impl<'a> LedgerWriter<'a> {
     /// other columns hold the default of their type.
     pub(super) fn row(&self, kind: RowKind, version: u64, name: &str) -> NewRow {
         NewRow {
-            kind: kind.name(),
+            kind: kind.name().to_string(),
             format: self.target.format,
             version,
             name: name.to_string(),
@@ -355,10 +363,54 @@ impl<'a> LedgerWriter<'a> {
     }
 
     /// Writes one row and returns its sequence number. It writes nothing when the lock is no
-    /// longer the one of this run.
+    /// longer the one of this run. It reports a lost lock when the server answered the insert and
+    /// the ledger does not hold exactly that one row under its number.
     pub(super) async fn write(&mut self, mut row: NewRow) -> Result<u64, StepError> {
         lock::check(self.target, self.holder).await?;
         row.seq = self.last + 1;
+        let unanswered = self.send(&row).await?;
+        let stored = self
+            .target
+            .client
+            .query(READ_ROWS_WITH_NUMBER)
+            .bind(Identifier(self.target.ledger_database))
+            .bind(row.seq)
+            .fetch_all::<NewRow>()
+            .await;
+        match (stored, unanswered) {
+            (Ok(stored), _) if stored == std::slice::from_ref(&row) => {
+                self.last = row.seq;
+                Ok(row.seq)
+            }
+            // The row can be there when the read failed too, so report the insert as unanswered.
+            (_, Some(unanswered)) => Err(unanswered.into()),
+            (stored, None) => {
+                stored?;
+                let lost = lock::found_now(self.target, self.holder).await?;
+                Err(StepError::LockLost(lost))
+            }
+        }
+    }
+
+    /// Sends the insert of one row, and again while no answer comes, 3 sends at most. In a
+    /// table with a deduplication window, the token makes the server store the row once. `Some` is
+    /// the error of the last send when none got an answer.
+    async fn send(
+        &self,
+        row: &NewRow,
+    ) -> Result<Option<clickhouse::error::Error>, clickhouse::error::Error> {
+        let mut unanswered = None;
+        for _ in 0..3 {
+            match self.insert(row).await {
+                Ok(()) => return Ok(None),
+                Err(error) if got_no_answer(&error) => unanswered = Some(error),
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(unanswered)
+    }
+
+    async fn insert(&self, row: &NewRow) -> Result<(), clickhouse::error::Error> {
         // The name needs no escaping. It comes from the settings or from the caller of the runner,
         // and one rule checks both: only ASCII letters, digits and underscores.
         let table = format!("`{}`.ledger", self.target.ledger_database);
@@ -367,11 +419,11 @@ impl<'a> LedgerWriter<'a> {
             .client
             .insert_unescaped::<NewRow>(&table)
             .await?
-            .with_setting("async_insert", "0");
-        insert.write(&row).await?;
-        insert.end().await?;
-        self.last = row.seq;
-        Ok(row.seq)
+            .with_setting("async_insert", "0")
+            .with_setting("insert_deduplicate", "1")
+            .with_setting("insert_deduplication_token", row.seq.to_string());
+        insert.write(row).await?;
+        insert.end().await
     }
 }
 

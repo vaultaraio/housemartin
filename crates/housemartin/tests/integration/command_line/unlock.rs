@@ -19,7 +19,7 @@ pub(super) fn shown_lock() -> String {
     format!(
         "server: {}\nlock: held by user `{}` since {} UTC, build `{}`, label `{}`, lock ID `{}`\n\
          make sure that no run is alive and all requests have ended. Unlock cannot check this. \
-         Clearing the lock of a live run can leave a ledger that every later run refuses\n",
+         Clearing the lock of a live run stops that run, and a statement that it has sent goes on\n",
         server_url(),
         holder.user,
         holder.since,

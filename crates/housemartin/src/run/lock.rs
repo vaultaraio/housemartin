@@ -92,7 +92,8 @@ pub(super) async fn take(target: &Target<'_>) -> Result<LockHolder, RunError> {
     }
 }
 
-/// What a run found when its lock was no longer its own.
+/// What a run finds in the place of its lock when it stops. It can be the run's own lock, when
+/// another writer stored a row and left the lock alone.
 pub(super) struct LostLock {
     database: String,
     holder: Box<LockHolder>,
@@ -114,7 +115,7 @@ impl LostLock {
 
 /// What stopped a step that only the holder of the lock may take.
 pub(super) enum StepError {
-    /// The lock is no longer the one of this run.
+    /// The lock is no longer the one of this run, or another writer took the number of its row.
     LockLost(LostLock),
     /// The read of the lock failed, or the request of the step itself.
     Request(clickhouse::error::Error),
@@ -126,21 +127,30 @@ impl From<clickhouse::error::Error> for StepError {
     }
 }
 
-/// Reads the lock and says whether it still holds what this run wrote in it.
-// Known limit: clearing a live writer's lock between this read and its next row
-// can still give two rows the same sequence number.
-pub(super) async fn check(target: &Target<'_>, own: &LockHolder) -> Result<(), StepError> {
+/// Reads the lock as it is now, for a run that wrote `own` in it.
+pub(super) async fn found_now(
+    target: &Target<'_>,
+    own: &LockHolder,
+) -> Result<LostLock, clickhouse::error::Error> {
     let found = read_comment(target)
         .await?
         .map(|comment| holder_in(&comment));
-    if found.as_ref() == Some(own) {
-        return Ok(());
-    }
-    Err(StepError::LockLost(LostLock {
+    Ok(LostLock {
         database: target.ledger_database.to_string(),
         holder: Box::new(own.clone()),
         found: found.map(Box::new),
-    }))
+    })
+}
+
+/// Reads the lock and says whether it still holds what this run wrote in it.
+// An unlock can clear it between this read and the next row, and another writer can then use the
+// same sequence number. The writer finds that out when it reads its row back.
+pub(super) async fn check(target: &Target<'_>, own: &LockHolder) -> Result<(), StepError> {
+    let now = found_now(target, own).await?;
+    if now.found.as_deref() == Some(own) {
+        return Ok(());
+    }
+    Err(StepError::LockLost(now))
 }
 
 /// Only the creator of the guard can change an existing lock. Never drop the guard

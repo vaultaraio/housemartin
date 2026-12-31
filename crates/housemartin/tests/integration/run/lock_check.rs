@@ -262,7 +262,7 @@ async fn a_lock_that_is_replaced_while_a_statement_runs_survives_and_the_stateme
     for part in [
         "the lock that is there now says user `someone`, since 2026-01-02 03:04:05.006 UTC, build `another 1.0`, label `by hand`",
         "the server answered it with no error",
-        "left alone any lock that is there",
+        "left alone any lock that is not its own",
     ] {
         assert!(message.contains(part), "{message:?} does not show {part:?}");
     }
@@ -389,9 +389,9 @@ async fn a_lost_lock_met_at_the_release_fails_a_run_whose_work_succeeded_and_dro
 #[ignore = "needs a ClickHouse server"]
 async fn a_check_that_fails_ends_the_run_as_a_failure_of_the_step_that_it_guards() {
     let (outcome, finished, release) = tokio::join!(
-        up_whose_check_fails_after_a_row("started"),
-        up_whose_check_fails_after_a_row("finished"),
-        up_whose_check_fails_after_a_row("applied"),
+        up_whose_check_fails_after(|sql| sql.ends_with("WHERE seq = 1")),
+        up_whose_check_fails_after(|sql| sql.ends_with("WHERE seq = 2")),
+        up_whose_check_fails_after(|sql| sql.ends_with("WHERE seq = 5")),
     );
 
     // The check before the outcome of the first statement failed.
@@ -439,8 +439,9 @@ async fn a_check_that_fails_ends_the_run_as_a_failure_of_the_step_that_it_guards
 }
 
 /// Runs an up of two statements as a database user, and makes every read of the lock by that user
-/// fail while the server is still writing the first row of this kind.
-async fn up_whose_check_fails_after_a_row(kind: &str) -> (Target, RunError) {
+/// fail from the moment that the server has answered the read back of one row, which `read_back`
+/// matches.
+async fn up_whose_check_fails_after(read_back: fn(&str) -> bool) -> (Target, RunError) {
     let target = Target::new().await;
     target.up(&[]).await;
     let user = DatabaseUser::of_a_run(&target).await;
@@ -451,26 +452,29 @@ async fn up_whose_check_fails_after_a_row(kind: &str) -> (Target, RunError) {
             target.data, user.name
         ))
         .await;
-    target.slow_rows_of_kind(kind).await;
-    let client = target.client.clone().with_user(&user.name);
-    let runner = housemartin::runner!(client, two_statements(&target));
 
-    let running = tokio::spawn(async move { runner.up(UpCommand::All).await });
-    target.wait_for_row(&running, kind).await;
-    // The read of the lock reads more than one column, so the server now refuses it with code 161,
-    // and it still takes each other request of the run (checked on ClickHouse 27.1.1.785 on
-    // 24 December 2026).
-    target
-        .execute(&format!(
-            "ALTER USER {} SETTINGS max_columns_to_read = 1",
-            user.name
-        ))
+    let error = Pause::After(read_back)
+        .during(
+            async |client| {
+                housemartin::runner!(client.with_user(&user.name), two_statements(&target))
+                    .up(UpCommand::All)
+                    .await
+                    .err()
+                    .unwrap_or_else(|| panic!("the run does not fail"))
+            },
+            async || {
+                // The read of the lock reads more than one column, so the server now refuses it
+                // with code 161, and it still takes each other request of the run (checked on
+                // ClickHouse 27.1.1.785 on 24 December 2026).
+                target
+                    .execute(&format!(
+                        "ALTER USER {} SETTINGS max_columns_to_read = 1",
+                        user.name
+                    ))
+                    .await;
+            },
+        )
         .await;
-    let error = running
-        .await
-        .unwrap_or_else(|error| panic!("the run panicked: {error}"))
-        .err()
-        .unwrap_or_else(|| panic!("the run does not fail"));
     (target, error)
 }
 
