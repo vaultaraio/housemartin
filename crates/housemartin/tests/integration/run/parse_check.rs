@@ -236,7 +236,7 @@ async fn an_insert_refused_with_and_without_its_data_shows_both_answers() {
 
 fn relay(listener: TcpListener, lose: usize, keep_headers: bool) -> io::Result<Vec<String>> {
     let mut checks = Vec::new();
-    crate::relay::serve(listener, |body, reply| {
+    crate::relay::serve(listener, crate::server::address(), |body, reply| {
         if let Some(reply) = reply
             && body.starts_with(b"EXPLAIN AST ")
         {

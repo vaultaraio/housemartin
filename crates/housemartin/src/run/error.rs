@@ -51,6 +51,40 @@ pub enum RunError {
         /// What the request gave.
         error: RequestError,
     },
+    /// No cluster was named, and the server is part of a cluster that has other servers too.
+    /// Nothing was changed.
+    #[error(
+        "no cluster is named, and the server is part of a cluster with other servers ({}), so nothing was changed; {}",
+        in_backticks(.clusters), HOW_TO_NAME_A_CLUSTER
+    )]
+    ClusterNotNamed {
+        /// The clusters that hold the server and at least one more, by name.
+        clusters: Vec<String>,
+    },
+    /// The ledger was made with a cluster named and none is named now, or the other way round.
+    /// Nothing was changed.
+    #[error(
+        "nothing was changed: the ledger in {database:?} has the engine {engine}, so it was made {}",
+        other_way(.cluster.as_deref())
+    )]
+    ClusterDiffers {
+        /// The database that holds the ledger.
+        database: String,
+        /// The cluster that is named now.
+        cluster: Option<String>,
+        /// The engine of the table `ledger`.
+        engine: String,
+    },
+    /// The check of all servers of the cluster failed, as when one is down. Nothing was changed.
+    #[error(
+        "the check that every server of the cluster `{cluster}` answers failed, so nothing was changed; a run needs every server of the cluster alive, so check the name of the cluster and that each of its servers runs: {error}"
+    )]
+    ClusterNotWhole {
+        /// The cluster that is named.
+        cluster: String,
+        /// What the request gave.
+        error: RequestError,
+    },
     /// A request that a run, a status, a history or a dry run sends for itself failed.
     #[error(
         "could not {purpose}. Check `status` and the target before proceeding. The request failed with {error}"
@@ -309,6 +343,9 @@ impl RunError {
         match self {
             Self::BadLedgerDatabase { .. } => "bad-ledger-database",
             Self::ServerNotAnswering { .. } => "server-not-answering",
+            Self::ClusterNotNamed { .. } => "cluster-not-named",
+            Self::ClusterDiffers { .. } => "cluster-differs",
+            Self::ClusterNotWhole { .. } => "cluster-not-whole",
             Self::RequestFailed { .. } => "request-failed",
             Self::DatabaseDiffers { .. } => "database-differs",
             Self::LedgerNotBound { .. } => "ledger-not-bound",
@@ -341,6 +378,22 @@ pub(super) fn request_failed(
         purpose,
         error: error.into(),
     }
+}
+
+const HOW_TO_NAME_A_CLUSTER: &str = "name the cluster with `--cluster <NAME>` on the command line, the variable HOUSEMARTIN_CLUSTER or `Runner::with_cluster` in a program";
+
+/// How a ledger was made, when that is not how it is used now.
+fn other_way(cluster: Option<&str>) -> String {
+    match cluster {
+        None => format!("with a cluster named, and none is named now; {HOW_TO_NAME_A_CLUSTER}"),
+        Some(cluster) => format!(
+            "on one server, and the cluster `{cluster}` is named now; no command turns it into the ledger of a cluster yet"
+        ),
+    }
+}
+
+fn in_backticks(names: &[String]) -> String {
+    format!("`{}`", names.join("`, `"))
 }
 
 fn holder_text(holder: &LockHolder) -> String {

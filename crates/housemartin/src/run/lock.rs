@@ -6,14 +6,15 @@ use super::Target;
 use super::error::{LockHolder, RunError, StatementWithNoOutcome, request_failed};
 use super::request_error::RequestError;
 
+/// What follows the name of the lock's table in the statement that creates or replaces it.
+const LOCK_TABLE: &str = " (held UInt8) ENGINE = Null COMMENT ?";
+
 /// Takes the lock by creating its table. The statement has no `IF NOT EXISTS`, so the server
 /// creates the table for one run only.
 pub(super) async fn take(target: &Target<'_>) -> Result<LockHolder, RunError> {
     let holder = this_run(target).await?;
     let created = target
-        .client
-        .query("CREATE TABLE ?.lock (held UInt8) ENGINE = Null COMMENT ?")
-        .bind(Identifier(target.ledger_database))
+        .own_statement("CREATE TABLE ?.lock", LOCK_TABLE)
         .bind(comment(&holder))
         .execute()
         .await
@@ -127,9 +128,7 @@ pub(super) async fn take_over(
     let comment_read = read_named(target, named).await?;
     // Known limit: a lost answer can hide a completed replacement.
     target
-        .client
-        .query("REPLACE TABLE ?.lock (held UInt8) ENGINE = Null COMMENT ?")
-        .bind(Identifier(target.ledger_database))
+        .own_statement("REPLACE TABLE ?.lock", LOCK_TABLE)
         .bind(comment(&own))
         .execute()
         .await
@@ -202,9 +201,7 @@ pub(super) async fn release(target: &Target<'_>, holder: LockHolder) -> Result<(
     let released: Result<(), StepError> = async {
         check(target, &holder).await?;
         target
-            .client
-            .query("DROP TABLE ?.lock")
-            .bind(Identifier(target.ledger_database))
+            .own_statement("DROP TABLE ?.lock", "")
             .execute()
             .await?;
         Ok(())

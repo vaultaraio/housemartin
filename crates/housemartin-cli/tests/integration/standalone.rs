@@ -49,6 +49,7 @@ fn housemartin_with(
         "HOUSEMARTIN_USER",
         "HOUSEMARTIN_DATABASE",
         "HOUSEMARTIN_PASSWORD",
+        "HOUSEMARTIN_CLUSTER",
         "SSL_CERT_FILE",
         "SSL_CERT_DIR",
     ] {

@@ -1,20 +1,25 @@
-//! What a test needs of the cluster for the tests: its servers, the names of its two clusters, a
-//! replicated table of its own and a way to make one server fall behind without stopping it.
+//! What a test of the cluster needs: its servers and two names, a target, a runner and a migration
+//! on it, what one server holds, and a replicated table on which one server can fall behind.
 
+mod ledger_write;
+mod one_ledger;
 mod quorum;
+mod refused;
 mod replicas;
 
 use clickhouse::Client;
 use clickhouse::query::Query;
+use housemartin::{Runner, Source};
 
-use super::target::{send_by_hand, unique};
+use super::stored_row::StoredRow;
+use super::target::{Target, rows_of, send_by_hand, unique};
 
-fn addresses() -> Vec<String> {
+pub(super) fn addresses() -> Vec<String> {
     let ports = required("CLICKHOUSE_CLUSTER_HTTP_PORTS");
     ports.split_whitespace().map(address).collect()
 }
 
-fn servers() -> Vec<Client> {
+pub(super) fn servers() -> Vec<Client> {
     let client = |address| {
         Client::default()
             .with_url(format!("http://{address}"))
@@ -23,12 +28,12 @@ fn servers() -> Vec<Client> {
     addresses().into_iter().map(client).collect()
 }
 
-fn cluster_name() -> String {
+pub(super) fn cluster_name() -> String {
     required("CLICKHOUSE_CLUSTER_NAME")
 }
 
 /// The name of the second cluster, and the address in it where nothing listens.
-fn cluster_with_no_server() -> (String, String) {
+pub(super) fn cluster_with_no_server() -> (String, String) {
     let name = required("CLICKHOUSE_CLUSTER_NAME_WITH_NO_SERVER");
     let port = required("CLICKHOUSE_CLUSTER_NO_SERVER_PORT");
     (name, address(&port))
@@ -47,7 +52,46 @@ fn required(variable: &str) -> String {
     })
 }
 
-async fn execute(server: &Client, sql: &str) {
+/// A target of a test that works through the first server.
+pub(super) async fn target() -> Target {
+    let server = servers().swap_remove(0);
+    Target::on_cluster(server, addresses().swap_remove(0), &cluster_name()).await
+}
+
+/// A runner that works through `server` with the cluster of the tests named.
+fn runner_on(server: &Client, source: Source) -> Runner {
+    housemartin::runner!(server.clone(), source).with_cluster(cluster_name())
+}
+
+/// A migration that creates the table of this name on every server.
+pub(super) fn table_on_cluster(target: &Target, table: &str) -> String {
+    format!(
+        "CREATE TABLE {}.{table} ON CLUSTER {} (id UInt64) ENGINE = MergeTree ORDER BY id;\n\
+         -- housemartin:irreversible\n",
+        target.data,
+        cluster_name()
+    )
+}
+
+/// The rows of the ledger of `target` as this server has them, after every write that a quorum
+/// confirmed.
+async fn rows_on(server: &Client, target: &Target) -> Vec<StoredRow> {
+    let server = server
+        .clone()
+        .with_setting("select_sequential_consistency", "1");
+    rows_of(&server, &target.ledger).await
+}
+
+/// The number that this server answers to `sql`.
+async fn count_on(server: &Client, sql: &str) -> u64 {
+    server
+        .query_raw(sql)
+        .fetch_one()
+        .await
+        .unwrap_or_else(|error| panic!("the test cannot read {sql}: {error}"))
+}
+
+pub(super) async fn execute(server: &Client, sql: &str) {
     server
         .query_raw(sql)
         .execute()

@@ -51,8 +51,10 @@ pub(super) struct Target {
     pub(super) client: Client,
     pub(super) ledger: String,
     pub(super) data: String,
-    /// Kept for `drop`, which must not call anything that can panic.
+    /// This and the next field are kept for `drop`, which must not call anything that can panic.
     address: String,
+    /// What `drop` adds to each statement that drops a database.
+    drop_on: String,
 }
 
 pub(super) async fn revision_of(runner: &Runner) -> LedgerRevision {
@@ -73,9 +75,28 @@ impl Target {
             ledger: format!("hm_ledger_{unique}"),
             data: format!("hm_data_{unique}"),
             address: address(),
+            drop_on: String::new(),
         };
         target
             .execute(&format!("CREATE DATABASE {}", target.data))
+            .await;
+        target
+    }
+
+    /// [`Target::new`] for a test of the cluster: it works through `client`, the server at
+    /// `address`, and makes and drops its databases on every server of `cluster`.
+    pub(super) async fn on_cluster(client: Client, address: String, cluster: &str) -> Self {
+        let unique = unique();
+        let target = Self {
+            client,
+            ledger: format!("hm_ledger_{unique}"),
+            data: format!("hm_data_{unique}"),
+            address,
+            drop_on: format!(" ON CLUSTER {cluster} SYNC"),
+        };
+        let data = &target.data;
+        target
+            .execute(&format!("CREATE DATABASE {data} ON CLUSTER {cluster}"))
             .await;
         target
     }
@@ -137,16 +158,7 @@ impl Target {
 
     /// The rows of the ledger in the order of their sequence numbers.
     pub(super) async fn rows(&self) -> Vec<StoredRow> {
-        let sql = format!(
-            "SELECT seq, kind, format, version, name, section, position, text, checksum, down, ran, \
-             error_code, message, elapsed_ms, user, build, label FROM {}.ledger ORDER BY seq",
-            self.ledger
-        );
-        self.client
-            .query_raw(&sql)
-            .fetch_all()
-            .await
-            .unwrap_or_else(|error| panic!("the test cannot read the ledger: {error}"))
+        rows_of(&self.client, &self.ledger).await
     }
 
     /// The rows with `elapsed_ms` set to 0, because how long a statement takes is up to the server.
@@ -296,6 +308,20 @@ impl Target {
     }
 }
 
+/// The rows of the ledger in the database `ledger` as the server of `client` has them, in the order
+/// of their sequence numbers.
+pub(super) async fn rows_of(client: &Client, ledger: &str) -> Vec<StoredRow> {
+    let sql = format!(
+        "SELECT seq, kind, format, version, name, section, position, text, checksum, down, ran, \
+         error_code, message, elapsed_ms, user, build, label FROM {ledger}.ledger ORDER BY seq"
+    );
+    client
+        .query_raw(&sql)
+        .fetch_all()
+        .await
+        .unwrap_or_else(|error| panic!("the test cannot read the ledger: {error}"))
+}
+
 /// Drops the databases when a test ends, also when it fails, with requests written by hand, because
 /// `drop` is not an async function and cannot use the client. Nothing here may panic: a second panic
 /// while a failed test unwinds ends the whole test process.
@@ -303,11 +329,8 @@ impl Drop for Target {
     fn drop(&mut self) {
         for database in [&self.ledger, &self.data] {
             // A database that stays behind must not fail a test.
-            send_by_hand(
-                &self.address,
-                &format!("DROP DATABASE IF EXISTS {database}"),
-            )
-            .ok();
+            let drop_database = format!("DROP DATABASE IF EXISTS {database}{}", self.drop_on);
+            send_by_hand(&self.address, &drop_database).ok();
         }
     }
 }

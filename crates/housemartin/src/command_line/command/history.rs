@@ -101,6 +101,9 @@ impl<'a> Report<'a> {
         if let Some(database) = &self.server.database {
             lines.push(format!("requested database: {database:?}"));
         }
+        if let Some(cluster) = &self.server.cluster {
+            lines.push(format!("cluster: {cluster:?}"));
+        }
         lines.push(format!("current database: {:?}", self.current_database));
         lines.push(format!("ledger database: {:?}", self.ledger_database));
         lines.push(format!(

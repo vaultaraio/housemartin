@@ -7,7 +7,7 @@ Two commands show what happened, and both only read:
 - `status` shows what is applied, what is pending and what stopped partway, who holds the lock, and each reason that an `up` would be refused.
 - `history` shows every row of the ledger in order, with the query id of each attempt.
 
-Run them with the same server, database, user and source as the run that stopped.
+Run them with the same server, database, user, source and, if one was named, cluster as the run that stopped.
 
 ## A statement that the server answered with an error
 
@@ -27,6 +27,8 @@ The misspelled table changed nothing, so paste the `--not-run` line, correct the
 An answer with an error does not prove that the work of the statement ended. A mutation that the server answered with code 341 stayed unfinished in `system.mutations` (ClickHouse 27.1.1.785, 30 December 2026, [a test](../crates/housemartin/tests/integration/run/failure.rs)). If the statement could have changed something before it failed, or left work running, check the target before you choose.
 
 A printed command works once. Any row that follows the failure makes it stale, and it is then refused with `ledger-changed`. Run `status` for the commands that fit the ledger as it is now.
+
+On a cluster to which a server was added, the copy of the ledger's table that a run gave that server has a UUID of its own (ClickHouse 27.1.1.785, 31 December 2026). A ledger revision that was read through that server is then refused with `ledger-changed` through another, and the other way round, so send the `status` and the `resolve` that follows it to the same server.
 
 From Rust:
 

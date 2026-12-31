@@ -6,7 +6,7 @@ license.workspace = true
 repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
-description = "Schema migrations for ClickHouse: applies and reverts the migrations of a source on one server, and records every statement in a ledger. Not released yet: the 0.0.0 release is a placeholder."
+description = "Schema migrations for ClickHouse: applies and reverts the migrations of a source on one server or a named cluster, and records every statement in a ledger. Not released yet: the 0.0.0 release is a placeholder."
 readme = "README.md"
 
 [features]

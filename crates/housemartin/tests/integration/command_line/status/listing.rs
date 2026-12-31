@@ -81,6 +81,7 @@ async fn applied_and_pending_migrations_are_listed_with_their_states() {
         server: ShownServer {
             url: url.clone(),
             database: Some(data.clone()),
+            cluster: None,
         },
         ledger_database: ledger.clone(),
         revision: Some(revision),

@@ -136,7 +136,7 @@ async fn up_that_loses_answers(
         .unwrap_or_else(|error| panic!("the relay has an address: {error}"));
     let relay = std::thread::spawn(move || -> io::Result<usize> {
         let mut sends = 0;
-        crate::relay::serve(listener, |body, reply| {
+        crate::relay::serve(listener, crate::server::address(), |body, reply| {
             if let Some(reply) = reply
                 && String::from_utf8_lossy(body).contains("started")
             {
@@ -406,10 +406,11 @@ async fn a_running_statement_has_its_query_id_and_the_request_settings() {
     let query_id = format!("{}-3", target.ledger);
     let listed = format!("SELECT count() FROM system.processes WHERE query_id = '{query_id}'");
     target.wait_for(&running, &listed).await;
-    let request: (String, String, String, String, u8) = target
+    let request: (String, String, String, String, u8, u8) = target
         .value(&format!(
             "SELECT query, Settings['http_wait_end_of_query'], Settings['mutations_sync'], \
-             Settings['async_insert'], mapContains(Settings, 'max_query_size') \
+             Settings['async_insert'], mapContains(Settings, 'max_query_size'), \
+             mapContains(Settings, 'distributed_ddl_task_timeout') \
              FROM system.processes WHERE query_id = '{query_id}'"
         ))
         .await;
@@ -424,6 +425,7 @@ async fn a_running_statement_has_its_query_id_and_the_request_settings() {
         "1".into(),
         "2".into(),
         "0".into(),
+        0,
         0,
     );
     assert_eq!(request, as_sent);

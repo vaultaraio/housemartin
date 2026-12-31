@@ -18,6 +18,7 @@ use crate::{Runner, Source};
 const URL_VARIABLE: &str = "HOUSEMARTIN_URL";
 const USER_VARIABLE: &str = "HOUSEMARTIN_USER";
 const DATABASE_VARIABLE: &str = "HOUSEMARTIN_DATABASE";
+const CLUSTER_VARIABLE: &str = "HOUSEMARTIN_CLUSTER";
 const PASSWORD_VARIABLE: &str = "HOUSEMARTIN_PASSWORD";
 const DEFAULT_URL: &str = "http://localhost:8123";
 
@@ -30,6 +31,7 @@ const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(2);
 pub(super) struct Server {
     pub(super) url: String,
     pub(super) database: Option<String>,
+    pub(super) cluster: Option<String>,
 }
 
 impl CommandLine {
@@ -88,8 +90,19 @@ impl CommandLine {
         }
         // The address can name a database too, so ask the client which one it will use.
         let database = client.database().map(str::to_owned);
-        let runner = Runner::new(client, source, self.build.clone());
-        Ok((Server { url, database }, runner))
+        let mut runner = Runner::new(client, source, self.build.clone());
+        // An empty name is no name, so that a variable that is set to nothing names no cluster.
+        let cluster =
+            typed_or_variable(&options.cluster, CLUSTER_VARIABLE)?.filter(|name| !name.is_empty());
+        if let Some(cluster) = &cluster {
+            runner = runner.with_cluster(cluster);
+        }
+        let server = Server {
+            url,
+            database,
+            cluster,
+        };
+        Ok((server, runner))
     }
 
     /// The password for the server at `url`: the answer of a person when `--ask-password` was

@@ -138,7 +138,7 @@ impl From<RecordedRow> for HistoryRow {
 /// ledger's database or its table does not exist, there is no row.
 async fn read_history(target: &Target<'_>) -> Result<(Vec<HistoryRow>, u64), RunError> {
     let answer = target
-        .client
+        .ledger_client
         .query(READ_HISTORY)
         .bind(Identifier(target.ledger_database))
         .fetch_all::<RecordedRow>()

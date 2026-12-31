@@ -1,5 +1,5 @@
 //! What one request gave in place of a success, read in the same way for every step, and the codes
-//! by which the server says that a table or a database does not exist.
+//! of the server that the runner acts on, such as the one for a table that does not exist.
 
 /// What a request gave in place of a success: the server's error, or the client's error when no
 /// answer came.
@@ -39,9 +39,10 @@ impl RequestError {
     }
 }
 
-/// Whether no server error code came back for a request, so the server may have carried it out.
+/// Whether nobody can tell if the server carried out the request: no error code of the server came
+/// back, or its code says that not every server of the quorum confirmed a write in time.
 pub(super) fn got_no_answer(error: &clickhouse::error::Error) -> bool {
-    RequestError::of(error).error_code == 0
+    matches!(RequestError::of(error).error_code, 0 | QUORUM_NOT_CONFIRMED)
 }
 
 /// The text of an error and then of each of its causes. The client's text often ends with its first
@@ -58,6 +59,14 @@ fn with_causes(error: &dyn std::error::Error) -> String {
     message
 }
 
+/// The server's error code for a write that some server of its quorum did not confirm within
+/// `insert_quorum_timeout`. Checked on ClickHouse 27.1.1.785 on 31 December 2026.
+const QUORUM_NOT_CONFIRMED: u32 = 319;
+
+/// The server's error code for a request that the user has no right for. Checked on ClickHouse
+/// 27.1.1.785 on 31 December 2026.
+const ACCESS_DENIED: u32 = 497;
+
 /// The server's error code for a table that does not exist. Checked on ClickHouse 27.1.1.785 on
 /// 23 December 2026.
 const UNKNOWN_TABLE: u32 = 60;
@@ -69,6 +78,11 @@ const UNKNOWN_TABLE: u32 = 60;
 const UNKNOWN_DATABASE: u32 = 81;
 
 impl RequestError {
+    /// Whether the server says that the user has no right for the request.
+    pub(super) fn is_access_denied(&self) -> bool {
+        self.error_code == ACCESS_DENIED
+    }
+
     /// Whether the server says that the database or the table of the request does not exist.
     pub(super) fn is_unknown_table_or_database(&self) -> bool {
         matches!(self.error_code, UNKNOWN_TABLE | UNKNOWN_DATABASE)
