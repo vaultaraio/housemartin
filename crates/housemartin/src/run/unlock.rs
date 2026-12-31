@@ -15,8 +15,10 @@ impl Runner {
     /// opaque ID. Two acquisitions can share the same time, user, build and label.
     ///
     /// **Verify first that the run and every outstanding request have stopped.** Never call
-    /// this automatically. Clearing a live writer's lock between its last check and a write
-    /// can still give two rows the same sequence number.
+    /// this automatically. A live writer whose lock is cleared stops with
+    /// [`RunError::LockLost`] at its next row, or this unlock ends with
+    /// [`RunError::UnlockNotRecorded`] when the writer's row came first. A statement that the
+    /// writer had sent goes on.
     ///
     /// On one server the runner takes an exclusive guard, reads the named lock again, checks
     /// ledger access, then holds the guard through takeover, recording and release. The source

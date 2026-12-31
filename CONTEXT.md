@@ -52,6 +52,7 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 **Kind** — what a row records: `started`, `finished`, `refused`, `unknown` or `resolved` for a statement, `applied`, `reverted` or `adopted` for a migration, and `unlocked` for the target.
 **Closing row** — the `applied` or `reverted` row that the runner writes after the last statement of a migration of a plan.
 **Sequence number** — the whole number that puts the rows of the ledger in order: 1 for the first row, and 1 more for each row after it. _Avoid_: id, offset.
+**Deduplication token** — the text that goes with the insert of a row of the ledger: the row's sequence number. The server stores the first insert for a token and drops a later one. Not a token of a migration's text (see Token).
 **Outcome** — the row that follows the `started` row of a statement: `finished`, `refused` or `unknown`.
 **Fit** (of a row) — a row fits its kind when the columns that the kind uses hold what the format allows.
 **State** (of a ledger) — what its rows say when they are read in order, for each migration. No row stores it.

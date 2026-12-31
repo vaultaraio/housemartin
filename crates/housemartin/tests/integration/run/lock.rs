@@ -163,13 +163,14 @@ async fn abandoned_guard_blocks_a_change() {
     assert!(!target.has_table(ledger, "lock_guard").await);
 
     target.lock_by_hand(LOCK_BY_HAND).await;
-    let error = Pause::LoseAnswer(|body| body.contains("unlocked"))
-        .during(
-            async |client| with_client(client).unlock(&holder_by_hand()).await,
-            async || {},
-        )
-        .await
-        .expect_err("the answer to the insert was lost");
+    let error =
+        Pause::LoseEveryAnswer(|body| body.contains("unlocked") || body.ends_with("WHERE seq = 2"))
+            .during(
+                async |client| with_client(client).unlock(&holder_by_hand()).await,
+                async || {},
+            )
+            .await
+            .expect_err("the answer to the insert was lost");
     assert_eq!(error.kind(), "unlock-not-recorded");
     assert!(target.has_table(ledger, "lock_guard").await);
     let held = target.lock_holder().await;

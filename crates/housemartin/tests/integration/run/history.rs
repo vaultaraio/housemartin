@@ -123,24 +123,26 @@ async fn history_keeps_each_start_after_a_lost_reply() {
             .up(UpCommand::All)
             .await
     };
-    let lost = Pause::LoseAnswer(|body| body.contains("started"))
-        .during(up, async || {
-            let busy = runner.history().await.expect("read during up");
-            assert!(busy.lock_holder.is_some());
-            assert!(!busy.lock_guarded);
-            assert!(busy.rows[3].missing_outcome);
-        })
-        .await
-        .expect_err("the answer to row 4 was lost");
+    let lost =
+        Pause::LoseEveryAnswer(|body| body.contains("started") || body.ends_with("WHERE seq = 4"))
+            .during(up, async || {
+                let busy = runner.history().await.expect("read during up");
+                assert!(busy.lock_holder.is_some());
+                assert!(!busy.lock_guarded);
+                assert!(busy.rows[3].missing_outcome);
+            })
+            .await
+            .expect_err("the answer to row 4 was lost");
     assert_eq!(lost.kind(), "request-failed");
     runner
         .resolve(statement, Resolution::NotRun, target.revision().await)
         .await
         .expect("nothing was sent");
-    let lost = Pause::LoseAnswer(|body| body.contains("finished"))
-        .during(up, async || {})
-        .await
-        .expect_err("the answer to row 7 was lost");
+    let lost =
+        Pause::LoseEveryAnswer(|body| body.contains("finished") || body.ends_with("WHERE seq = 7"))
+            .during(up, async || {})
+            .await
+            .expect_err("the answer to row 7 was lost");
     assert_eq!(lost.kind(), "outcome-not-written");
     target.up(&files).await;
     let stored = target.rows().await;

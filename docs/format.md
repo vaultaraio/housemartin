@@ -680,7 +680,7 @@ A down that fails after step 4 reports the original error kind and details, the 
 
 A run with an empty plan takes steps 1 to 4 and 7.
 
-The only write a run can repeat is a [guard creation](#the-lock) refused because a guard already exists. The read of the lock is sent many times and changes nothing.
+A run can repeat two writes: a [guard creation](#the-lock) refused because a guard already exists, and the [insert of a ledger row](#what-is-read-and-written) that got no answer. The reads of the lock and of a row are sent many times and change nothing.
 
 ### The database binding
 
@@ -736,8 +736,11 @@ CREATE TABLE IF NOT EXISTS `housemartin`.ledger (
 )
 ENGINE = MergeTree
 ORDER BY seq
+SETTINGS non_replicated_deduplication_window = 10000
 COMMENT '{"housemartin:database:v1":"default"}'
 ```
+
+The window makes the server remember the [deduplication tokens](#what-is-read-and-written) of the last 10000 inserts ([record 0078](adr/0078-the-server-keeps-one-row-for-each-sequence-number.md)). A replicated table has 10000 by default, as `replicated_deduplication_window` (ClickHouse 26.11.20.21, 30 December 2026). The runner neither looks for the setting nor adds it to a table that was made without it. Such a ledger keeps working, but its server drops no repeated number, so a row that is [sent again](#what-is-read-and-written) after a lost answer can be stored twice.
 
 The name of the database is always in backticks, or bound by the client, because a word such as `table` is a valid name for the setting.
 
@@ -771,7 +774,7 @@ CREATE TABLE `housemartin`.lock_guard (held UInt8) ENGINE = Null
 
 A failed ownership read before a row gives `request-failed`, or `outcome-not-written` for an outcome row. A failure before `started` prevents sending the statement. A failed ownership read at release or failed lock drop gives `lock-not-released`. A failed guard request gives `request-failed` unless refused for contention. After an unconfirmed lock drop leave the guard in place, even when status shows no lock.
 
-**Limits.** Neither table expires. Never retry an uncertain change. A delayed writer can still send a row after its last check. Clearing a live run's lock can therefore give two rows the same sequence number. Stop every writer and rule out outstanding requests before recovering an interrupted change. See [lock recovery](recovery.md#lock-recovery).
+**Limits.** Neither table expires. Never retry an uncertain change of the lock or the guard. A delayed writer can still send a row after its last check. The server [keeps one row for its number](#what-is-read-and-written), and the run whose row is not that one ends with `lock-lost`. Stop every writer and rule out outstanding requests before recovering an interrupted change. See [lock recovery](recovery.md#lock-recovery).
 
 Checked on ClickHouse 27.1.1.785 on 30 December 2026 in the [lock](../crates/housemartin/tests/integration/run/lock.rs), [ownership](../crates/housemartin/tests/integration/run/lock_check.rs) and [unlock](../crates/housemartin/tests/integration/run/unlock.rs) tests.
 
@@ -785,7 +788,15 @@ SELECT seq, kind, format, version, name, section, position, text, checksum, down
 
 The next sequence number is 1 more than the highest `seq` read, or 1 when there is no row. The checks of the ledger prove that the numbers up to that one have no gap. Each row that the run writes takes the next number.
 
-One row is written with one `INSERT`, with the request setting `async_insert=0`. It names every column but `at` and `user`, which get their defaults from the server.
+One row is written with one `INSERT`, with the request settings `async_insert=0`, `insert_deduplicate=1` and `insert_deduplication_token`, which is the row's `seq` as decimal text. It names every column but `at` and `user`, which get their defaults from the server. The server stores the first insert for a token and drops a later one, and answers both alike ([record 0078](adr/0078-the-server-keeps-one-row-for-each-sequence-number.md), ClickHouse 27.1.1.785, 31 December 2026). So after each insert the runner reads the rows with that number:
+
+```sql
+SELECT seq, kind, format, version, name, section, position, text, checksum, down, ran, error_code, message, elapsed_ms, build, label FROM `housemartin`.ledger WHERE seq = 2
+```
+
+The run goes on only when there is exactly one and it equals the row that was sent in each of those 16 columns. Otherwise it stops as it does when its [lock](#the-lock) is no longer its own, with `lock-lost`: after a `started` row the statement is not sent, and after an outcome row the error names the statement.
+
+An insert that got no server error code back, such as one whose answer was lost, is sent again with the same token, 3 sends at most with no pause, and then the row is read. When no send got an answer and the read does not give the row, the run ends with the error of the insert. An insert that the server answered with an error code is not sent again. A read that fails after an answered insert counts as a failure of the step, as a failed write does.
 
 Every row that a run writes holds `seq`, `kind`, `format`, `build` and `label`. [The build](adr/0049-where-the-build-and-the-label-come-from.md) and the label come from the caller. The other columns that a row holds depend on its kind, and every column that is not listed holds the default of its type.
 
@@ -866,7 +877,7 @@ When the write of `started` is unconfirmed, the runner does not send the stateme
 | `statement-not-parsed` | The server refused the parse check with an error code | version, name, section, position, and the answers |
 | `statement-failed` | A statement was sent and failed | version, name, section, position, query id, the request's error, and the ledger revision after its outcome row when the run could identify the ledger's table |
 | `outcome-not-written` | The runner could not confirm the write of an outcome | version, name, section, position, query id, the statement's error if it failed, and the error of the write |
-| `lock-lost` | A run read its lock before a row or before the release, and the table `lock` was gone or its comment did not hold the five values that the run wrote | the ledger's database; `id`, `user`, `since`, `build` and `label` of the run's own lock; the same five of the lock that was found, or that none was found; and, when a statement was sent and has no outcome row, its version, name, section, position, query id and the statement's error if it failed |
+| `lock-lost` | A run read its lock before a row or before the release, and the table `lock` was gone or its comment did not hold the five values that the run wrote; or the ledger did not hold exactly the one row that the run had just sent under its number | the ledger's database; `id`, `user`, `since`, `build` and `label` of the run's own lock; the same five of the lock that was found, which can be the run's own when another writer wrote the row, or that none was found; and, when a statement was sent and has no outcome row, its version, name, section, position, query id and the statement's error if it failed |
 
 The error of a request is an error code, read as above, and a text. When no answer came, the text includes the client's message followed by each of its causes, joined with `": "`. The [kinds of a ledger, of a plan and of a resolve](#error-kinds) reach the caller unchanged, with two exceptions. An unlock gives an error of the ledger inside `unlock-not-recorded`. A prepared down whose plan is refused under the lock gives `down-changed`. A run of `resolve` can end with `ledger-changed`, `server-not-answering`, `request-failed`, `database-differs`, `ledger-not-bound`, `locked`, `lock-guarded`, `lock-not-identified`, `lock-not-released` or `lock-lost`. A run of `unlock` can end with `server-not-answering`, `request-failed`, `database-differs`, `ledger-not-bound`, `not-locked`, `lock-guarded`, `lock-not-identified`, `lock-differs`, `unlock-not-recorded`, `lock-not-released` or `lock-lost`. A [status](#status) is not a run, and [its kinds](#the-kinds-that-a-status-can-end-with) are listed with it. A [history](#history) is not a run either, and it ends with the kinds of a status. A [dry run](#a-dry-run) is not a run either, and [its kinds](#the-kinds-that-a-dry-run-can-end-with) are listed with it. `bad-ledger-database` and `ledger-not-identified` come before a run starts.
 
@@ -942,7 +953,7 @@ The next `up` or `down` reads the row as the latest one of its statement ([the s
 
 A run that dies or is dropped can leave its lock. While the lock remains, later runs are refused with `locked`. An *unlock* clears such a lock on a person's word and records that it did ([record 0016](adr/0016-the-lock-is-a-table.md), [record 0040](adr/0040-the-ledger-also-records-what-was-done-to-the-target.md)).
 
-**A person makes sure first that the run and all its requests have stopped.** An unlock cannot check it, so a program never runs one by itself after `locked`. When the run of the lock is alive after all, it ends with `lock-lost` at its next read of [the lock](#the-lock) ([record 0068](adr/0068-a-run-stops-when-its-lock-is-no-longer-its-own.md)), and a statement that it had sent goes on on the server. That does not make it safe to clear the lock of a live run: between its last read and the write that follows it nothing holds the lock, so the two runs can still write to the ledger at once. Both may then write the same sequence number, and the next reader refuses the ledger with `duplicate-sequence-number` ([record 0038](adr/0038-the-rows-of-the-ledger-are-numbered-in-sequence.md)).
+**A person makes sure first that the run and all its requests have stopped.** An unlock cannot check it, so a program never runs one by itself after `locked`. When the run of the lock is alive after all, it ends with `lock-lost` at its next read of [the lock](#the-lock) ([record 0068](adr/0068-a-run-stops-when-its-lock-is-no-longer-its-own.md)), and a statement that it had sent goes on on the server. That does not make it safe to clear the lock of a live run: between its last read and the write that follows it nothing holds the lock, so the two runs can still write to the ledger at once. The server then stores the first of two rows with one sequence number: the live run ends with `lock-lost`, or the unlock ends with `unlock-not-recorded` when the run's row came first ([record 0078](adr/0078-the-server-keeps-one-row-for-each-sequence-number.md)).
 
 ### Naming the lock
 

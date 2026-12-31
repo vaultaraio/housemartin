@@ -303,7 +303,7 @@ A killed run leaves its lock, and a lock never expires. The next run is refused 
 
 ### Lock recovery
 
-On one server, a guard prevents two operators from replacing or releasing the same lock at once. It never expires. A missing reply can hide a completed change or a request still in flight. **Never retry an uncertain change or remove a guard just because the lock looks old.** Clearing a live writer's lock can still let it write the same sequence number as another run.
+On one server, a guard prevents two operators from replacing or releasing the same lock at once. It never expires. A missing reply can hide a completed change or a request still in flight. **Never retry an uncertain change or remove a guard just because the lock looks old.** Clearing a live writer's lock is still not safe: a statement that it has sent goes on.
 
 A guard that is left behind shows in `status` as `lock guard: held`. Stop every writer first, prove that every run and request has ended, and then follow [the lock recovery steps](docs/recovery.md#lock-recovery). They also cover `lock-not-identified`, a lock with no ID that the tool can read.
 

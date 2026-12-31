@@ -1,8 +1,11 @@
 //! An `up` against a real server: what it creates, what it records and what it sends.
 
-use housemartin::{ListedState, UpCommand, Version};
+use std::io;
+use std::net::{TcpListener, TcpStream};
 
-use super::failure::one_table;
+use housemartin::{ListedState, RunError, UpCommand, Version};
+
+use super::failure::{one_table, refuse_rows_of_kind, store_row_of_another_writer};
 use crate::stored_row::StoredRow;
 use crate::target::{Target, macro_build};
 
@@ -18,6 +21,16 @@ fn column(
         default_kind.into(),
         default.into(),
     )
+}
+
+/// The engine of the ledger's table with its settings, as the server holds it.
+async fn engine_of_the_ledger(target: &Target) -> String {
+    target
+        .value(&format!(
+            "SELECT engine_full FROM system.tables WHERE database = '{}' AND name = 'ledger'",
+            target.ledger
+        ))
+        .await
 }
 
 #[tokio::test]
@@ -76,7 +89,148 @@ async fn a_first_up_creates_the_ledger_as_the_format_defines_it() {
         .await
         .expect("the server describes the ledger");
     assert_eq!(table, ("MergeTree".into(), "seq".into(), String::new()));
+    let engine = engine_of_the_ledger(&target).await;
+    assert!(
+        engine.contains("non_replicated_deduplication_window = 10000"),
+        "{engine}"
+    );
     assert!(!target.has_lock().await);
+}
+
+#[tokio::test]
+#[ignore = "needs a ClickHouse server"]
+async fn the_server_keeps_the_first_row_for_a_sequence_number() {
+    let target = Target::new().await;
+    let (_, files) = one_table(&target);
+    // These settings of the caller turn deduplication off unless the insert turns it on again.
+    let client = target
+        .client
+        .clone()
+        .with_setting("deduplicate_insert", "backward_compatible_choice")
+        .with_setting("insert_deduplicate", "0");
+    housemartin::runner!(client, target.source(&files))
+        .up(UpCommand::All)
+        .await
+        .expect("the up succeeds");
+    let written = target.rows().await;
+    assert_eq!(target.kinds().await, ["started", "finished", "applied"]);
+
+    for row in &written {
+        store_row_of_another_writer(&target, row.seq).await;
+    }
+
+    assert_eq!(target.rows().await, written);
+}
+
+/// Runs an up of these files through a relay that loses the answers to the first `lose` sends of
+/// the row `started`. Returns how often that row was sent.
+async fn up_that_loses_answers(
+    target: &Target,
+    files: &[(&str, String)],
+    lose: usize,
+) -> (Result<(), RunError>, usize) {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .unwrap_or_else(|error| panic!("the relay needs a free port: {error}"));
+    let address = listener
+        .local_addr()
+        .unwrap_or_else(|error| panic!("the relay has an address: {error}"));
+    let relay = std::thread::spawn(move || -> io::Result<usize> {
+        let mut sends = 0;
+        crate::relay::serve(listener, |body, reply| {
+            if let Some(reply) = reply
+                && String::from_utf8_lossy(body).contains("started")
+            {
+                sends += 1;
+                if sends <= lose {
+                    reply.clear();
+                }
+            }
+            Ok(())
+        })?;
+        Ok(sends)
+    });
+    let client = target
+        .client
+        .clone()
+        .with_url(format!("http://{address}"))
+        .with_header("Connection", "close");
+    let result = housemartin::runner!(client, target.source(files))
+        .up(UpCommand::All)
+        .await
+        .map(|_| ());
+    drop(
+        TcpStream::connect(address)
+            .unwrap_or_else(|error| panic!("an empty connection ends the relay: {error}")),
+    );
+    let sends = relay
+        .join()
+        .unwrap_or_else(|error| panic!("the relay ran: {error:?}"))
+        .unwrap_or_else(|error| panic!("requests reached the server: {error}"));
+    (result, sends)
+}
+
+#[tokio::test]
+#[ignore = "needs a ClickHouse server"]
+async fn a_ledger_insert_with_no_answer_is_sent_again_and_one_with_an_error_code_is_not() {
+    for (lose, expected_sends) in [(1, 2), (3, 3)] {
+        let target = Target::new().await;
+        let data = &target.data;
+        target
+            .execute(&format!(
+                "CREATE TABLE {data}.t (x UInt64) ENGINE = MergeTree ORDER BY x"
+            ))
+            .await;
+        let files = [(
+            "0001_first.sql",
+            format!("INSERT INTO {data}.t SELECT 1;\n-- housemartin:irreversible\n"),
+        )];
+
+        let (result, sends) = up_that_loses_answers(&target, &files, lose).await;
+
+        result.expect("the up goes on to its end");
+        assert_eq!(sends, expected_sends);
+        assert_eq!(target.kinds().await, ["started", "finished", "applied"]);
+        let count = format!("SELECT count() FROM {data}.t");
+        assert_eq!(target.value::<u64>(&count).await, 1);
+    }
+
+    let target = Target::new().await;
+    let (_, files) = one_table(&target);
+    refuse_rows_of_kind(&target, "started").await;
+
+    let (result, sends) = up_that_loses_answers(&target, &files, 0).await;
+
+    let Err(RunError::RequestFailed { error, .. }) = result else {
+        panic!("expected a failed request, got {result:?}");
+    };
+    assert_eq!((error.error_code, sends), (469, 1));
+}
+
+#[tokio::test]
+#[ignore = "needs a ClickHouse server"]
+async fn a_ledger_made_with_no_window_keeps_working() {
+    let target = Target::new().await;
+    target.up(&[]).await;
+    target
+        .execute(&format!(
+            "ALTER TABLE {}.ledger RESET SETTING non_replicated_deduplication_window",
+            target.ledger
+        ))
+        .await;
+    let window = "non_replicated_deduplication_window";
+    assert!(!engine_of_the_ledger(&target).await.contains(window));
+
+    let (_, files) = one_table(&target);
+    target.up(&files).await;
+
+    assert_eq!(target.kinds().await, ["started", "finished", "applied"]);
+    let runner = housemartin::runner!(target.client.clone(), target.source(&files));
+    let status = runner.status().await.expect("the ledger can be read");
+    assert_eq!(
+        status.listing().migrations()[0].state(),
+        ListedState::Applied
+    );
+    assert!(!engine_of_the_ledger(&target).await.contains(window));
 }
 
 #[tokio::test]

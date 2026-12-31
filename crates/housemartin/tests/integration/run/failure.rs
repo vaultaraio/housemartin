@@ -5,7 +5,8 @@ use std::net::TcpStream;
 
 use housemartin::clickhouse::Client;
 use housemartin::{
-    LockHolder, PlanError, Resolution, RunError, Runner, Section, StatementToResolve, UpCommand,
+    LockHolder, PlanError, Resolution, RunError, Runner, Section, StatementToResolve,
+    StatementWithNoOutcome, UpCommand,
 };
 
 use crate::relay::Pause;
@@ -49,6 +50,19 @@ pub(super) async fn refuse_rows_of_kind(target: &Target, kind: &str) {
     target
         .execute(&format!(
             "ALTER TABLE {}.ledger ADD CONSTRAINT refused CHECK kind != '{kind}'",
+            target.ledger
+        ))
+        .await;
+}
+
+/// Stores a row with this sequence number as another writer would, with the number as the
+/// deduplication token of its insert.
+pub(super) async fn store_row_of_another_writer(target: &Target, seq: u64) {
+    target
+        .execute(&format!(
+            "INSERT INTO {}.ledger (seq, kind, format) \
+             SETTINGS insert_deduplication_token = '{seq}', async_insert = 0 \
+             VALUES ({seq}, 'unlocked', 1)",
             target.ledger
         ))
         .await;
@@ -321,6 +335,107 @@ async fn a_failed_statement_whose_row_cannot_be_written_gives_the_servers_answer
             && message.contains(&answer.message)
             && message.ends_with(&request.message),
         "{message}"
+    );
+}
+
+/// Runs an up while another writer stores a row with number `seq` first: the insert of the run that
+/// `insert` matches waits until that row is in the ledger. Returns what the lock of the run said.
+async fn up_that_loses_a_number(
+    target: &Target,
+    files: &[(&str, String)],
+    insert: fn(&str) -> bool,
+    seq: u64,
+) -> (LockHolder, RunError) {
+    let mut own = LockHolder::default();
+    let error = Pause::Before(insert)
+        .during(
+            async |client| {
+                housemartin::runner!(client, target.source(files))
+                    .up(UpCommand::All)
+                    .await
+            },
+            async || {
+                own = target.lock_holder().await;
+                store_row_of_another_writer(target, seq).await;
+            },
+        )
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("the row of the run is not stored"));
+    assert!(!target.has_lock().await);
+    (own, error)
+}
+
+#[tokio::test]
+#[ignore = "needs a ClickHouse server"]
+async fn a_started_row_that_another_writer_wrote_first_sends_no_statement() {
+    let target = Target::new().await;
+    let (_, files) = one_table(&target);
+
+    let (own, error) =
+        up_that_loses_a_number(&target, &files, |sql| sql.contains("started"), 1).await;
+
+    assert_eq!(error.kind(), "lock-lost");
+    assert_eq!(
+        error,
+        RunError::LockLost {
+            database: target.ledger.clone(),
+            holder: Box::new(own.clone()),
+            found: Some(Box::new(own)),
+            statement: None,
+        }
+    );
+    assert!(!target.has_table(&target.data, "t").await);
+    let other = target.written_by("", "").await.row(1, "unlocked", 0, "");
+    assert_eq!(target.rows().await, [other]);
+    let runner = housemartin::runner!(target.client.clone(), target.source(&files));
+    let status = runner.status().await.expect("the ledger can be read");
+    assert!(status.up_plan().is_ok());
+}
+
+#[tokio::test]
+#[ignore = "needs a ClickHouse server"]
+async fn an_outcome_row_that_another_writer_wrote_first_names_the_statement() {
+    let target = Target::new().await;
+    let (create, files) = one_table(&target);
+
+    let (_, error) =
+        up_that_loses_a_number(&target, &files, |sql| sql.contains("finished"), 2).await;
+
+    let RunError::LockLost {
+        statement: Some(statement),
+        ..
+    } = &error
+    else {
+        panic!("expected a lost lock that names a statement, got {error:?}");
+    };
+    assert_eq!(
+        **statement,
+        StatementWithNoOutcome {
+            version: 1,
+            name: "first".into(),
+            section: Section::Up,
+            position: 1,
+            query_id: format!("{}-1", target.ledger),
+            answer: None,
+        }
+    );
+    let started = target
+        .written_by(macro_build(), "")
+        .await
+        .row(1, "started", 1, "first")
+        .statement("up", 1, &create);
+    let other = target.written_by("", "").await.row(2, "unlocked", 0, "");
+    assert_eq!(target.rows_without_times().await, [started, other]);
+    let runner = housemartin::runner!(target.client.clone(), target.source(&files));
+    let status = runner.status().await.expect("the ledger can be read");
+    assert_eq!(
+        status.up_plan(),
+        Err(&PlanError::StatementWaitingForAPerson {
+            version: 1,
+            section: Section::Up,
+            position: 1,
+        })
     );
 }
 

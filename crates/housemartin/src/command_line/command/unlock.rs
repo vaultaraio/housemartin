@@ -36,7 +36,7 @@ pub(super) fn unlock(
     let shown = format!(
         "{}\n\
          make sure that no run is alive and all requests have ended. Unlock cannot check this. \
-         Clearing the lock of a live run can leave a ledger that every later run refuses\n",
+         Clearing the lock of a live run stops that run, and a statement that it has sent goes on\n",
         lock_text(holder),
     );
     write_result(out, format_args!("{shown}"))?;

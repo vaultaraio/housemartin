@@ -267,16 +267,17 @@ async fn record_attempts(
     runner.down(DownCommand::Count(NonZeroU64::MIN)).await?;
     target.lock_by_hand(LOCK_BY_HAND).await;
     runner.unlock(&holder_by_hand()).await?;
-    let lost = Pause::LoseAnswer(|body| body.contains("started"))
-        .during(
-            async |client| {
-                housemartin::runner!(client, target.source(files))
-                    .up(UpCommand::All)
-                    .await
-            },
-            async || {},
-        )
-        .await;
+    let lost =
+        Pause::LoseEveryAnswer(|body| body.contains("started") || body.ends_with("WHERE seq = 10"))
+            .during(
+                async |client| {
+                    housemartin::runner!(client, target.source(files))
+                        .up(UpCommand::All)
+                        .await
+                },
+                async || {},
+            )
+            .await;
     assert!(matches!(lost, Err(RunError::RequestFailed { .. })));
     let mut held = holder_by_hand();
     held.label = "late run".into();
