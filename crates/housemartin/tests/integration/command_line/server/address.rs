@@ -175,8 +175,9 @@ fn every_command_that_needs_a_server_refuses_an_address_whose_query_holds_more_t
         "hm_ledger_parameter_in_address",
         &one_file(),
     );
-    let commands: [&[&str]; 5] = [
+    let commands: [&[&str]; 6] = [
         &["status"],
+        &["history"],
         &["up"],
         &["down", "1", "--yes"],
         &[
@@ -188,8 +189,16 @@ fn every_command_that_needs_a_server_refuses_an_address_whose_query_holds_more_t
             "--statement",
             "1",
             "--not-run",
+            "--at",
+            "12345678-1234-1234-1234-123456789abc:1",
         ],
-        &["unlock", "--since", "2026-12-24 00:00:00.000"],
+        &[
+            "unlock",
+            "--lock-id",
+            "a",
+            "--since",
+            "2026-12-24 00:00:00.000",
+        ],
     ];
 
     for command in commands {

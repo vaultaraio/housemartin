@@ -63,6 +63,8 @@ pub(super) enum SharedCommand {
     Check,
     #[command(about = "Show what is applied, what is pending and who holds the lock")]
     Status(StatusArguments),
+    #[command(about = "Read recorded attempts and outcomes without changing the target")]
+    History(HistoryArguments),
     #[command(about = "Apply the pending migrations")]
     Up(UpArguments),
     #[command(about = "Revert applied migrations, after it shows its plan and asks")]
@@ -81,6 +83,19 @@ pub(super) struct StatusArguments {
     pub(super) server: ServerOptions,
     #[arg(long, help = "Print one JSON object in place of the text")]
     pub(super) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(super) struct HistoryArguments {
+    #[command(flatten)]
+    pub(super) server: ServerOptions,
+    #[arg(long, help = "Print one JSON object in place of the text")]
+    pub(super) json: bool,
+    #[arg(
+        long,
+        help = "Include SQL, stored down statements and messages that may contain sensitive data"
+    )]
+    pub(super) details: bool,
 }
 
 #[derive(Debug, Args)]
@@ -214,6 +229,12 @@ pub(super) struct ResolveArguments {
         help = "The position of the statement in its section, counted from 1"
     )]
     pub(super) statement: u32,
+    #[arg(
+        long,
+        value_name = "UUID:LAST",
+        help = "The ledger revision, from status or from the hint under a failed statement"
+    )]
+    pub(super) at: crate::LedgerRevision,
     #[command(flatten)]
     pub(super) resolution: ResolutionFlags,
     #[arg(
@@ -254,8 +275,15 @@ pub(super) struct ResolutionFlags {
 pub(super) struct UnlockArguments {
     #[arg(
         long,
+        value_name = "ID",
+        help = "Clear only the lock with this ID from status, without asking"
+    )]
+    pub(super) lock_id: Option<String>,
+    #[arg(
+        long,
         value_name = "TIME",
-        help = "Name the lock to clear by its time, as it is shown, and do not ask"
+        requires = "lock_id",
+        help = "Also check the time shown for --lock-id"
     )]
     pub(super) since: Option<String>,
     #[arg(

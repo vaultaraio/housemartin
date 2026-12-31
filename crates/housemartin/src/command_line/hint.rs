@@ -1,11 +1,9 @@
-//! The hint: what to check and which command to type after an error, or about a line of a status.
-//! The command line writes it and not the library, because only the command line knows the
-//! program's name and the options that were typed.
+//! Only the command line knows which program and options to repeat in a hint.
 
 use std::ffi::OsStr;
 use std::path::Path;
 
-use housemartin_core::{PlanError, Section};
+use housemartin_core::PlanError;
 
 use super::arguments::{
     DEFAULT_SOURCE, ProgramArguments, ServerOptions, SharedCommand, ToolArguments, ToolCommand,
@@ -13,13 +11,11 @@ use super::arguments::{
 use super::error::CommandLineError;
 use crate::{FolderError, LockHolder, RunError};
 
-/// What a hint takes from what a person typed: the program's name, the option that named the
-/// source folder, the options that named the server and whether the command was `down`.
+/// A hint repeats the program name and the source and server options the person typed.
 pub(super) struct Typed {
     program: String,
     source: String,
     server: String,
-    is_down: bool,
 }
 
 impl Typed {
@@ -45,7 +41,7 @@ impl Typed {
     }
 
     fn new(program: Option<&OsStr>, source: String, shared: Option<&SharedCommand>) -> Self {
-        let (server, is_down) = shared.map_or((None, false), server_and_down);
+        let server = shared.and_then(server_for);
         let name = program
             .and_then(|path| Path::new(path).file_name())
             .unwrap_or_default();
@@ -53,97 +49,129 @@ impl Typed {
             program: quoted(&name.to_string_lossy()),
             source,
             server: server.map_or_else(String::new, server_options),
-            is_down,
         }
     }
 
-    /// The hint after this error, or `None` for an error that has none.
     pub(super) fn hint_after(&self, error: &CommandLineError) -> Option<Hint> {
         match error {
-            CommandLineError::Run(
-                RunError::StatementFailed {
-                    version,
-                    section,
-                    position,
-                    ..
-                }
-                | RunError::OutcomeNotWritten {
-                    version,
-                    section,
-                    position,
-                    ..
-                }
-                | RunError::Plan(PlanError::StatementWaitingForAPerson {
-                    version,
-                    section,
-                    position,
-                }),
-            ) => Some(self.hint_for_statement(*version, section.name(), *position)),
-            // Every statement that a down checks is of a stored down. An up checks the down of a
-            // file, and there the way out is to correct the file, which the message says.
-            CommandLineError::Run(RunError::StatementNotParsed {
-                version,
-                section: Section::Down,
-                position,
-                ..
-            }) if self.is_down => Some(self.hint_for_stored_down(*version, *position)),
-            CommandLineError::Run(
-                RunError::Locked { holder, .. }
-                | RunError::LockDiffers { holder, .. }
-                | RunError::LockNotReleased { holder, .. },
-            ) => Some(self.hint_for_lock(holder)),
+            CommandLineError::Run(error) => self.hint_for_run(error),
             CommandLineError::Folder(FolderError::FolderNotRead { .. }) => {
                 Some(self.hint_for_folder())
             }
-            CommandLineError::Run(RunError::LockLost {
-                statement: Some(statement),
-                ..
-            }) => Some(self.hint_for_statement(
-                statement.version,
-                statement.section.name(),
-                statement.position,
-            )),
             _ => None,
         }
     }
 
-    /// The hint for a statement that a person must resolve. `section` is `up` or `down`.
-    pub(super) fn hint_for_statement(&self, version: u64, section: &str, position: u32) -> Hint {
-        let command = self.resolve_command(version, section, position);
-        Hint {
-            advice: "check on the target whether the statement ran, then record it with one of these commands",
-            commands: vec![format!("{command} --ran"), format!("{command} --not-run")],
+    fn hint_for_run(&self, error: &RunError) -> Option<Hint> {
+        match error {
+            RunError::DownInterrupted {
+                version_to_keep,
+                error,
+                ..
+            } => match error.as_ref() {
+                RunError::RequestFailed { .. } => {
+                    Some(self.hint_for_down_preview(*version_to_keep))
+                }
+                cause => self.hint_for_run(cause),
+            },
+            RunError::StatementFailed {
+                version,
+                section,
+                position,
+                answer,
+                revision: Some(revision),
+                ..
+            } if answer.error_code != 0 => {
+                let statement = (*version, section.name(), *position);
+                Some(self.hint_at_failure(statement, &revision.to_string()))
+            }
+            RunError::StatementFailed { .. }
+            | RunError::OutcomeNotWritten { .. }
+            | RunError::Plan(PlanError::StatementWaitingForAPerson { .. })
+            | RunError::LockLost {
+                statement: Some(_), ..
+            }
+            | RunError::LedgerChanged => Some(Hint {
+                advice: "check status and inspect the target. Make sure no run is active and the statement has stopped. Review the current attempt before resolving",
+                commands: vec![self.status_command()],
+            }),
+            RunError::Locked {
+                holder,
+                guarded: false,
+                ..
+            } => self.hint_for_lock(holder),
+            RunError::Locked { guarded: true, .. } | RunError::LockNotReleased { .. } => {
+                Some(Hint {
+                    advice: "check the lock guard and follow the lock recovery steps in the README before proceeding",
+                    commands: vec![self.status_command()],
+                })
+            }
+            _ => None,
         }
     }
 
-    /// The hint for a lock that is held, which a person names by its time.
-    pub(super) fn hint_for_lock(&self, holder: &LockHolder) -> Hint {
-        let since = quoted(&holder.since);
+    fn status_command(&self) -> String {
+        format!("{} status{}{}", self.program, self.source, self.server)
+    }
+
+    fn hint_for_down_preview(&self, version_to_keep: u64) -> Hint {
         Hint {
-            advice: "make sure first that no run is alive, then clear the lock",
-            commands: vec![format!(
-                "{} unlock --since {since}{}{}",
-                self.program, self.source, self.server
-            )],
+            advice: "check status and inspect the target for unconfirmed changes before reviewing a new plan",
+            commands: vec![
+                self.status_command(),
+                format!(
+                    "{} down --to {version_to_keep} --dry-run{}{}",
+                    self.program, self.source, self.server
+                ),
+            ],
         }
     }
 
-    /// The hint for a statement of a stored down that cannot run, because the server cannot parse
-    /// it.
-    fn hint_for_stored_down(&self, version: u64, position: u32) -> Hint {
-        let command = self.resolve_command(version, Section::Down.name(), position);
+    /// A statement can still be running when a status shows it as waiting.
+    pub(super) fn hint_for_statement(&self, statement: (u64, &str, u32), revision: &str) -> Hint {
         Hint {
-            advice: "a statement of a stored down cannot be corrected, so revert it by hand on the target, then record that it ran",
-            commands: vec![format!("{command} --ran")],
+            advice: "check status and inspect the target. Make sure no run is active and the statement has stopped. If it still needs a resolution, record what happened",
+            commands: self.resolve_commands(statement, revision),
         }
     }
 
-    /// The command that resolves a statement, up to the flag that gives the resolution.
-    fn resolve_command(&self, version: u64, section: &str, position: u32) -> String {
-        format!(
-            "{} resolve --migration {version} --section {section} --statement {position}{}{}",
+    /// An answer with an error code does not prove that the work of the statement ended, so this
+    /// does not say that the statement has stopped.
+    fn hint_at_failure(&self, statement: (u64, &str, u32), revision: &str) -> Hint {
+        Hint {
+            advice: "if the statement could have changed something before it failed, or left work running, check the target first. Then record whether it ran",
+            commands: self.resolve_commands(statement, revision),
+        }
+    }
+
+    fn resolve_commands(
+        &self,
+        (version, section, position): (u64, &str, u32),
+        revision: &str,
+    ) -> Vec<String> {
+        let command = format!(
+            "{} resolve --migration {version} --section {section} --statement {position} --at {revision}{}{}",
             self.program, self.source, self.server
-        )
+        );
+        vec![format!("{command} --not-run"), format!("{command} --ran")]
+    }
+
+    /// A lock from an older runner has no ID to confirm.
+    pub(super) fn hint_for_lock(&self, holder: &LockHolder) -> Option<Hint> {
+        if holder.id.is_empty() {
+            return None;
+        }
+        let since = quoted(&holder.since);
+        Some(Hint {
+            advice: "check status and make sure the run and its queries have stopped. Only clear the lock if it still matches",
+            commands: vec![format!(
+                "{} unlock --lock-id {} --since {since}{}{}",
+                self.program,
+                quoted(&holder.id),
+                self.source,
+                self.server
+            )],
+        })
     }
 
     /// The hint for a source folder that cannot be listed.
@@ -172,15 +200,15 @@ impl Hint {
     }
 }
 
-/// The options for the server of a command, and whether the command is `down`.
-fn server_and_down(command: &SharedCommand) -> (Option<&ServerOptions>, bool) {
+fn server_for(command: &SharedCommand) -> Option<&ServerOptions> {
     match command {
-        SharedCommand::Check => (None, false),
-        SharedCommand::Status(arguments) => (Some(&arguments.server), false),
-        SharedCommand::Up(arguments) => (Some(&arguments.server), false),
-        SharedCommand::Down(arguments) => (Some(&arguments.server), true),
-        SharedCommand::Resolve(arguments) => (Some(&arguments.server), false),
-        SharedCommand::Unlock(arguments) => (Some(&arguments.server), false),
+        SharedCommand::Check => None,
+        SharedCommand::Status(arguments) => Some(&arguments.server),
+        SharedCommand::History(arguments) => Some(&arguments.server),
+        SharedCommand::Up(arguments) => Some(&arguments.server),
+        SharedCommand::Down(arguments) => Some(&arguments.server),
+        SharedCommand::Resolve(arguments) => Some(&arguments.server),
+        SharedCommand::Unlock(arguments) => Some(&arguments.server),
     }
 }
 
@@ -223,7 +251,9 @@ mod tests {
     use housemartin_core::{PlanError, Section};
 
     use super::Typed;
-    use crate::{FolderError, LockHolder, RequestError, RunError, StatementWithNoOutcome};
+    use crate::{
+        FolderError, LedgerRevision, LockHolder, RequestError, RunError, StatementWithNoOutcome,
+    };
 
     // This test is inline because a test of the command line cannot cause each of these errors and
     // know its whole message before the run. It holds every error that has a hint, because the
@@ -234,7 +264,6 @@ mod tests {
             program: "housemartin".into(),
             source: String::new(),
             server: String::new(),
-            is_down: true,
         };
         let name = || String::from("third");
         let query_id = || String::from("a-query");
@@ -244,22 +273,33 @@ mod tests {
             error_code: 0,
             message: "no answer came".into(),
         };
-        let holder = |since: &str| {
+        let holder = || {
             Box::new(LockHolder {
-                since: since.into(),
+                id: "id".into(),
+                since: "2026-01-02 03:04:05.006".into(),
                 ..LockHolder::default()
             })
         };
-        let since = "2026-01-02 03:04:05.006";
 
-        let failed = RunError::StatementFailed {
+        let failed_with = |answer, revision: Option<&LedgerRevision>| RunError::StatementFailed {
             version: 3,
             name: name(),
             section,
             position: 2,
             query_id: query_id(),
-            answer: answer(),
+            answer,
+            revision: revision.cloned().map(Box::new),
         };
+        let failed = failed_with(answer(), None);
+        let revision: LedgerRevision = "12345678-1234-1234-1234-123456789abc:7"
+            .parse()
+            .expect("the revision of the test is well formed");
+        // The hint reads the error code and never the message.
+        let refused = || RequestError {
+            error_code: 60,
+            message: "an error of this test".into(),
+        };
+        let answered = failed_with(refused(), Some(&revision));
         let not_written = RunError::OutcomeNotWritten {
             version: 3,
             name: name(),
@@ -283,28 +323,28 @@ mod tests {
             answer_without_data: None,
         };
         let locked = RunError::Locked {
+            guarded: false,
             database: database(),
-            holder: holder(since),
+            holder: holder(),
         };
         let not_released = RunError::LockNotReleased {
             database: database(),
-            holder: holder(since),
+            holder: holder(),
             error: answer(),
         };
-        // A lock whose comment is not the JSON object has no time.
         let differs = RunError::LockDiffers {
             database: database(),
-            holder: holder(""),
+            holder: holder(),
         };
         // The lock of this error is already cleared, so there is nothing to clear.
         let not_recorded = RunError::UnlockNotRecorded {
             database: database(),
-            holder: holder(since),
+            holder: holder(),
             error: Box::new(RunError::ServerNotAnswering { error: answer() }),
         };
         let lost = |statement| RunError::LockLost {
             database: database(),
-            holder: holder(since),
+            holder: holder(),
             found: None,
             statement,
         };
@@ -321,29 +361,53 @@ mod tests {
             error: std::io::ErrorKind::NotFound.into(),
         };
 
-        let resolve = "hint: check on the target whether the statement ran, then record it with one of these commands:
-  housemartin resolve --migration 3 --section down --statement 2 --ran
-  housemartin resolve --migration 3 --section down --statement 2 --not-run";
-        let stored_down = "hint: a statement of a stored down cannot be corrected, so revert it by hand on the target, then record that it ran:
-  housemartin resolve --migration 3 --section down --statement 2 --ran";
-        let unlock = "hint: make sure first that no run is alive, then clear the lock:
-  housemartin unlock --since '2026-01-02 03:04:05.006'";
-        let unlock_with_no_time = "hint: make sure first that no run is alive, then clear the lock:
-  housemartin unlock --since ''";
+        let review = "hint: check status and inspect the target. Make sure no run is active and the statement has stopped. Review the current attempt before resolving:
+  housemartin status";
+        let at_failure = "hint: if the statement could have changed something before it failed, or left work running, check the target first. Then record whether it ran:
+  housemartin resolve --migration 3 --section down --statement 2 --at 12345678-1234-1234-1234-123456789abc:7 --not-run
+  housemartin resolve --migration 3 --section down --statement 2 --at 12345678-1234-1234-1234-123456789abc:7 --ran";
+        let unlock = "hint: check status and make sure the run and its queries have stopped. Only clear the lock if it still matches:
+  housemartin unlock --lock-id id --since '2026-01-02 03:04:05.006'";
+        let inspect = "hint: check the lock guard and follow the lock recovery steps in the README before proceeding:
+  housemartin status";
         let new = "hint: to make the folder and its first migration, run this command with a name of your own in place of `<name>`; to read another folder, give `--source <folder>`:
   housemartin new \"<name>\"";
 
         let cases = [
-            (failed.into(), Some(resolve)),
-            (not_written.into(), Some(resolve)),
-            (waiting.into(), Some(resolve)),
-            (not_parsed.into(), Some(stored_down)),
+            (failed.into(), Some(review)),
+            (answered.clone().into(), Some(at_failure)),
+            (
+                RunError::DownInterrupted {
+                    version_to_keep: 0,
+                    reverted: Vec::new(),
+                    planned: 1,
+                    error: Box::new(answered),
+                }
+                .into(),
+                Some(at_failure),
+            ),
+            (failed_with(answer(), Some(&revision)).into(), Some(review)),
+            (failed_with(refused(), None).into(), Some(review)),
+            (RunError::LedgerChanged.into(), Some(review)),
+            (not_written.into(), Some(review)),
+            (waiting.into(), Some(review)),
+            (not_parsed.into(), None),
             (locked.into(), Some(unlock)),
-            (not_released.into(), Some(unlock)),
-            (differs.into(), Some(unlock_with_no_time)),
+            (not_released.clone().into(), Some(inspect)),
+            (
+                RunError::DownInterrupted {
+                    version_to_keep: 0,
+                    reverted: vec![2, 1],
+                    planned: 2,
+                    error: Box::new(not_released),
+                }
+                .into(),
+                Some(inspect),
+            ),
+            (differs.into(), None),
             (not_recorded.into(), None),
             (folder.into(), Some(new)),
-            (lost_with_statement.into(), Some(resolve)),
+            (lost_with_statement.into(), Some(review)),
             (lost(None).into(), None),
         ];
         for (error, expected) in cases {

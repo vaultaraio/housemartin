@@ -253,7 +253,17 @@ async fn a_dry_run_of_a_down_ends_with_the_stored_statement_that_the_server_cann
         .await
         .expect_err("the server cannot parse the stored down");
 
-    assert_eq!(dry, down);
+    let RunError::DownInterrupted {
+        version_to_keep: 0,
+        reverted,
+        planned: 1,
+        error,
+    } = down
+    else {
+        panic!("expected an interrupted down, got {down}");
+    };
+    assert!(reverted.is_empty());
+    assert_eq!(dry, *error);
 }
 
 #[tokio::test]
@@ -309,6 +319,15 @@ async fn a_dry_run_is_an_error_for_a_user_who_may_not_read_the_ledger_and_needs_
         panic!("expected a failed request, got {error:?}");
     };
     assert_eq!((*purpose, request.error_code), ("read the ledger", 497));
+    let up = runner
+        .up(UpCommand::All)
+        .await
+        .expect_err("the ledger is hidden");
+    let RunError::RequestFailed { purpose, error } = up else {
+        panic!("expected a failed request, got {up:?}");
+    };
+    assert_eq!((purpose, error.error_code), ("read the ledger", 497));
+    assert!(!target.has_lock().await);
 
     target
         .execute(&format!(

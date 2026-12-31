@@ -3,27 +3,8 @@
 
 use housemartin_core::{DownCommand, Plan, UpCommand};
 
-use super::error::{RunError, request_failed};
+use super::error::RunError;
 use super::{Command, Runner, Target, ledger, parse_check};
-
-#[derive(Debug, PartialEq, Eq, clickhouse::Row, serde::Deserialize)]
-struct DownTarget {
-    current_database: String,
-    ledger_uuid: String,
-}
-
-async fn identify(target: Target<'_>) -> Result<Option<DownTarget>, RunError> {
-    target
-        .client
-        .query(
-            "SELECT currentDatabase() AS current_database, toString(uuid) AS ledger_uuid \
-             FROM system.tables WHERE database = ? AND name = 'ledger' AND notEmpty(uuid) LIMIT 1",
-        )
-        .bind(target.database)
-        .fetch_optional()
-        .await
-        .map_err(request_failed("identify the ledger for the down"))
-}
 
 /// A caller can review this down without holding the lock, so another run may go ahead.
 #[derive(Debug)]
@@ -32,7 +13,7 @@ pub struct PreparedDown<'a> {
     command: DownCommand,
     plan: Plan,
     last: u64,
-    target: Option<DownTarget>,
+    target: Option<ledger::LedgerIdentity>,
 }
 
 impl PreparedDown<'_> {
@@ -42,14 +23,21 @@ impl PreparedDown<'_> {
         &self.plan
     }
 
+    pub(super) async fn check_target(&self, target: &Target<'_>) -> Result<(), RunError> {
+        if ledger::identify(target).await? != self.target {
+            return Err(RunError::DownChanged);
+        }
+        Ok(())
+    }
+
     pub(super) async fn check(
         &self,
         writer: &ledger::LedgerWriter<'_>,
         plan: Option<&Plan>,
     ) -> Result<(), RunError> {
-        let target = identify(writer.target).await?;
-        let current = (writer.last_sequence_number(), plan, &target);
-        if current != (self.last, Some(&self.plan), &self.target) {
+        self.check_target(writer.target).await?;
+        let current = (writer.last_sequence_number(), plan);
+        if current != (self.last, Some(&self.plan)) {
             return Err(RunError::DownChanged);
         }
         Ok(())
@@ -60,8 +48,9 @@ impl PreparedDown<'_> {
     ///
     /// # Errors
     ///
-    /// The runner returns [`RunError::DownChanged`] if the database, ledger, last sequence number
-    /// or plan differs under the lock, including when the plan is now refused.
+    /// The runner checks the database and ledger before taking the lock. Under the lock it
+    /// checks both again, along with the last sequence number and the plan. Any change,
+    /// including a plan now refused, gives [`RunError::DownChanged`].
     /// The other errors and the consequences of dropping the future are those of [`Runner::down`].
     pub async fn execute(self) -> Result<Plan, RunError> {
         if self.plan.migrations().is_empty() {
@@ -84,10 +73,10 @@ impl Runner {
     /// A nonempty plan requires a visible, nonzero ledger UUID or preparation ends with
     /// [`RunError::LedgerNotIdentified`].
     pub async fn prepare_down(&self, command: DownCommand) -> Result<PreparedDown<'_>, RunError> {
-        self.server_answers().await?;
+        let selected = self.target().await?;
         // A ledger replaced during the parse check must not give its identity to the old plan.
-        let target = identify(self.target()).await?;
-        let (plan, last) = self.preview(Command::Down(command)).await?;
+        let target = ledger::identify(&selected).await?;
+        let (plan, last) = self.preview(&selected, Command::Down(command)).await?;
         if target.is_none() && !plan.migrations().is_empty() {
             return Err(RunError::LedgerNotIdentified {
                 database: self.ledger_database.clone(),
@@ -112,23 +101,22 @@ impl Runner {
     /// and sends no statement of a migration. A target with no ledger reads as an empty ledger, as
     /// [`Runner::status`] reads it.
     ///
-    /// **It does not look at the lock.** A lock that is held does not refuse it, so the `up` itself
-    /// can still be refused with `locked`. [`Runner::status`] shows who holds the lock.
+    /// **A dry run checks neither the lock nor the guard.** The `up` can still fail with
+    /// `locked` or `lock-guarded`. [`Runner::status`] shows the holder and whether the guard is held.
     ///
     /// **It is a look, and it can be out of date.** The `up` reads the ledger again under the lock,
     /// and makes the plan and the parse check again. While another run is alive, the ledger can
     /// hold a statement that is started and has no outcome yet, and the dry run then ends with
-    /// `statement-waiting-for-a-person` although that statement is running. So before a
-    /// [`Runner::resolve`], look with [`Runner::status`] for a holder of the lock, make sure that
-    /// no run is alive, and check the target.
+    /// `statement-waiting-for-a-person` although that statement is running. Before calling
+    /// [`Runner::resolve`], check the lock with [`Runner::status`], make sure the run and
+    /// query have stopped, and inspect the target.
     ///
     /// **A plan does not promise that the `up` succeeds**, for two reasons:
     ///
     /// - The server parses a statement and does not run it, so a statement that it can parse can
     ///   still fail when it runs, for example when it names a table that does not exist.
-    /// - A dry run does not check that the database user has the rights that the `up` needs: the
-    ///   rights on the ledger's database for the ledger and the lock, and the rights that each
-    ///   statement needs. So the `up` can still end with `request-failed` or with
+    /// - A dry run does not check all the rights an `up` needs on the ledger, lock and guard
+    ///   or the rights each statement needs. Missing rights can cause `request-failed` or
     ///   `statement-failed`.
     ///
     /// # What it needs
@@ -157,11 +145,15 @@ impl Runner {
     ///
     /// # Errors
     ///
-    /// What would end the `up` before its first statement: [`RunError::ServerNotAnswering`] when
-    /// the server does not answer, [`RunError::RequestFailed`] when the read of the ledger fails,
-    /// [`RunError::Ledger`] for a ledger that the core refuses, [`RunError::Plan`] when the `up` is
-    /// refused and [`RunError::StatementNotParsed`] when a statement does not pass the parse check.
-    /// It is never [`RunError::Locked`]. [`RunError::kind`] names the error.
+    /// [`RunError::ServerNotAnswering`] means the first request failed. A failed read or a
+    /// parse failure without a server error code gives [`RunError::RequestFailed`].
+    /// If the server refuses the final parse request with an error code, the runner returns
+    /// [`RunError::StatementNotParsed`].
+    ///
+    /// The core can refuse the ledger ([`RunError::Ledger`]) or the plan ([`RunError::Plan`]).
+    /// [`RunError::DatabaseDiffers`] or [`RunError::LedgerNotBound`] means the runner could not
+    /// verify the ledger for this database. It is never [`RunError::Locked`].
+    /// [`RunError::kind`] names the error.
     pub async fn dry_run_up(&self, command: UpCommand) -> Result<Plan, RunError> {
         self.dry_run(Command::Up(command)).await
     }
@@ -176,25 +168,26 @@ impl Runner {
     ///
     /// # Errors
     ///
-    /// What would end the `down` before its first statement: [`RunError::ServerNotAnswering`] when
-    /// the server does not answer, [`RunError::RequestFailed`] when the read of the ledger fails,
-    /// [`RunError::Ledger`] for a ledger that the core refuses, [`RunError::Plan`] when the `down`
-    /// is refused and [`RunError::StatementNotParsed`] when a statement does not pass the parse
-    /// check. It is never [`RunError::Locked`]. [`RunError::kind`] names the error.
+    /// The same errors can occur as for [`Runner::dry_run_up`]. A dry run returns each
+    /// error directly because it never starts a down under the lock.
     pub async fn dry_run_down(&self, command: DownCommand) -> Result<Plan, RunError> {
         self.dry_run(Command::Down(command)).await
     }
 
     async fn dry_run(&self, command: Command) -> Result<Plan, RunError> {
-        self.server_answers().await?;
-        let (plan, _) = self.preview(command).await?;
+        let target = self.target().await?;
+        let (plan, _) = self.preview(&target, command).await?;
         Ok(plan)
     }
 
-    async fn preview(&self, command: Command) -> Result<(Plan, u64), RunError> {
-        let (ledger, last) = ledger::read_state(self.target()).await?;
+    async fn preview(
+        &self,
+        target: &Target<'_>,
+        command: Command,
+    ) -> Result<(Plan, u64), RunError> {
+        let (ledger, last) = ledger::read_state(target).await?;
         let plan = command.plan(&self.source, &ledger)?;
-        parse_check::check(&self.client, &plan, command.section()).await?;
+        parse_check::check(&target.client, &plan, command.section()).await?;
         Ok((plan, last))
     }
 }

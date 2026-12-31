@@ -9,8 +9,9 @@ pub struct RequestError {
     /// The server's error code, read from the start of its text. It is 0 when the text does not
     /// start with `Code: N.`, which is also the case when no answer came.
     pub error_code: u32,
-    /// The server's error text. When no answer came it is the client's error, followed by each of
-    /// its causes, joined with `": "`.
+    /// This includes the server's text or the client's error and its causes, joined with `": "`.
+    /// A parse failure without an error code also names the statement and includes any earlier
+    /// refusal of the whole text.
     pub message: String,
 }
 
@@ -52,8 +53,8 @@ const UNKNOWN_TABLE: u32 = 60;
 
 /// The server's error code for a database that does not exist. Checked on ClickHouse 27.1.1.785 on
 /// 23 December 2026. The server also gives this code, even to `SELECT 1`, when the database that
-/// the client itself names does not exist. A status or a dry run then ends at its first step,
-/// before a read could take that answer for a missing ledger's database.
+/// the client itself names does not exist. A status, a history or a dry run then ends at its
+/// first step, before a read could take that answer for a missing ledger's database.
 const UNKNOWN_DATABASE: u32 = 81;
 
 impl RequestError {

@@ -1,15 +1,31 @@
 //! The hint after an error: the commands that it gives, how they are written and that they work.
-//! This file holds the hints that the tests of more than one file expect.
+//! This file holds what the tests of more than one file share: the hints that they expect, a source
+//! whose second statement fails, and a person at a terminal who must not be asked.
 
+mod failed_statement;
 mod folder;
 mod lock;
 mod statement;
 
 use std::ffi::OsString;
 
-use housemartin::__private::CommandLine;
+use housemartin::__private::{CommandLine, Terminal};
 
-use super::{Ran, TestFolder, run_words, server_url};
+use super::{Ran, TestFolder, person, run_words, server_url};
+use crate::run::into_a_missing_table;
+use crate::target::Target;
+
+/// One migration whose second statement passes the parse check and fails when it runs.
+fn second_statement_fails(target: &Target) -> [(&'static str, String); 1] {
+    let fails = into_a_missing_table(target);
+    let sql = format!("SELECT 1;\n{fails};\n-- housemartin:irreversible\n");
+    [("0001_first.sql", sql)]
+}
+
+/// A person at a terminal who must not be asked.
+fn person_who_is_not_asked() -> Terminal {
+    person(|asked| panic!("the test expects no question: {asked}"))
+}
 
 /// A value as a hint writes it. A test folder can lie below a path that holds a space, so a test
 /// does not assume that its path stays as it is.
@@ -23,28 +39,54 @@ pub(super) fn as_written(value: &str) -> String {
     }
 }
 
+pub(super) fn status_hint(program: &str, options: &str) -> String {
+    format!(
+        "hint: check status and inspect the target. Make sure no run is active and the statement has stopped. Review the current attempt before resolving:\n  {program} status{options}\n"
+    )
+}
+
 /// The hint that gives the two commands which resolve a statement. `options` is what a command
 /// repeats of what was typed, each option after a space.
 pub(super) fn resolve_hint(
     program: &str,
-    (version, section, position): (u64, &str, u32),
+    statement: (u64, &str, u32, &str),
+    options: &str,
+) -> String {
+    format!(
+        "hint: check status and inspect the target. Make sure no run is active and the statement has stopped. If it still needs a resolution, record what happened:\n{}",
+        resolve_commands(program, statement, options)
+    )
+}
+
+/// The hint under a failed statement that the server answered, with the same two commands.
+pub(super) fn failed_statement_hint(
+    program: &str,
+    statement: (u64, &str, u32, &str),
+    options: &str,
+) -> String {
+    format!(
+        "hint: if the statement could have changed something before it failed, or left work running, check the target first. Then record whether it ran:\n{}",
+        resolve_commands(program, statement, options)
+    )
+}
+
+fn resolve_commands(
+    program: &str,
+    (version, section, position, revision): (u64, &str, u32, &str),
     options: &str,
 ) -> String {
     let command = format!(
-        "  {program} resolve --migration {version} --section {section} --statement {position}{options}"
+        "  {program} resolve --migration {version} --section {section} --statement {position} --at {revision}{options}"
     );
-    format!(
-        "hint: check on the target whether the statement ran, then record it with one of these commands:\n\
-         {command} --ran\n\
-         {command} --not-run\n"
-    )
+    format!("{command} --not-run\n{command} --ran\n")
 }
 
 /// The hint that gives the command which clears the lock that was taken at `since`.
 pub(super) fn unlock_hint(program: &str, since: &str, options: &str) -> String {
     format!(
-        "hint: make sure first that no run is alive, then clear the lock:\n\
-         \x20 {program} unlock --since {}{options}\n",
+        "hint: check status and make sure the run and its queries have stopped. Only clear the lock if it still matches:\n\
+         \x20 {program} unlock --lock-id {} --since {}{options}\n",
+        crate::target::holder_by_hand().id,
         as_written(since)
     )
 }

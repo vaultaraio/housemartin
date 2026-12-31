@@ -9,14 +9,14 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use clickhouse::Client;
-use housemartin::{LedgerRow, LedgerState, LockHolder, Source, UpCommand};
+use housemartin::{LedgerRevision, LedgerRow, LedgerState, LockHolder, Runner, Source, UpCommand};
 use tokio::task::JoinHandle;
 
 use super::server::{address, client};
 use super::stored_row::{StoredRow, Written};
 
 /// The comment of a lock that a test takes by hand, as another run would have written it.
-pub(super) const LOCK_BY_HAND: &str = r#"{"user":"someone","since":"2026-01-02 03:04:05.006","build":"another 1.0","label":"by hand"}"#;
+pub(super) const LOCK_BY_HAND: &str = r#"{"user":"someone","since":"2026-01-02 03:04:05.006","build":"another 1.0","label":"by hand","id":"384ca1404d5246e9a18782f086a65b34"}"#;
 
 /// Who [`LOCK_BY_HAND`] says holds the lock.
 pub(super) fn holder_by_hand() -> LockHolder {
@@ -25,6 +25,7 @@ pub(super) fn holder_by_hand() -> LockHolder {
         since: "2026-01-02 03:04:05.006".into(),
         build: "another 1.0".into(),
         label: "by hand".into(),
+        id: "384ca1404d5246e9a18782f086a65b34".into(),
     }
 }
 
@@ -55,6 +56,15 @@ pub(super) struct Target {
     address: String,
 }
 
+pub(super) async fn revision_of(runner: &Runner) -> LedgerRevision {
+    runner
+        .status()
+        .await
+        .unwrap_or_else(|error| panic!("the test cannot read status: {error}"))
+        .revision()
+        .unwrap_or_else(|| panic!("the test ledger has no revision"))
+}
+
 impl Target {
     /// Makes the names and creates the data database. The run under test creates the other one.
     pub(super) async fn new() -> Self {
@@ -69,6 +79,15 @@ impl Target {
             .execute(&format!("CREATE DATABASE {}", target.data))
             .await;
         target
+    }
+
+    /// Allow the server to cache ledger reads while still answering requests for metadata.
+    pub(super) fn client_with_query_cache(&self) -> Client {
+        self.client
+            .clone()
+            .with_setting("use_query_cache", "1")
+            .with_setting("query_cache_system_table_handling", "ignore")
+            .with_setting("query_cache_nondeterministic_function_handling", "ignore")
     }
 
     /// A source whose settings name this target's ledger database, with these migration files.
@@ -100,6 +119,21 @@ impl Target {
             .fetch_one()
             .await
             .unwrap_or_else(|error| panic!("the test cannot read {sql}: {error}"))
+    }
+
+    /// An Ordinary database gives the test a readable ledger without a table UUID.
+    pub(super) async fn create_ordinary_ledger_database(&self) {
+        self.client
+            .query("CREATE DATABASE ? ENGINE = Ordinary")
+            .bind(clickhouse::sql::Identifier(&self.ledger))
+            .with_setting("allow_deprecated_database_ordinary", "1")
+            .execute()
+            .await
+            .unwrap_or_else(|error| panic!("the test cannot create an Ordinary database: {error}"));
+    }
+
+    pub(super) async fn revision(&self) -> LedgerRevision {
+        revision_of(&housemartin::runner!(self.client.clone(), self.source(&[]))).await
     }
 
     /// The rows of the ledger in the order of their sequence numbers.

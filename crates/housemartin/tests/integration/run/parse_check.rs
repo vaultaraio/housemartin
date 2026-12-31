@@ -1,12 +1,14 @@
 //! The parse check against a real server: nothing is sent when the server cannot parse a statement,
 //! a resolve gets past one in a stored down, and a long `INSERT` is checked without its data.
 
+use std::io;
+use std::net::{TcpListener, TcpStream};
 use std::num::NonZeroU64;
 
 use housemartin::{DownCommand, Resolution, RunError, Section, StatementToResolve, UpCommand};
 
 use crate::stored_row::row;
-use crate::target::Target;
+use crate::target::{Target, revision_of};
 
 /// Runs an up that must stop at the parse check, and checks that it left nothing behind.
 async fn refused_up(target: &Target, files: &[(&str, String)]) -> RunError {
@@ -55,8 +57,9 @@ async fn a_syntax_error_anywhere_in_the_plan_sends_nothing() {
     assert_eq!(answer.error_code, 62);
     let message = error.to_string();
     assert!(
-        message.contains("nothing was sent")
-            && message.contains("correct the statement")
+        message.contains("no migration statement was sent")
+            && message.contains("Check the SQL")
+            && message.contains("max_query_size")
             && message.ends_with(&answer.message),
         "{message}"
     );
@@ -92,9 +95,9 @@ async fn a_down_that_the_server_cannot_parse_is_never_stored() {
     );
     let message = error.to_string();
     assert!(
-        message.contains("correct the statement in its file and run the command again")
-            && message
-                .contains("resolve as ran, which takes version 1, section down and position 1;"),
+        message.contains("Check the SQL")
+            && !message.contains("resolve")
+            && !message.contains("by hand"),
         "{message}"
     );
 }
@@ -123,17 +126,21 @@ async fn a_stored_down_statement_that_the_server_cannot_parse_can_be_resolved_as
 
     assert_eq!(error.kind(), "statement-not-parsed");
     let message = error.to_string();
-    let way_out = "resolve as ran, which takes version 1, section down and position 2;";
     assert!(
-        message.contains(way_out),
-        "{message:?} does not say {way_out:?}"
+        message.contains("statement 2 of the down of migration 1")
+            && !message.contains("resolve")
+            && !message.contains("by hand"),
+        "{message}"
     );
+    let RunError::DownInterrupted { error, .. } = error else {
+        panic!("expected an interrupted down, got {error}");
+    };
     let RunError::StatementNotParsed {
         version,
         section,
         position,
         ..
-    } = error
+    } = *error
     else {
         panic!("expected a statement that was not parsed, got {error:?}");
     };
@@ -148,6 +155,7 @@ async fn a_stored_down_statement_that_the_server_cannot_parse_can_be_resolved_as
                 position,
             },
             Resolution::Ran,
+            revision_of(&runner).await,
         )
         .await
         .expect("the statement can be resolved");
@@ -224,4 +232,87 @@ async fn an_insert_refused_with_and_without_its_data_shows_both_answers() {
         message.contains(&answer.message) && message.ends_with(&second.message),
         "{message}"
     );
+}
+
+fn relay(listener: TcpListener, lose: usize, keep_headers: bool) -> io::Result<Vec<String>> {
+    let mut checks = Vec::new();
+    crate::relay::serve(listener, |body, reply| {
+        if let Some(reply) = reply
+            && body.starts_with(b"EXPLAIN AST ")
+        {
+            checks.push(String::from_utf8(body.to_vec()).map_err(io::Error::other)?);
+            if checks.len() == lose {
+                let end = if keep_headers {
+                    reply
+                        .windows(4)
+                        .position(|part| part == b"\r\n\r\n")
+                        .ok_or_else(|| io::Error::other("missing response headers"))?
+                        + 4
+                } else {
+                    0
+                };
+                reply.truncate(end);
+            }
+        }
+        Ok(())
+    })?;
+    Ok(checks)
+}
+
+#[tokio::test]
+#[ignore = "needs a ClickHouse server"]
+async fn a_lost_parse_response_ends_the_check() {
+    let target = Target::new().await;
+    let without_data = format!("INSERT INTO {}.t VALUES", target.data);
+    let insert = format!("{without_data} ('{}')", "x".repeat(4096));
+    let source = target.source(&[(
+        "0001_seed.sql",
+        format!("{insert};\n-- housemartin:irreversible\n"),
+    )]);
+    for (lose, keep_headers) in [(1, false), (1, true), (2, false)] {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("the relay needs a free port");
+        let address = listener.local_addr().expect("the relay has an address");
+        let task = std::thread::spawn(move || relay(listener, lose, keep_headers));
+        let client = target
+            .client
+            .clone()
+            .with_url(format!("http://{address}"))
+            .with_header("Connection", "close")
+            .with_setting("max_query_size", "1024");
+        let result = housemartin::runner!(client, source.clone())
+            .dry_run_up(UpCommand::All)
+            .await;
+        drop(TcpStream::connect(address).expect("an empty connection ends the relay"));
+        let checks = task
+            .join()
+            .expect("the relay ran")
+            .expect("requests reached the server");
+        assert_eq!(checks.len(), lose);
+        assert_eq!(checks[0], format!("EXPLAIN AST {insert}"));
+        if lose == 2 {
+            assert_eq!(checks[1], format!("EXPLAIN AST {without_data}"));
+        }
+        let error = result.expect_err("a missing answer must stop the check");
+        assert_eq!(error.kind(), "request-failed");
+        let RunError::RequestFailed { error: request, .. } = &error else {
+            panic!("expected a failed parse request, got {error}");
+        };
+        assert_eq!(request.error_code, 0);
+        let message = error.to_string();
+        assert!(
+            message.contains("statement 1 of the up of migration 1"),
+            "{message}"
+        );
+        assert_eq!(message.contains("Max query size exceeded"), lose == 2);
+        assert!(
+            message.contains(if keep_headers {
+                "Code: 62"
+            } else {
+                "network error"
+            }),
+            "{message}"
+        );
+        assert!(!message.contains("resolve") && !message.contains("by hand"));
+        assert!(!target.has_database(&target.ledger).await);
+    }
 }

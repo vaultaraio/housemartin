@@ -14,6 +14,8 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 **Settings** — what a source declares about itself in its settings file, `housemartin.toml`: the format version, the numbering, the one-statement rule and the name of the ledger's database. _Avoid_: config.
 **Numbering** — how a source numbers its versions: counter (1 to n with no gap, the default) or timestamp (gaps allowed).
 **Target** — the ClickHouse server or cluster that the migrations are applied to. _Avoid_: instance, environment.
+**Current database** — the database whose name the server returns from `currentDatabase()` at the start of a command. A table name without a database refers to a table there.
+**Database binding** — the name of the current database recorded on the ledger table when it is created. Every command that uses this ledger must have the same current database.
 **Address** (of a server) — the URL of the HTTP interface of a server, such as `http://localhost:8123`, as the command line takes it. It holds no user name and no password, and its query holds nothing but a database (`?database=<name>`).
 **Parameter** (of an address) — one part of the query of an address, between two `&`, with a name and, after its first `=`, a value. The command line accepts only the parameter `database`. Not a request setting, which it would be if it were sent, and not a query parameter of a statement, such as `{t:Identifier}`.
 **Checksum** — the SHA-256 of a migration's text, written as 64 lowercase hexadecimal characters. The ledger records it when the migration is applied. _Avoid_: fingerprint, digest.
@@ -45,6 +47,7 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 ## What the tool records
 
 **Ledger** — the table in the target where the tool records everything it did to the target: every attempt to apply or revert a migration, and each act on the target as a whole, such as clearing a lock. _Avoid_: bookkeeping table, history table, schema_migrations.
+**Ledger revision** — the ledger table's nonzero UUID and the last sequence number checked together in a status or a history, or given by a run with the outcome row of its failed statement.
 **Row** (of the ledger) — one event. A row is never changed and never deleted.
 **Kind** — what a row records: `started`, `finished`, `refused`, `unknown` or `resolved` for a statement, `applied`, `reverted` or `adopted` for a migration, and `unlocked` for the target.
 **Closing row** — the `applied` or `reverted` row that the runner writes after the last statement of a migration of a plan.
@@ -92,19 +95,22 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 **Core** — the part that holds the rules: reading the source, ordering, checksums, reading a ledger, planning, listing every migration and which statement a resolve may name. It does no input or output.
 **Splitter** — the part of the core that cuts the text of a migration into its up and its down, and each into statements. It refuses a text it cannot cut with certainty, and a text that holds a session statement.
 **Lexer** — the part of the splitter that reads the text one token at a time. A server has a lexer of its own, which the captures compare with it.
-**Runner** — the part that carries out a plan against a target, records a resolve, clears a stale lock, takes a status and makes a dry run. _Avoid_: executor, driver.
+**Runner** — the part that carries out a plan against a target, records a resolve, clears a stale lock, takes a status or a history and makes a dry run. _Avoid_: executor, driver.
 **Run** — one use of `up`, `down`, `resolve` or `unlock` on a target, from the check that the server answers to the release of the lock.
 **Parse check** — the step of a run, and of a dry run, in which the server parses every statement of the plan and runs none of them.
 **Dry run** — a look at what an `up` or a `down` would do on a target, which changes nothing: the plan that the command would carry out, after the parse check of every statement of it, or the error that would end the command before its first statement. Not a run: it takes no lock and does not look at the lock, so the command itself can still be refused with `locked`.
-**Confirmation** — a person's word that a command may go on and change a target: the answer `yes` to the question that the command asks on the terminal, or the option that goes on with no question: `--yes` for `down`, `--since` for `unlock`. _Avoid_: prompt.
+**Confirmation** — a person's word that a command may go on and change a target. A person can answer `yes` on the terminal or use `--yes` for `down` and `--lock-id` for `unlock`. _Avoid_: prompt.
 **Hint** — what the command line writes after some errors, and in the text of a `status` under a lock that is held and under a statement that waits for a person: what to check, and each command to type. It is for people and is not part of the format. _Avoid_: tip, suggestion.
 **Lock** — what stops two runners that share a ledger from applying migrations to one target at the same time: the table `lock` in the ledger's database, whose existence is the lock.
-**Holder** (of the lock) — the run that holds the lock, as the comment of the lock's table names it: its database user, since when, its build and its label.
+**Lock ID** — an opaque value that identifies one acquisition of the lock, even when two runs start in the same millisecond.
+**Holder** (of the lock) — the run that holds the lock, as the comment of the lock's table names it by its database user, since when, its build, its label and its lock ID.
+**Guard** — the table `lock_guard` in the ledger's database. Only the run that created it may replace or release the lock while the guard exists.
 **Stale** (of a lock) — said of a lock whose run is no longer alive. Nothing on the target shows it: a person finds it out.
 **Unlock** — clearing a stale lock by a person's word. Also the command that does it: it takes the lock over, writes one row `unlocked` and releases the lock.
-**Status** — a look at a target that changes nothing: the name of the ledger's database in use, the holder of the lock if there is one, the state of the ledger, the plan of an up of every pending migration, or the error that refuses that plan, and the listing. Also the command that takes it. Not a run: it takes no lock.
+**Status** — a look at a target that changes nothing: the name of the ledger's database in use, its revision when available, the holder of the lock if there is one, whether the guard is held, the state of the ledger, the plan of an up of every pending migration, or the error that refuses that plan, and the listing. Also the command that takes it. Not a run: it takes no lock.
+**History** — a look at a target that changes nothing: every row of the ledger in sequence order, each with every column. Each `started` row also has its query id, and a mark when no outcome is directly after it. A history also holds the current database, the name of the ledger's database in use, its revision when available, the holder of the lock if there is one and whether the guard is held. Also the command that takes it. Not a run: it takes no lock.
 **Takeover** — the step of an unlock that replaces the lock that was named with the lock of the unlock's own run, in one statement.
-**Lost** (of a lock) — said of the lock of a run that is still alive, when the table `lock` is gone or its comment no longer holds the four values that the run wrote.
+**Lost** (of a lock) — said of the lock of a run that is still alive, when the table `lock` is gone or its comment no longer holds the values that the run wrote.
 **Text without its data** (of a statement) — the statement up to and including its first word `VALUES` that follows a word `INSERT`. The parse check sends it when a server refuses the whole statement.
 **Query id** — the name under which a server runs a request, which the runner sets on each statement of a migration.
 **Answer** — what a server gives back to a request: a success, or an error with its text.

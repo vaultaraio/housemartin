@@ -27,6 +27,7 @@ fn pending_text(url: &str, ledger: &str) -> String {
     format!(
         "server: {url}\n\
          ledger database: {ledger}\n\
+         ledger revision: unavailable\n\
          lock: none\n\
          migrations:\n\
          \x20 1  first  pending\n\

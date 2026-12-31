@@ -4,14 +4,16 @@
 use housemartin_core::{LedgerState, Listing, Plan, PlanError, UpCommand};
 
 use super::error::{LockHolder, RunError};
-use super::{Runner, ledger, lock};
+use super::{LedgerRevision, Runner, lock};
 
 /// What a target looked like when [`Runner::status`] read it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Status {
     ledger_database: String,
     lock_holder: Option<LockHolder>,
+    lock_guarded: bool,
     ledger: LedgerState,
+    revision: Option<LedgerRevision>,
     up_plan: Result<Plan, PlanError>,
     listing: Listing,
 }
@@ -28,6 +30,21 @@ impl Status {
     #[must_use]
     pub fn lock_holder(&self) -> Option<&LockHolder> {
         self.lock_holder.as_ref()
+    }
+
+    /// Returns `true` if the runner saw a lock guard. An interrupted release or takeover
+    /// can leave the guard behind even when the lock is gone.
+    #[must_use]
+    pub fn is_guarded(&self) -> bool {
+        self.lock_guarded
+    }
+
+    /// Pass this revision to [`Runner::resolve`] after reviewing this status and the target.
+    /// [`RunError::StatementFailed`] holds the same value for the ledger as that run left it.
+    /// A missing ledger or an unverifiable table identity gives `None`.
+    #[must_use]
+    pub fn revision(&self) -> Option<LedgerRevision> {
+        self.revision.clone()
     }
 
     /// What the ledger says about each migration that has a row, as the core reads it.
@@ -59,7 +76,8 @@ impl Runner {
     /// Looks at the target and returns what it holds:
     ///
     /// - the name of the ledger's database in use,
-    /// - the holder of the lock, if there is a lock,
+    /// - the holder of the lock, if there is a lock, and whether the guard is held,
+    /// - the ledger revision when its table can be identified,
     /// - the state of the ledger: what is applied, what stopped partway and which statement waits
     ///   for a person,
     /// - what an `up` of every pending migration would do now: its plan, or the reason that the
@@ -76,33 +94,30 @@ impl Runner {
     /// and writes no row, and a lock that is held does not refuse it. A target with no ledger
     /// reads as an empty ledger: nothing applied, every migration of the source pending.
     ///
-    /// **It is a look, and the target can change while it is read.** The lock is read first, then
-    /// the ledger. So while a run is alive, a status can show a statement as started, and so as
-    /// waiting for a person, while that statement is running.
+    /// **The target can change during a status check.** The runner reads the lock, guard and
+    /// ledger separately, in that order. A statement can appear to be waiting for a person
+    /// while it is still running.
     ///
     /// - When the status shows a holder of the lock and a statement that waits, the run of the
     ///   lock may be alive and the statement may be running now. Do not resolve it and do not
-    ///   unlock. Wait and look again, or make sure that the run is dead.
+    ///   unlock. Wait and look again, or verify that the run and all its requests have stopped.
     /// - When the status shows no holder, a run may still be alive. A run can take the lock after
     ///   the lock was read, and its `started` row can then be in the ledger that is read next. So
     ///   look again before a `resolve`.
     ///
-    /// [`Runner::resolve`] takes nothing from a status. It takes the lock itself, so it is
-    /// refused with `locked` while a run holds the lock, and it reads the ledger again and
-    /// refuses a statement that the ledger does not hold to resolve. [`Runner::unlock`] clears
-    /// the lock only if it still says the four values that it was given. A lock that another run
-    /// took since the look is not cleared: the unlock ends with `lock-differs`, or with
-    /// `not-locked` when there is no lock. `unlock` has a known limit of its own, which its
-    /// documentation gives.
+    /// [`Runner::resolve`] requires the [`Status::revision`] that was reviewed. It takes the
+    /// lock and checks that the ledger is still the same table with the same last sequence
+    /// number. A person still needs to check the target and verify that the run and all
+    /// its requests have stopped.
     ///
-    /// These checks do not cover everything: `resolve` accepts a statement whose state has changed
-    /// since the look, because a resolution is a person's word about a statement of an attempt,
-    /// whatever its state. So look again, and check the target itself, just before a `resolve`.
+    /// Check [`Status::is_guarded`] even when no lock is visible.
+    /// [`Runner::unlock`] checks all five values under the guard. An empty lock ID or
+    /// a guard that remains after an interruption calls for the lock recovery steps in the README.
     ///
     /// # What it needs, and its limit
     ///
-    /// The database user needs `SELECT` on the tables `ledger` and `lock` of the ledger's
-    /// database, or `SELECT` on that database. A ledger that the user may not read is an error,
+    /// The database user needs `SELECT` on `ledger`, `lock` and `lock_guard` in the ledger database
+    /// when present, or `SELECT` on that database. A ledger that the user may not read is an error,
     /// `request-failed` with the server's text, which names the missing grant. It is never an
     /// empty ledger. A lock that the user may not see is the same error, and never "no lock"
     /// (checked on ClickHouse 27.1.1.785 on 23 December 2026).
@@ -120,10 +135,13 @@ impl Runner {
     /// let status = runner.status().await?;
     ///
     /// println!("ledger database: {}", status.ledger_database());
+    /// if status.is_guarded() {
+    ///     println!("A lock release or takeover may be in progress.");
+    /// }
     /// if let Some(holder) = status.lock_holder() {
     ///     println!(
-    ///         "locked by user {} since {} UTC, build {}, label {}",
-    ///         holder.user, holder.since, holder.build, holder.label
+    ///         "locked by user {} since {} UTC, build {}, label {}, lock ID {}",
+    ///         holder.user, holder.since, holder.build, holder.label, holder.id
     ///     );
     /// }
     /// for migration in status.listing().migrations() {
@@ -144,19 +162,24 @@ impl Runner {
     /// # Errors
     ///
     /// [`RunError::ServerNotAnswering`] when the server does not answer,
-    /// [`RunError::RequestFailed`] when a read fails, and [`RunError::Ledger`] for a ledger that
-    /// the core refuses. It is never [`RunError::Plan`].
+    /// [`RunError::RequestFailed`] when a required read fails, and [`RunError::Ledger`] for a ledger that
+    /// the core refuses. A ledger from another database gives [`RunError::DatabaseDiffers`] and
+    /// one without a recognized binding gives [`RunError::LedgerNotBound`].
+    /// If only the table identity lookup fails, [`Status::revision`] returns `None`.
+    /// A plan error stays in [`Status::up_plan`].
     pub async fn status(&self) -> Result<Status, RunError> {
-        self.server_answers().await?;
-        let target = self.target();
-        let lock_holder = lock::holder(target).await?;
-        let (ledger, _) = ledger::read_state(target).await?;
+        let target = self.target().await?;
+        let lock_holder = lock::holder(&target).await?;
+        let lock_guarded = lock::is_guarded(&target).await?;
+        let (ledger, revision) = LedgerRevision::read(&target).await?;
         let up_plan = Plan::up(&self.source, &ledger, UpCommand::All);
         let listing = Listing::of(&self.source, &ledger);
         Ok(Status {
-            ledger_database: target.database.to_string(),
+            ledger_database: target.ledger_database.to_string(),
             lock_holder,
+            lock_guarded,
             ledger,
+            revision,
             up_plan,
             listing,
         })

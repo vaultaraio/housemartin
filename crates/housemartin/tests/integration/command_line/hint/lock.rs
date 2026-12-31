@@ -1,5 +1,4 @@
-//! The hint for a lock that is held: its command works as a shell reads it, and an `unlock` that
-//! finds another lock gives the command for that one. A run that lost its own lock gives none.
+//! A hint can clear the lock a person inspected. A different lock needs a fresh inspection.
 
 use std::io;
 use std::process::ExitCode;
@@ -48,6 +47,7 @@ async fn the_unlock_command_of_a_hint_as_a_shell_reads_it_clears_the_lock() {
     let refused = run_apart(program_of(source.clone()), &["up", "--url", &url]).await;
 
     let locked = RunError::Locked {
+        guarded: false,
         database: target.ledger.clone(),
         holder: Box::new(holder_by_hand()),
     };
@@ -67,6 +67,12 @@ async fn the_unlock_command_of_a_hint_as_a_shell_reads_it_clears_the_lock() {
     // It changes a target, so it must name the server of this test and no other.
     assert!(
         words.windows(2).any(|pair| pair == ["--url", &url]),
+        "{words:?}"
+    );
+    assert!(
+        words
+            .windows(2)
+            .any(|pair| pair == ["--lock-id", &holder_by_hand().id]),
         "{words:?}"
     );
     // The time holds a space, and the shell gives it back as one word with no quote.
@@ -110,7 +116,7 @@ fn another_run_takes_the_lock(_question: &str) -> io::Result<String> {
 
 #[tokio::test]
 #[ignore = "needs a ClickHouse server"]
-async fn an_unlock_that_finds_another_lock_gives_the_command_for_that_one_with_its_options() {
+async fn an_unlock_that_finds_another_lock_does_not_offer_to_clear_it() {
     let target = Target::new().await;
     target.lock_by_hand(LOCK_BY_HAND).await;
     LEDGER_OF_A_TAKEN_LOCK
@@ -129,8 +135,8 @@ async fn an_unlock_that_finds_another_lock_gives_the_command_for_that_one_with_i
             ..holder_by_hand()
         }),
     };
-    let hint = unlock_hint("housemartin", LATER, &url_option());
-    let err = format!("error (lock-differs): {differs}\n{hint}");
+    let err = format!("error (lock-differs): {differs}\n");
+    assert!(!ran.err.contains("unlock --"));
     ran_as(&ran, ExitCode::FAILURE, &shown_lock(), &err);
 }
 

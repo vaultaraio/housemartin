@@ -1,8 +1,8 @@
 //! Schema migrations for ClickHouse. This crate builds a source into a program with [`source!`] or
 //! reads one from a folder with [`read_folder`], carries out an `up` or a `down` on one server,
-//! records a person's resolve, clears a stale lock, reads the status of a target and makes a dry
-//! run of an `up` or of a `down`: it reads the files and talks to the server, and the rules for a
-//! source, a ledger, a plan and a resolve come from the core, which it re-exports.
+//! records a person's resolve, clears a stale lock, reads the status and the history of a target
+//! and makes a dry run of an `up` or of a `down`: it reads the files and talks to the server, and
+//! the rules for a source, a ledger, a plan and a resolve come from the core, which it re-exports.
 //!
 //! A whole program, with Tokio as its async runtime (the features `macros` and `rt-multi-thread`
 //! of `tokio`, checked with version 1.55.0 on 23 December 2026):
@@ -88,8 +88,8 @@ pub use clickhouse;
 pub use folder::{FolderError, read_folder};
 pub use housemartin_core::*;
 pub use run::{
-    LockHolder, PreparedDown, RequestError, Resolution, RunError, Runner, StatementWithNoOutcome,
-    Status,
+    History, HistoryRow, InvalidLedgerRevision, LedgerRevision, LockHolder, PreparedDown,
+    RequestError, Resolution, RunError, Runner, StatementWithNoOutcome, Status,
 };
 
 /// `housemartin::runner!(client, source)` makes a [`Runner`] whose build names the calling
@@ -180,6 +180,9 @@ macro_rules! source {
 /// - `check` says that the source is sound and how many migrations it holds. It needs no server.
 /// - `status` shows what is applied, what is pending and who holds the lock, as text or, with
 ///   `--json`, as one JSON object. It changes nothing.
+/// - `history` shows every row of the ledger in order, as text or, with `--json`, as one JSON
+///   object. Both leave out the statement text, the stored downs and the messages, and
+///   `--details` adds them. It changes nothing.
 /// - `up` applies the pending migrations, with `--to <version>` only up to that version.
 /// - `down <count>` reverts that many migrations, and `down --to <version>` every one above that
 ///   version. It prints its plan and asks before it reverts, and only the answer `yes` goes on.
@@ -187,14 +190,13 @@ macro_rules! source {
 ///   that would ask is refused.
 /// - `up` and `down` take `--dry-run`, which prints each statement that would be sent and changes
 ///   nothing, and `--label <text>`, which every row of the run holds in the ledger.
-/// - `resolve` records whether a failed statement ran, after a person checked the target:
-///   `resolve --migration <version> --section <up|down> --statement <position>` with `--ran` or
+/// - `resolve` records whether a statement ran, after checking the target:
+///   `resolve --migration <version> --section <up|down> --statement <position> --at <UUID:LAST>` with `--ran` or
 ///   `--not-run`, and `--label <text>` for a label on the row. It sends no statement of a migration.
-/// - `unlock` clears the lock that a dead run left, after a person made sure that no run is alive.
-///   It shows the lock and asks, and only the answer `yes` goes on. `--since "<time>"` names the
-///   lock by its time and asks nothing. A script needs it, and that person gives it the time: a
-///   program must not read the time and pass it on by itself. `--label <text>` gives a label for
-///   the row.
+/// - `unlock` clears a stale lock after a person verifies that the run and its requests
+///   have stopped. Confirm with `yes` or supply `--lock-id <ID>` from the inspected lock.
+///   A script must get this ID from that person. `--since "<time>"` can add a time check.
+///   `--label <text>` gives a label for the row.
 /// - `--help` describes the program, or a command when it follows one.
 /// - `--version` prints the build: the package name and the package version of the crate that calls
 ///   the macro, taken when that crate is compiled, as with [`runner!`].
@@ -216,9 +218,10 @@ macro_rules! source {
 ///
 /// A result goes to standard output. An error goes to standard error as
 /// `error (<kind>): <message>`, where the kind is the error's stable name. After some errors a hint
-/// follows on standard error, with the command to type next. `status` shows the same hints in its
-/// text. A hint is for people: a program reads the kind and never the hint. The status is 0 when the
-/// command did what was asked, 1 when it was refused or failed and 2 when it was typed wrong.
+/// follows on standard error, with each command to type next. The text of `status` can give a hint
+/// too, under a lock that is held and under a statement that waits for a person. A hint is for
+/// people: a program reads the kind and never the hint. The status is 0 when the command did what
+/// was asked, 1 when it was refused or failed and 2 when it was typed wrong.
 #[cfg(feature = "cli")]
 #[macro_export]
 macro_rules! command_line {

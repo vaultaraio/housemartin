@@ -8,7 +8,7 @@ use housemartin::{
     UpCommand,
 };
 
-use crate::target::Target;
+use crate::target::{Target, revision_of};
 
 /// Applies one irreversible migration and returns the runner that did it.
 async fn applied_once(target: &Target) -> Runner {
@@ -128,7 +128,7 @@ async fn an_up_refuses_an_earlier_version_until_the_later_attempt_is_undone() {
         position,
     };
     first
-        .resolve(statement(2), Resolution::NotRun)
+        .resolve(statement(2), Resolution::NotRun, revision_of(&first).await)
         .await
         .expect("the missing table was never altered");
     let rows = target.rows().await;
@@ -168,7 +168,7 @@ async fn an_up_refuses_an_earlier_version_until_the_later_attempt_is_undone() {
         .execute(&format!("DROP TABLE {}.trades", target.data))
         .await;
     retry
-        .resolve(statement(1), Resolution::NotRun)
+        .resolve(statement(1), Resolution::NotRun, revision_of(&retry).await)
         .await
         .expect("the first statement was undone by hand");
     let recovered = retry
