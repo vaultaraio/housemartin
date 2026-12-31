@@ -9,6 +9,7 @@ use super::error::{RunError, StatementWithNoOutcome};
 use super::ledger::{LedgerWriter, NewRow, row_not_written};
 use super::lock::StepError;
 use super::request_error::RequestError;
+use super::revision::LedgerRevision;
 
 pub(super) fn query_id(database: &str, seq: u64) -> String {
     format!("{database}-{seq}")
@@ -63,42 +64,51 @@ async fn carry_out_statement(
             ..outcome
         })
         .await;
-    if let Err(error) = written {
-        let name = migration.name().to_string();
-        let position = statement.position();
-        let answer = answer.err();
-        return Err(match error {
-            StepError::LockLost(lost) => lost.into_error(Some(StatementWithNoOutcome {
-                version,
-                name,
-                section,
-                position,
-                query_id,
-                answer,
-            })),
-            StepError::Request(error) => RunError::OutcomeNotWritten {
-                version,
-                name,
-                section,
-                position,
-                query_id,
-                answer: answer.map(Box::new),
-                error: error.into(),
-            },
-        });
-    }
-    answer.map_err(|answer| RunError::StatementFailed {
+    let outcome_seq = match written {
+        Ok(seq) => seq,
+        Err(error) => {
+            let name = migration.name().to_string();
+            let position = statement.position();
+            let answer = answer.err();
+            return Err(match error {
+                StepError::LockLost(lost) => lost.into_error(Some(StatementWithNoOutcome {
+                    version,
+                    name,
+                    section,
+                    position,
+                    query_id,
+                    answer,
+                })),
+                StepError::Request(error) => RunError::OutcomeNotWritten {
+                    version,
+                    name,
+                    section,
+                    position,
+                    query_id,
+                    answer: answer.map(Box::new),
+                    error: error.into(),
+                },
+            });
+        }
+    };
+    let Err(answer) = answer else {
+        return Ok(());
+    };
+    let revision = LedgerRevision::after_row(writer.target, outcome_seq).await;
+    Err(RunError::StatementFailed {
         version,
         name: migration.name().to_string(),
         section,
         position: statement.position(),
         query_id,
         answer,
+        revision: revision.map(Box::new),
     })
 }
 
 /// Sends one statement in a request of its own, with no session and no time limit. The server
-/// answers only when the statement and its mutations are over.
+/// answers with no error only when the statement and its mutations are over. An answer with an
+/// error can leave a mutation unfinished.
 async fn send(client: &Client, text: &str, query_id: &str) -> Result<(), RequestError> {
     client
         .query_raw(text)

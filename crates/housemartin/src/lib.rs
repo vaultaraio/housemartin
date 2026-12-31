@@ -190,7 +190,7 @@ macro_rules! source {
 ///   that would ask is refused.
 /// - `up` and `down` take `--dry-run`, which prints each statement that would be sent and changes
 ///   nothing, and `--label <text>`, which every row of the run holds in the ledger.
-/// - `resolve` records whether a statement ran, after reviewing `status` and checking the target:
+/// - `resolve` records whether a statement ran, after checking the target:
 ///   `resolve --migration <version> --section <up|down> --statement <position> --at <UUID:LAST>` with `--ran` or
 ///   `--not-run`, and `--label <text>` for a label on the row. It sends no statement of a migration.
 /// - `unlock` clears a stale lock after a person verifies that the run and its requests

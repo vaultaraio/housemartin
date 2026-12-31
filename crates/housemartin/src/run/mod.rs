@@ -9,6 +9,7 @@ mod lock;
 mod parse_check;
 mod request_error;
 mod resolve;
+mod revision;
 mod statement;
 mod status;
 mod unlock;
@@ -25,7 +26,8 @@ pub use dry_run::PreparedDown;
 pub use error::{LockHolder, RunError, StatementWithNoOutcome};
 pub use history::{History, HistoryRow};
 pub use request_error::RequestError;
-pub use resolve::{InvalidLedgerRevision, LedgerRevision, Resolution};
+pub use resolve::Resolution;
+pub use revision::{InvalidLedgerRevision, LedgerRevision};
 pub use status::Status;
 
 /// Carries out an `up` or a `down` on one target, records a person's `resolve`, clears a stale
@@ -226,7 +228,8 @@ impl Runner {
     ///
     /// This only records the resolution. Check the target first and make sure that no run or
     /// query for the statement is still active.
-    /// Keep the revision from [`Status::revision`] with the statement that was reviewed.
+    /// Keep the revision from [`Status::revision`], or from [`RunError::StatementFailed`], with
+    /// the statement that was reviewed.
     /// If the ledger changes or the runner cannot verify the revision, review status and
     /// the target again before deciding what happened. Never refresh a revision automatically.
     /// The source is used for its settings only.

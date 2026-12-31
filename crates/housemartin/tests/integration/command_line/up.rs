@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 use housemartin::{Migration, RequestError, RunError, Section, UpCommand};
 
-use super::hint::{source_and_url, status_hint};
+use super::hint::{failed_statement_hint, source_and_url};
 use super::{
     BUILD, create_table, folder_with, program, program_of, ran_as, run, run_apart, server_url,
     table_with_a_down, tool, two_tables, typed, typed_with_folder,
@@ -115,6 +115,7 @@ async fn a_statement_that_fails_ends_the_up_with_the_error_of_the_library() {
     assert_eq!(rows.len(), 4);
     let unknown = &rows[3];
     assert_eq!(unknown.kind, "unknown");
+    let revision = target.revision().await;
     let error = RunError::StatementFailed {
         version: 1,
         name: "first".into(),
@@ -125,9 +126,10 @@ async fn a_statement_that_fails_ends_the_up_with_the_error_of_the_library() {
             error_code: unknown.error_code,
             message: unknown.message.clone(),
         },
+        revision: Some(Box::new(revision.clone())),
     };
     let options = source_and_url(&folder);
-    let hint = status_hint("housemartin", &options);
+    let hint = failed_statement_hint("housemartin", (1, "up", 2, &revision.to_string()), &options);
     let err = format!("error (statement-failed): {error}\n{hint}");
     ran_as(&ran, ExitCode::FAILURE, "", &err);
     assert!(target.has_table(data, "first").await);

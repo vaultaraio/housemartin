@@ -52,6 +52,11 @@ pub(super) fn serve(
             }
         }
         intercept(&body, None)?;
+        // The reply is read to its end, so the server must close the connection after it. The
+        // client of the command line does not ask for that.
+        if !headers.to_ascii_lowercase().contains("\r\nconnection:") {
+            headers.insert_str(headers.len() - 2, "Connection: close\r\n");
+        }
         let mut upstream = TcpStream::connect(server::address())?;
         upstream.set_read_timeout(timeout)?;
         upstream.write_all(headers.as_bytes())?;
@@ -77,14 +82,26 @@ impl Pause {
         run: impl AsyncFnOnce(Client) -> R,
         inspect: impl AsyncFnOnce(),
     ) -> R {
+        let through_relay = async |address: String| {
+            let client = server::client()
+                .with_url(address)
+                .with_header("Connection", "close");
+            run(client).await
+        };
+        self.during_at(through_relay, inspect).await
+    }
+
+    /// [`Pause::during`] for a run that takes the address of the relay, as the command line does.
+    pub(super) async fn during_at<R>(
+        self,
+        run: impl AsyncFnOnce(String) -> R,
+        inspect: impl AsyncFnOnce(),
+    ) -> R {
         let listener = TcpListener::bind("127.0.0.1:0")
             .unwrap_or_else(|error| panic!("the relay needs a free port: {error:?}"));
         let address = listener
             .local_addr()
             .unwrap_or_else(|error| panic!("the relay has an address: {error:?}"));
-        let client = server::client()
-            .with_url(format!("http://{address}"))
-            .with_header("Connection", "close");
         let (arrived, paused) = mpsc::channel();
         let (resume, resumed) = mpsc::channel();
         let task = std::thread::spawn(move || {
@@ -122,7 +139,7 @@ impl Pause {
                 .send(())
                 .unwrap_or_else(|error| panic!("the relay is waiting: {error:?}"));
         };
-        let (result, ()) = tokio::join!(run(client), check);
+        let (result, ()) = tokio::join!(run(format!("http://{address}")), check);
         drop(
             TcpStream::connect(address)
                 .unwrap_or_else(|error| panic!("an empty connection ends the relay: {error:?}")),

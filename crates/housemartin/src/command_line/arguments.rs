@@ -232,7 +232,7 @@ pub(super) struct ResolveArguments {
     #[arg(
         long,
         value_name = "UUID:LAST",
-        help = "The ledger revision reviewed in status"
+        help = "The ledger revision, from status or from the hint under a failed statement"
     )]
     pub(super) at: crate::LedgerRevision,
     #[command(flatten)]

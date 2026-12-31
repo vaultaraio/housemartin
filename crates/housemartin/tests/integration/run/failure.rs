@@ -4,8 +4,11 @@
 use std::net::TcpStream;
 
 use housemartin::clickhouse::Client;
-use housemartin::{LockHolder, PlanError, RunError, Runner, Section, UpCommand};
+use housemartin::{
+    LockHolder, PlanError, Resolution, RunError, Runner, Section, StatementToResolve, UpCommand,
+};
 
+use crate::relay::Pause;
 use crate::server::free_port;
 use crate::stored_row::StoredRow;
 use crate::target::{Target, macro_build};
@@ -82,6 +85,7 @@ async fn a_failed_statement_is_recorded_as_unknown_and_stops_the_next_up() {
         position: 2,
         query_id,
         answer,
+        revision: Some(_),
     } = &error
     else {
         panic!("expected statement 2 of the up of migration 1, got {error:?}");
@@ -89,14 +93,11 @@ async fn a_failed_statement_is_recorded_as_unknown_and_stops_the_next_up() {
     assert_eq!(name, "first");
     assert_eq!(*query_id, format!("{}-3", target.ledger));
     assert_eq!(answer.error_code, 60);
-    let message = error.to_string();
-    assert!(
-        message.contains("unknown")
-            && message.contains("resolve")
-            && message.contains(query_id.as_str())
-            && message.ends_with(&answer.message),
-        "{message}"
+    let message = format!(
+        "statement 2 of the up of migration 1 (`first`) failed: {answer}\n\
+         Its query id is `{query_id}`. No `up` or `down` runs until `resolve` records whether it ran: version 1, section up, position 2"
     );
+    assert_eq!(error.to_string(), message);
     let run = target.written_by(macro_build(), "").await;
     let row = |seq, kind, position, text: &str| {
         run.row(seq, kind, 1, "first")
@@ -130,6 +131,87 @@ async fn a_failed_statement_is_recorded_as_unknown_and_stops_the_next_up() {
 
 #[tokio::test]
 #[ignore = "needs a ClickHouse server"]
+async fn a_failed_statement_gives_the_revision_that_resolves_it() {
+    let target = Target::new().await;
+    let fails = into_a_missing_table(&target);
+    let files = [(
+        "0001_first.sql",
+        format!("{fails};\n-- housemartin:irreversible\n"),
+    )];
+    let runner = housemartin::runner!(target.client.clone(), target.source(&files));
+
+    let error = failed_up(&target, &files).await;
+
+    let RunError::StatementFailed {
+        revision: Some(revision),
+        ..
+    } = error
+    else {
+        panic!("expected a failed statement with a revision, got {error:?}");
+    };
+    assert_eq!(*revision, target.revision().await);
+    let statement = StatementToResolve {
+        version: 1,
+        section: Section::Up,
+        position: 1,
+    };
+    runner
+        .resolve(statement, Resolution::NotRun, *revision)
+        .await
+        .unwrap_or_else(|error| panic!("the revision of the error is refused: {error}"));
+    let row = target
+        .written_by(macro_build(), "")
+        .await
+        .row(3, "resolved", 1, "first")
+        .statement("up", 1, "");
+    assert_eq!(target.rows_without_times().await[2..], [row]);
+}
+
+#[tokio::test]
+#[ignore = "needs a ClickHouse server"]
+async fn a_statement_whose_answer_is_lost_says_that_it_may_still_be_running() {
+    let target = Target::new().await;
+    let fails = into_a_missing_table(&target);
+    let files = [(
+        "0001_first.sql",
+        format!("{fails};\n-- housemartin:irreversible\n"),
+    )];
+
+    // The row `started` holds the same text, but not at the start of its request.
+    let error = Pause::LoseAnswer(|sql| sql.starts_with("INSERT INTO"))
+        .during(
+            async |client| {
+                housemartin::runner!(client, target.source(&files))
+                    .up(UpCommand::All)
+                    .await
+                    .expect_err("the answer to the statement is lost")
+            },
+            async || {},
+        )
+        .await;
+
+    let RunError::StatementFailed {
+        query_id,
+        answer,
+        revision,
+        ..
+    } = &error
+    else {
+        panic!("expected a failed statement, got {error:?}");
+    };
+    assert_eq!(answer.error_code, 0);
+    let message = format!(
+        "statement 1 of the up of migration 1 (`first`) got no answer from the server, so it may still be running: {answer}\n\
+         Its query id is `{query_id}`. No `up` or `down` runs until `resolve` records whether it ran: version 1, section up, position 1"
+    );
+    assert_eq!(error.to_string(), message);
+    assert_eq!(revision.as_deref(), Some(&target.revision().await));
+    let last = target.rows().await.pop().expect("the ledger has rows");
+    assert_eq!((last.kind.as_str(), last.error_code), ("unknown", 0));
+}
+
+#[tokio::test]
+#[ignore = "needs a ClickHouse server"]
 async fn a_mutation_that_fails_makes_the_run_fail() {
     let target = Target::new().await;
     let data = &target.data;
@@ -152,6 +234,12 @@ async fn a_mutation_that_fails_makes_the_run_fail() {
     assert_eq!(answer.error_code, 341);
     let last = target.rows().await.pop().expect("the ledger has rows");
     assert_eq!((last.kind.as_str(), last.error_code), ("unknown", 341));
+    // The server answered, and the work of the statement is still there to finish.
+    let unfinished = format!(
+        "SELECT count() FROM system.mutations \
+         WHERE database = '{data}' AND table = 't' AND NOT is_done"
+    );
+    assert_eq!(target.value::<u64>(&unfinished).await, 1);
 }
 
 #[tokio::test]
