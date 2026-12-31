@@ -1,13 +1,26 @@
 # The everyday commands of this repository. Run `just` to list them.
 #
 # `just check` needs a Rust toolchain, with the C compiler that it needs to link, just and pre-commit.
-# `just ci` adds the checks that need more tools and a ClickHouse server. CI installs those tools, starts a
-# server and then runs `just ci`.
+# `just ci` adds the checks that need more tools, a ClickHouse server and the cluster for the tests. CI installs
+# those tools, starts the server and the cluster and then runs `just ci`.
 
 # A test that needs a ClickHouse server is marked `#[ignore]`, so `cargo test` leaves it out and says so, and
 # `just check` needs no server. This flag makes a test run include those tests. It is the one place that holds
 # that choice: each recipe below that runs those tests passes it on.
 server_tests := "--include-ignored"
+
+# The cluster for the tests: three servers on this machine in two shards, with a keeper inside the first one.
+# The second cluster adds an address where nothing listens. This block is the one place for the defaults.
+# The two ports of the keeper are for its clients, then for its own raft protocol.
+export CLICKHOUSE_CLUSTER_PROGRAM := env("CLICKHOUSE_CLUSTER_PROGRAM", "clickhouse")
+export CLICKHOUSE_CLUSTER_FOLDER := env("CLICKHOUSE_CLUSTER_FOLDER", justfile_directory() / ".cluster")
+export CLICKHOUSE_CLUSTER_HTTP_PORTS := env("CLICKHOUSE_CLUSTER_HTTP_PORTS", "24131 24132 24133")
+export CLICKHOUSE_CLUSTER_NATIVE_PORTS := env("CLICKHOUSE_CLUSTER_NATIVE_PORTS", "24001 24002 24003")
+export CLICKHOUSE_CLUSTER_INTERSERVER_PORTS := env("CLICKHOUSE_CLUSTER_INTERSERVER_PORTS", "24011 24012 24013")
+export CLICKHOUSE_CLUSTER_KEEPER_PORTS := env("CLICKHOUSE_CLUSTER_KEEPER_PORTS", "24181 24234")
+export CLICKHOUSE_CLUSTER_NO_SERVER_PORT := env("CLICKHOUSE_CLUSTER_NO_SERVER_PORT", "24099")
+export CLICKHOUSE_CLUSTER_NAME := env("CLICKHOUSE_CLUSTER_NAME", "hm_tests")
+export CLICKHOUSE_CLUSTER_NAME_WITH_NO_SERVER := env("CLICKHOUSE_CLUSTER_NAME_WITH_NO_SERVER", "hm_tests_with_no_server")
 
 # List the recipes.
 default:
@@ -21,7 +34,7 @@ setup:
 check: hooks links version
 
 # Run every check a pull request must pass. CI runs exactly this recipe.
-ci: server check secrets deny mutants coverage
+ci: server cluster check secrets deny mutants coverage
 
 # Check that a ClickHouse server answers at the address in CLICKHOUSE_HOST and CLICKHOUSE_HTTP_PORT. It does not start one.
 server:
@@ -47,6 +60,104 @@ server:
       how_to_start
       exit 1
     fi
+
+# Check that the three servers of the cluster for the tests answer. It does not start them.
+cluster:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # The query reads the keeper, so that this passes only when a test can use replicated tables.
+    # Known limit: this waits without end if a program accepts the connection and never answers.
+    query="SELECT count() FROM system.zookeeper WHERE path = '/'"
+    for port in $CLICKHOUSE_CLUSTER_HTTP_PORTS; do
+      reply=$( { exec 3<>"/dev/tcp/127.0.0.1/$port" && printf 'POST / HTTP/1.0\r\nContent-Length: %s\r\n\r\n%s' "${#query}" "$query" >&3 && cat <&3; } 2>/dev/null ) || reply=""
+      if [[ "$reply" != "HTTP/1.0 200 "* ]]; then
+        echo "No server of the cluster for the tests answers at 127.0.0.1:$port."
+        echo 'Start the cluster with `just cluster-start`. CONTRIBUTING.md has the steps.'
+        exit 1
+      fi
+    done
+
+# Start the cluster for the tests. A server that already runs is left as it is. Needs the clickhouse program.
+cluster-start:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if ! command -v "$CLICKHOUSE_CLUSTER_PROGRAM" > /dev/null; then
+      echo "Cannot run $CLICKHOUSE_CLUSTER_PROGRAM. Set CLICKHOUSE_CLUSTER_PROGRAM to the clickhouse program."
+      exit 1
+    fi
+    http=($CLICKHOUSE_CLUSTER_HTTP_PORTS)
+    native=($CLICKHOUSE_CLUSTER_NATIVE_PORTS)
+    interserver=($CLICKHOUSE_CLUSTER_INTERSERVER_PORTS)
+    keeper=($CLICKHOUSE_CLUSTER_KEEPER_PORTS)
+    replica() { echo "<replica><host>127.0.0.1</host><port>$1</port></replica>"; }
+    shards="<shard>$(replica "${native[0]}")$(replica "${native[1]}")</shard><shard>$(replica "${native[2]}")</shard>"
+    with_no_server="$shards<shard>$(replica "$CLICKHOUSE_CLUSTER_NO_SERVER_PORT")</shard>"
+    for number in 1 2 3; do
+      folder="$CLICKHOUSE_CLUSTER_FOLDER/$number"
+      # After a restart of the machine another process can have the ID in the pid file, so the command line must match too.
+      if pgrep -F "$folder/pid" -f "/$number/config\.xml" > /dev/null 2>&1; then continue; fi
+      mkdir -p "$folder"
+      keeper_server=""
+      if [ "$number" = 1 ]; then
+        keeper_server="<keeper_server>
+        <tcp_port>${keeper[0]}</tcp_port>
+        <server_id>1</server_id>
+        <raft_configuration>
+          <server><id>1</id><hostname>127.0.0.1</hostname><port>${keeper[1]}</port></server>
+        </raft_configuration>
+      </keeper_server>"
+      fi
+      cat > "$folder/config.xml" <<XML
+    <clickhouse>
+      <logger><level>information</level><console>1</console></logger>
+      <listen_host>127.0.0.1</listen_host>
+      <interserver_http_host>127.0.0.1</interserver_http_host>
+      <!-- Without this the raft port of the keeper listens on every address (27.1.1.785, 31 December 2026). -->
+      <interserver_listen_host>127.0.0.1</interserver_listen_host>
+      <http_port>${http[number - 1]}</http_port>
+      <tcp_port>${native[number - 1]}</tcp_port>
+      <interserver_http_port>${interserver[number - 1]}</interserver_http_port>
+      <path>$folder/</path>
+      <users><default><password/><profile>default</profile><quota>default</quota></default></users>
+      <profiles><default/></profiles>
+      <quotas><default/></quotas>
+      <macros><shard>$((number == 3 ? 2 : 1))</shard><replica>$number</replica></macros>
+      <zookeeper><node><host>127.0.0.1</host><port>${keeper[0]}</port></node></zookeeper>
+      <distributed_ddl><path>/clickhouse/task_queue/ddl</path></distributed_ddl>
+      $keeper_server
+      <remote_servers>
+        <$CLICKHOUSE_CLUSTER_NAME>$shards</$CLICKHOUSE_CLUSTER_NAME>
+        <$CLICKHOUSE_CLUSTER_NAME_WITH_NO_SERVER>$with_no_server</$CLICKHOUSE_CLUSTER_NAME_WITH_NO_SERVER>
+      </remote_servers>
+    </clickhouse>
+    XML
+      # Without this variable the program runs the server as a child process, and $! is not the ID of the server.
+      CLICKHOUSE_WATCHDOG_ENABLE=0 nohup "$CLICKHOUSE_CLUSTER_PROGRAM" server --config-file="$folder/config.xml" \
+        > "$folder/server.log" 2>&1 < /dev/null &
+      echo $! > "$folder/pid"
+    done
+    for attempt in $(seq 1 60); do
+      if "{{just_executable()}}" cluster > /dev/null 2>&1; then exit 0; fi
+      sleep 1
+    done
+    if ! "{{just_executable()}}" cluster; then
+      echo "The logs are $CLICKHOUSE_CLUSTER_FOLDER/<number>/server.log."
+      exit 1
+    fi
+
+# Stop the cluster for the tests: only the processes whose IDs `just cluster-start` wrote down.
+cluster-stop:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # The first server ends last, because the others use its keeper.
+    for number in 3 2 1; do
+      pid_file="$CLICKHOUSE_CLUSTER_FOLDER/$number/pid"
+      if pgrep -F "$pid_file" -f "/$number/config\.xml" > /dev/null 2>&1; then
+        kill "$(cat "$pid_file")"
+        while pgrep -F "$pid_file" -f "/$number/config\.xml" > /dev/null; do sleep 1; done
+      fi
+      rm -f "$pid_file"
+    done
 
 # The secret hook is left out of the recipe below. It reads only what is staged for a commit, so it
 # runs when you commit, and `just secrets` scans the whole history.
@@ -98,8 +209,8 @@ secrets:
 deny:
     cargo deny check
 
-# Run mutation tests on the lines that differ from main. A mutant that no test catches fails. Needs cargo-mutants and a ClickHouse server.
-mutants: server
+# Run mutation tests on the lines that differ from main. A mutant that no test catches fails. Needs cargo-mutants, a ClickHouse server and the cluster.
+mutants: server cluster
     #!/usr/bin/env bash
     set -euo pipefail
     base=$(git merge-base origin/main HEAD)
@@ -111,10 +222,11 @@ mutants: server
       echo "No change against main, so there is nothing to mutate."
       exit 0
     fi
-    cargo mutants --no-shuffle --in-diff "$diff" -- -- {{server_tests}}
+    # Without --gitignore=true each copy of the tree holds the data of the running cluster (cargo-mutants 27.1.0, 31 December 2026).
+    cargo mutants --no-shuffle --gitignore=true --in-diff "$diff" -- -- {{server_tests}}
 
-# Check line coverage: 100% in housemartin-core and at least 99% across the workspace. Needs cargo-llvm-cov and a ClickHouse server.
-coverage: server
+# Check line coverage: 100% in housemartin-core and at least 99% across the workspace. Needs cargo-llvm-cov, a ClickHouse server and the cluster.
+coverage: server cluster
     #!/usr/bin/env bash
     set -euo pipefail
     # With --no-report the tool keeps the data of earlier runs, and the report would count it. So clean first.
@@ -142,8 +254,8 @@ lint:
 test:
     cargo test --workspace --locked
 
-# Run every test, including the tests that need a ClickHouse server.
-test-all: server
+# Run every test, including the tests that need a ClickHouse server or the cluster.
+test-all: server cluster
     cargo test --workspace --locked -- {{server_tests}}
 
 # The recipe below is one command for the whole workspace, because `housemartin` depends on

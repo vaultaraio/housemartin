@@ -1,6 +1,9 @@
 # Rust build output
 /target/
 
+# Data and logs of the cluster for the tests
+/.cluster/
+
 # Output of the mutation tests
 /mutants.out*/
 
