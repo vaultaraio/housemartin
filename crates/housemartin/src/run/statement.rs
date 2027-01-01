@@ -6,7 +6,7 @@ use clickhouse::Client;
 use housemartin_core::{ClosingRow, PlannedMigration, PlannedStatement, RowKind, Section};
 
 use super::error::{RunError, StatementWithNoOutcome};
-use super::ledger::{LedgerWriter, NewRow, row_not_written};
+use super::ledger_writer::{LedgerWriter, NewRow, row_not_written};
 use super::lock::StepError;
 use super::request_error::RequestError;
 use super::revision::LedgerRevision;

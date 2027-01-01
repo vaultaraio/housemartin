@@ -1,10 +1,18 @@
 //! Errors explain what stopped the runner and what to check next. A failed statement gives what its
 //! request gave first. The others keep the server's answer last because it can span many lines.
 
+mod kind;
+mod text;
+
 use housemartin_core::{LedgerError, PlanError, ResolveError, Section};
 
 use super::request_error::RequestError;
 use super::revision::LedgerRevision;
+
+use text::{
+    HOW_TO_NAME_A_CLUSTER, found_lock, holder_text, how_it_failed, in_backticks, left_to_resolve,
+    other_way, second_answer, unrecorded_outcome,
+};
 
 /// Who holds the lock: what the comment of the lock's table says.
 /// [`Runner::unlock`](crate::Runner::unlock) takes it to name the lock that it clears.
@@ -334,41 +342,6 @@ pub struct StatementWithNoOutcome {
 #[cfg(test)]
 const _: () = assert!(size_of::<RunError>() < 128);
 
-impl RunError {
-    /// The error's stable kind name, such as `locked`. An error of the ledger, of the plan or of a
-    /// resolve has the kind that the core gives it. A bad name of the ledger's database has the kind
-    /// that the core gives the same fault in the settings file.
-    #[must_use]
-    pub fn kind(&self) -> &'static str {
-        match self {
-            Self::BadLedgerDatabase { .. } => "bad-ledger-database",
-            Self::ServerNotAnswering { .. } => "server-not-answering",
-            Self::ClusterNotNamed { .. } => "cluster-not-named",
-            Self::ClusterDiffers { .. } => "cluster-differs",
-            Self::ClusterNotWhole { .. } => "cluster-not-whole",
-            Self::RequestFailed { .. } => "request-failed",
-            Self::DatabaseDiffers { .. } => "database-differs",
-            Self::LedgerNotBound { .. } => "ledger-not-bound",
-            Self::Locked { .. } => "locked",
-            Self::NotLocked { .. } => "not-locked",
-            Self::LockDiffers { .. } => "lock-differs",
-            Self::UnlockNotRecorded { .. } => "unlock-not-recorded",
-            Self::LockNotReleased { .. } => "lock-not-released",
-            Self::Ledger(error) => error.kind(),
-            Self::Plan(error) => error.kind(),
-            Self::DownChanged => "down-changed",
-            Self::LedgerChanged => "ledger-changed",
-            Self::DownInterrupted { error, .. } => error.kind(),
-            Self::LedgerNotIdentified { .. } => "ledger-not-identified",
-            Self::Resolve(error) => error.kind(),
-            Self::StatementNotParsed { .. } => "statement-not-parsed",
-            Self::StatementFailed { .. } => "statement-failed",
-            Self::OutcomeNotWritten { .. } => "outcome-not-written",
-            Self::LockLost { .. } => "lock-lost",
-        }
-    }
-}
-
 /// Turns the client's error for a request of a run, of a status, of a history or of a dry run
 /// into [`RunError::RequestFailed`].
 pub(super) fn request_failed(
@@ -378,90 +351,4 @@ pub(super) fn request_failed(
         purpose,
         error: error.into(),
     }
-}
-
-const HOW_TO_NAME_A_CLUSTER: &str = "name the cluster with `--cluster <NAME>` on the command line, the variable HOUSEMARTIN_CLUSTER or `Runner::with_cluster` in a program";
-
-/// How a ledger was made, when that is not how it is used now.
-fn other_way(cluster: Option<&str>) -> String {
-    match cluster {
-        None => format!("with a cluster named, and none is named now; {HOW_TO_NAME_A_CLUSTER}"),
-        Some(cluster) => format!(
-            "on one server, and the cluster `{cluster}` is named now; no command turns it into the ledger of a cluster yet"
-        ),
-    }
-}
-
-fn in_backticks(names: &[String]) -> String {
-    format!("`{}`", names.join("`, `"))
-}
-
-fn holder_text(holder: &LockHolder) -> String {
-    let LockHolder {
-        user,
-        since,
-        build,
-        label,
-    } = holder;
-    format!("user `{user}`, since {since} UTC, build `{build}`, label `{label}`")
-}
-
-/// An error code of 0 means that ClickHouse sent no error: the reply was lost, or something
-/// between the runner and the server wrote it.
-fn how_it_failed(answer: &RequestError) -> &'static str {
-    if answer.error_code == 0 {
-        "got no answer from the server, so it may still be running"
-    } else {
-        "failed"
-    }
-}
-
-fn second_answer(answer: Option<&RequestError>) -> String {
-    answer.map_or_else(String::new, |answer| {
-        format!("\nits answer for the statement without its data: {answer}")
-    })
-}
-
-fn unrecorded_outcome(answer: Option<&RequestError>, error: &RequestError) -> String {
-    match answer {
-        None => format!(
-            "The server answered it with no error. The attempt to record that failed with {error}"
-        ),
-        Some(answer) => format!(
-            "The statement request failed with {answer}\nThe attempt to record that failed with {error}"
-        ),
-    }
-}
-
-fn found_lock(found: Option<&LockHolder>) -> String {
-    found.map_or_else(
-        || String::from("no lock is there now"),
-        |holder| format!("the lock that is there now says {}", holder_text(holder)),
-    )
-}
-
-/// What a lost lock leaves for a person to do. With no statement the words are about this run only,
-/// because a `resolve` that stopped has recorded nothing and its statement still waits.
-fn left_to_resolve(statement: Option<&StatementWithNoOutcome>) -> String {
-    let Some(statement) = statement else {
-        return String::from(
-            "every statement that the run sent has its outcome in the ledger, so this run left no statement to resolve; look at the target with `status`, which shows who holds the lock now and what the ledger holds",
-        );
-    };
-    let StatementWithNoOutcome {
-        version,
-        name,
-        section,
-        position,
-        query_id,
-        answer,
-    } = statement;
-    let section = section.name();
-    let answer = answer.as_ref().map_or_else(
-        || String::from("the server answered it with no error"),
-        |answer| format!("the statement request failed with {answer}"),
-    );
-    format!(
-        "statement {position} of the {section} of migration {version} (`{name}`) was sent with query id `{query_id}`. This run left it as started. Check `status`, make sure the query has stopped and inspect the target. If it still needs a resolution, use `resolve` with the reviewed ledger revision and version {version}, section {section} and position {position}. For this attempt, {answer}"
-    )
 }
