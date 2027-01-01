@@ -1,14 +1,14 @@
 //! Runs the command line in this process, on folders that the tests make for themselves.
 
-mod check;
+mod adopt;
 mod confirm;
 mod down;
 mod frame;
 mod hint;
 mod history;
-mod new;
 mod resolve;
 mod server;
+mod source;
 mod status;
 mod unlock;
 mod up;

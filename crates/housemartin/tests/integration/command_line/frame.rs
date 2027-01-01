@@ -23,7 +23,7 @@ fn help_lists_the_commands_and_the_options_of_each_program() {
     assert_eq!(
         listed_commands(&tool_help.out),
         [
-            "new", "check", "status", "history", "up", "down", "resolve", "unlock"
+            "new", "check", "status", "history", "up", "down", "adopt", "resolve", "unlock"
         ]
     );
     assert!(
@@ -38,7 +38,7 @@ fn help_lists_the_commands_and_the_options_of_each_program() {
     assert_eq!(
         listed_commands(&program_help.out),
         [
-            "check", "status", "history", "up", "down", "resolve", "unlock"
+            "check", "status", "history", "up", "down", "adopt", "resolve", "unlock"
         ]
     );
     assert!(
@@ -58,6 +58,7 @@ fn help_lists_the_commands_and_the_options_of_each_program() {
         (&program, "status", "--ask-password"),
         (&program, "history", "--json"),
         (&tool, "history", "--details"),
+        (&tool, "adopt", "--to <VERSION>"),
         (&program, "resolve", "--migration <VERSION>"),
         (&tool, "unlock", "--since <TIME>"),
         (&program, "unlock", "--label <TEXT>"),
@@ -93,7 +94,7 @@ fn wrong_usage_ends_with_status_2_and_the_parsers_message() {
     let tool = tool();
     let program = program();
     // Each case: the program, what a person typed and what the message must name.
-    let cases: [(_, &[&str], &str); 10] = [
+    let cases: [(_, &[&str], &str); 11] = [
         (&tool, &[], "Commands:"),
         (&program, &[], "Commands:"),
         (&tool, &["status", "--password", "x"], "'--password'"),
@@ -102,6 +103,7 @@ fn wrong_usage_ends_with_status_2_and_the_parsers_message() {
         (&tool, &["histroy"], "'histroy'"),
         (&tool, &["help"], "'help'"),
         (&tool, &["new"], "<NAME>"),
+        (&tool, &["adopt"], "--to <VERSION>"),
         (&program, &["new", "x"], "'new'"),
         (&program, &["--source", "x", "check"], "'--source'"),
     ];

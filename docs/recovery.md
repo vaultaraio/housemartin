@@ -1,6 +1,6 @@
 # Recovery
 
-ClickHouse schema changes are not transactional, so a migration can stop partway. housemartin writes a row to the ledger before it sends each statement and after the server answers, so the ledger says where a run stopped. This page has the steps for each case. The [README](../README.md#when-something-fails) has the short version of the common ones.
+ClickHouse schema changes are not transactional, so a migration can stop partway. housemartin writes a row to the ledger before it sends each statement and after the server answers, so the ledger says where a run stopped. This page has the steps for each case, and for an adopt made by mistake. The [README](../README.md#when-something-fails) has the short version of the common ones.
 
 Two commands show what happened, and both only read:
 
@@ -32,7 +32,7 @@ On a cluster to which a server was added, the copy of the ledger's table that a 
 
 From Rust:
 
-A statement with an unknown outcome blocks `up` and `down` until a person resolves it. `RunError::StatementFailed` holds `revision`, the ledger revision after its outcome row: once a person has checked the target, pass it to `resolve`. An `answer.error_code` of 0 means that no answer came and the statement may still be running. With `None`, or for any other error, review `runner.status().await?`, inspect the target and verify that the run and all its queries have stopped. If the outcome row reached the ledger despite a lost reply, the statement may already be finished. Check the attempt before choosing a resolution.
+A statement with an unknown outcome blocks `up`, `down` and `adopt` until a person resolves it. `RunError::StatementFailed` holds `revision`, the ledger revision after its outcome row: once a person has checked the target, pass it to `resolve`. An `answer.error_code` of 0 means that no answer came and the statement may still be running. With `None`, or for any other error, review `runner.status().await?`, inspect the target and verify that the run and all its queries have stopped. If the outcome row reached the ledger despite a lost reply, the statement may already be finished. Check the attempt before choosing a resolution.
 
 Keep the statement, decision and `LedgerRevision` from that review together. Get the revision from that error or from `Status::revision()`. With `None`, stop and verify the ledger identity. After `RunError::LedgerChanged`, review the new status and target again. Never attach a fresh revision to an earlier decision.
 
@@ -130,6 +130,13 @@ From Rust, once a person has made sure of the same, call `runner.unlock(&holder)
 5. Repeat the reads above. Check that both additions are present and the rows are unchanged. Run `housemartin status --database default` with the same server and source, and verify the reported state. Then let the writers run again.
 
 Checked on ClickHouse 27.1.1.785 on 26 December 2026 with the [ledger tests](../crates/housemartin/tests/integration/run/ledger_database.rs). The [database binding](format.md#the-database-binding) checks a name. It cannot detect a database recreated under the same name.
+
+## An adopt made by mistake
+
+No command undoes an `adopt`. A `down` of an adopted migration sends its stored down, so it changes the database and not only the record. There are two ways out:
+
+- On a ledger that held nothing before the adopt: drop the ledger's database, which is `housemartin` unless the source or the program names another, and adopt again. On a cluster, drop it with `ON CLUSTER <name> SYNC`: after a plain drop, a create of the ledger's table can fail with code 253 for up to 480 s (ClickHouse 27.1.1.785, 31 December 2026).
+- Otherwise: run the missing statements by hand, so that the database holds what was recorded.
 
 ## An unfinished migration file
 

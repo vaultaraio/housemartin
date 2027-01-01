@@ -2,7 +2,7 @@
 
 use std::num::NonZeroU64;
 
-use housemartin::{DownCommand, RunError, UpCommand};
+use housemartin::{DownCommand, ListedState, RunError, UpCommand};
 
 use super::{
     cluster_name, count_on, execute, rows_on, runner_on, servers, table_on_cluster, target,
@@ -212,4 +212,38 @@ async fn a_server_that_was_added_to_the_cluster_gets_the_ledger_from_the_next_ru
 
     assert_one_ledger(&target).await;
     assert_no_lock(&target).await;
+}
+
+#[tokio::test]
+#[ignore = "needs a ClickHouse cluster"]
+async fn an_adopt_through_one_server_is_read_as_applied_through_another() {
+    let servers = servers();
+    let target = target().await;
+    let source = target.source(&[("0001_first.sql", table_on_cluster(&target, "first"))]);
+
+    runner_on(&servers[0], source.clone())
+        .adopt(1)
+        .await
+        .expect("the adopt through the first server succeeds");
+    let status = runner_on(&servers[1], source)
+        .status()
+        .await
+        .expect("the status through another server succeeds");
+
+    let states: Vec<ListedState> = status
+        .listing()
+        .migrations()
+        .iter()
+        .map(|migration| migration.state())
+        .collect();
+    assert_eq!(states, [ListedState::Applied]);
+    assert_one_ledger(&target).await;
+    assert_eq!(target.kinds().await, ["adopted"]);
+    let tables = format!(
+        "SELECT count() FROM system.tables WHERE database = '{}'",
+        target.data
+    );
+    for server in &servers {
+        assert_eq!(count_on(server, &tables).await, 0);
+    }
 }

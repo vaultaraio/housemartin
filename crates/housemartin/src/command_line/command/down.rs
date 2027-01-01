@@ -8,7 +8,7 @@ use super::text::{counted, outcome_text, plan_text, server_text};
 use crate::command_line::CommandLine;
 use crate::command_line::arguments::DownArguments;
 use crate::command_line::error::{CommandLineError, write_result};
-use crate::{Plan, Section, Source};
+use crate::{Plan, Source};
 
 pub(super) fn down(
     command_line: &CommandLine,
@@ -20,7 +20,7 @@ pub(super) fn down(
     let runner = runner.with_label(arguments.label.clone().unwrap_or_default());
     let command = arguments.command();
     let mut show = |plan: &Plan| {
-        let shown = plan_text(plan, Section::Down, arguments.dry_run);
+        let shown = plan_text(plan, "revert", arguments.dry_run);
         write_result(out, format_args!("{}{shown}", server_text(&server)))
     };
     if arguments.dry_run {
@@ -38,6 +38,6 @@ pub(super) fn down(
     let reverted = wait_for(prepared.execute())??;
     write_result(
         out,
-        format_args!("{}", outcome_text(&reverted, Section::Down)),
+        format_args!("{}", outcome_text(&reverted, "revert", "reverted")),
     )
 }

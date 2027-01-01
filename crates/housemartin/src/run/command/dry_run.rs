@@ -175,6 +175,15 @@ impl Runner {
         self.dry_run(Command::Down(command)).await
     }
 
+    /// Shows what [`Runner::adopt`] would record, with its parse check, and changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Runner::dry_run_up`].
+    pub async fn dry_run_adopt(&self, version: u64) -> Result<Plan, RunError> {
+        self.dry_run(Command::Adopt(version)).await
+    }
+
     async fn dry_run(&self, command: Command) -> Result<Plan, RunError> {
         let target = self.target().await?;
         let (plan, _) = self.preview(&target, command).await?;

@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::Command;
 use std::process::ExitCode;
 
-use super::{Ran, SOUND, TestFolder, tool_in};
+use crate::command_line::{Ran, SOUND, TestFolder, tool_in};
 
 /// The settings file of a source with timestamp numbering.
 const TIMESTAMP: &str = "numbering = \"timestamp\"\n";

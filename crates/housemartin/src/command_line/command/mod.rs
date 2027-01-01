@@ -1,6 +1,7 @@
 //! The commands, one file for each, and what they share: the server, the question before a change
 //! and the common text. This file runs each one but `new`, which only the standalone tool has.
 
+mod adopt;
 mod check;
 mod confirm;
 mod down;
@@ -45,6 +46,7 @@ impl CommandLine {
             SharedCommand::History(arguments) => history::history(self, arguments, source, out),
             SharedCommand::Up(arguments) => up::up(self, arguments, source, out),
             SharedCommand::Down(arguments) => down::down(self, arguments, source, out),
+            SharedCommand::Adopt(arguments) => adopt::adopt(self, arguments, source, out),
             SharedCommand::Resolve(arguments) => resolve::resolve(self, arguments, source, out),
             SharedCommand::Unlock(arguments) => unlock::unlock(self, arguments, source, out),
         }

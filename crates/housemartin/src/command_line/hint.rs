@@ -192,6 +192,7 @@ fn server_for(command: &SharedCommand) -> Option<&ServerOptions> {
         SharedCommand::History(arguments) => Some(&arguments.server),
         SharedCommand::Up(arguments) => Some(&arguments.server),
         SharedCommand::Down(arguments) => Some(&arguments.server),
+        SharedCommand::Adopt(arguments) => Some(&arguments.server),
         SharedCommand::Resolve(arguments) => Some(&arguments.server),
         SharedCommand::Unlock(arguments) => Some(&arguments.server),
     }

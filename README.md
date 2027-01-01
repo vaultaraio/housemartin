@@ -12,7 +12,7 @@ Schema migrations for ClickHouse, written in Rust: a library, a command-line too
 - **Strict order.** A gap in the versions is refused, unless the source uses timestamp numbering. With either numbering, `up` and `up --to` refuse a pending migration if a higher version is applied or partly applied.
 - **A lock.** Two runs that share a ledger cannot migrate one target at the same time.
 - **Errors at compile time** when a Rust program builds its migrations in.
-- **One command set**, as a standalone tool and inside your own program: `new`, `check`, `status`, `history`, `up`, `down`, `resolve` and `unlock`.
+- **One command set**, as a standalone tool and inside your own program: `new`, `check`, `status`, `history`, `up`, `down`, `adopt`, `resolve` and `unlock`.
 
 Not built yet: a ledger inside a database of the engine `Replicated`; a drift check of the real schema against the migrations; and a check of the migrations against ClickHouse's best-practice rules.
 
@@ -20,7 +20,7 @@ It is not a ClickHouse client, a query builder or a tool for moving data. It has
 
 ## First use
 
-The command line has eight commands so far: `new` writes the next migration file and `check` says whether the source is sound, and neither needs a server; `status` reads a server and shows what is applied, what is pending and who holds the lock; `history` shows every row of the ledger in order; `up` applies the pending migrations and `down` reverts applied ones; `resolve` records on a server whether a failed statement ran; and `unlock` clears the lock that a dead run left. Build the tool from this repository with `cargo build -p housemartin-cli`, which makes `target/debug/housemartin`, or run it with cargo:
+The command line has nine commands so far: `new` writes the next migration file and `check` says whether the source is sound, and neither needs a server; `status` reads a server and shows what is applied, what is pending and who holds the lock; `history` shows every row of the ledger in order; `up` applies the pending migrations and `down` reverts applied ones; `adopt` records migrations as applied without running them; `resolve` records on a server whether a failed statement ran; and `unlock` clears the lock that a dead run left. Build the tool from this repository with `cargo build -p housemartin-cli`, which makes `target/debug/housemartin`, or run it with cargo:
 
 ```sh
 cargo run -p housemartin-cli -- --source crates/housemartin/migrations check
@@ -114,7 +114,7 @@ A script has no one to answer, so it gives `--yes`, which goes on with no questi
 error (confirmation-needed): the command asks before it changes the target, and standard input is not a terminal, so no one can answer and nothing was changed; run the command from a terminal, or give `--yes` to go on with no question
 ```
 
-`down --dry-run` prints the plan and asks nothing. `up` and `down` take `--label <text>`, which the ledger records on every row of the run. When the result of a run cannot be printed, the command ends with `output-not-written` although the run may have been carried out: read a `status` to find out.
+`down --dry-run` prints the plan and asks nothing. `up`, `down` and `adopt` take `--label <text>`, which the ledger records on every row of the run. When the result of a run cannot be printed, the command ends with `output-not-written` although the run may have been carried out: read a `status` to find out.
 
 ### Telling it the server
 
@@ -130,6 +130,21 @@ A command that needs a server is told it in the same way in the tool and in a pr
 What the server takes when nothing is named was checked with ClickHouse 27.1.1.785 on 23 December 2026.
 
 The password is never a flag, so that it stays out of the history of a shell. It is the variable `HOUSEMARTIN_PASSWORD`, or with `--ask-password` the answer to a question on the terminal, which does not show what is typed. An address that holds a user name or a password is refused. An address whose query holds anything but a database is refused too, because the command line sends no other part of a query to the server.
+
+## A database that already exists
+
+For a database that already holds your tables, write the migration files that describe them, then `adopt` them. `adopt --to <version>` records the migrations up to that version as applied and runs none of them, so the next `up` sends only what comes after. It takes your word that the database holds their result, and asks as `down` does; `--yes` skips the question and `--dry-run` changes nothing. If you ran `up` first and it stopped partway, resolve each statement that it sent of that migration as not run, then adopt. See [an adopt made by mistake](docs/recovery.md#an-adopt-made-by-mistake).
+
+```text
+$ housemartin adopt --to 1 --url http://localhost:8123
+server: http://localhost:8123
+would adopt 1 create_trades
+would adopt 1 migration
+an adopt records each migration above as applied and runs none of them; nothing checks that the target already holds their result
+This will adopt 1 migration on the server at http://localhost:8123. Type yes to go on, or anything else to stop: yes
+adopted 1 create_trades
+adopted 1 migration
+```
 
 ## Inside a Rust program
 
@@ -197,7 +212,7 @@ fn main() -> std::process::ExitCode {
 }
 ```
 
-Such a program has `check`, `status`, `history`, `up`, `down`, `resolve` and `unlock`, and no `--source` and no `new`, because its source is inside it.
+Such a program has `check`, `status`, `history`, `up`, `down`, `adopt`, `resolve` and `unlock`, and no `--source` and no `new`, because its source is inside it.
 
 To look at a target before you act, call `status`. It shows who holds the lock and lists every migration with its state (applied, pending or stopped partway) and with each reason that an `up` would be refused because of it. It only reads, and a lock that is held does not refuse it. Here `runner` is what `housemartin::runner!(client, source)` makes:
 
@@ -224,7 +239,7 @@ for migration in status.listing().migrations() {
 }
 ```
 
-To see what an `up` or a `down` would send before anything changes, call `dry_run_up` or `dry_run_down` with the same command. Each returns the plan, after the server has parsed every statement of it, and changes nothing; neither looks at the lock, so the command itself can still be refused with `locked`.
+To see what an `up` or a `down` would send before anything changes, call `dry_run_up` or `dry_run_down` with the same command. Each returns the plan, after the server has parsed every statement of it, and changes nothing; neither looks at the lock, so the command itself can still be refused with `locked`. For a database that already holds your tables, `adopt(version)` records the migrations up to that version as applied without running them, and `dry_run_adopt(version)` shows what it would record.
 
 When a person will confirm a down, call `let prepared = runner.prepare_down(command).await?`, show the migrations and statements in `prepared.plan()`, and call `prepared.execute().await?` only after confirmation. The runner holds no lock while the person decides. Under the lock it checks the current database, the ledger table and its last sequence number, and the full plan. If any changed, `down-changed` means this run reverted nothing. Prepare the down again and ask for fresh confirmation. A direct `runner.down(command)` runs without confirmation.
 
@@ -285,12 +300,12 @@ housemartin up --url http://localhost:8123 --cluster main
 housemartin then keeps one ledger and one lock for the whole cluster. Each server needs the cluster in its configuration and a keeper, and no macro. A command with no cluster named is refused on a server that has a keeper and is part of a cluster with other servers, with `cluster-not-named`, and where the ledger was made with a name, with `cluster-differs`.
 
 - **Your migrations are sent as they are written.** A statement that must run on every server says `ON CLUSTER` itself, so one source serves a laptop and a cluster only if its statements fit both.
-- **Every server must be alive.** `up`, `down`, `resolve` and `unlock` check it first, and are refused with `cluster-not-whole` when a server does not answer. `status`, `history` and a dry run make no such check. A run waits without limit for a statement that says `ON CLUSTER`, the release of its own lock included: a run that lost a server after its first check does not end until the server is back or a person stops it.
+- **Every server must be alive.** `up`, `down`, `adopt`, `resolve` and `unlock` check it first, and are refused with `cluster-not-whole` when a server does not answer. `status`, `history` and a dry run make no such check. A run waits without limit for a statement that says `ON CLUSTER`, the release of its own lock included: a run that lost a server after its first check does not end until the server is back or a person stops it.
 - **After you add a server to the cluster, run `up` once.** It gives the new server the ledger's database and its copy of the ledger, also when nothing is pending or when it is refused because a statement waits for a person. Until then, a `status` or a dry run through the new server shows every migration as pending and a `history` shows no row, a `resolve` records nothing and ends with the server's code 285, and an `unlock` ends with code 81 and leaves its own lock on the other servers (ClickHouse 27.1.1.785, 31 December 2026, measured with the tool on a server from which the ledger's database had been dropped, which stands for a new server).
 - **Write `SYNC` on a drop of a replicated table that you make again.** A plain drop keeps the table for up to 480 s, and a create at the same path then fails with code 253 (ClickHouse 27.1.1.785, 31 December 2026). housemartin sends a drop as it is written, so that `UNDROP` stays possible: a dropped table came back with `UNDROP TABLE` (same version and date).
-- **Rights.** The rights that an account needs on a cluster were not measured. It needs the right to create the ledger's database, because `up`, `down` and `resolve` send that statement to every server each time. An account that cannot read `system.clusters`, or does not see `system.zookeeper` in `system.tables`, is never refused with `cluster-not-named`, so on a cluster grant it `SELECT` on both (ClickHouse 27.1.1.785, 31 December 2026, measured on one server, which has no `system.zookeeper`: the grant on that table was not tried).
+- **Rights.** The rights that an account needs on a cluster were not measured. It needs the right to create the ledger's database, because `up`, `down`, `adopt` and `resolve` send that statement to every server each time. An account that cannot read `system.clusters`, or does not see `system.zookeeper` in `system.tables`, is never refused with `cluster-not-named`, so on a cluster grant it `SELECT` on both (ClickHouse 27.1.1.785, 31 December 2026, measured on one server, which has no `system.zookeeper`: the grant on that table was not tried).
 
-Left out: ClickHouse Cloud (not tested), a ledger inside a database of the engine `Replicated`, a run while a server is down, a cluster with no keeper, and turning a ledger that was made on one server into the ledger of a cluster. With a cluster named, such a ledger is refused with `cluster-differs`, nothing is changed, and no command turns it into the ledger of a cluster yet. [docs/recovery.md](docs/recovery.md#a-statement-that-the-server-answered-with-an-error) says what to know about a `resolve` after a server was added.
+Left out: ClickHouse Cloud (not tested), a ledger inside a database of the engine `Replicated`, a run while a server is down and a cluster with no keeper. A ledger that was made on one server is not turned into the ledger of a cluster: with a cluster named, it is refused with `cluster-differs` and nothing is changed. To go on, drop or rename that ledger's database on that server, then run `adopt --cluster <NAME> --to <VERSION>`. The old rows are not carried over (tried with the tool on ClickHouse 27.1.1.785 on 1 January 2027: after a rename and the adopt through one server, a `status` through another listed the migrations as applied). [docs/recovery.md](docs/recovery.md#a-statement-that-the-server-answered-with-an-error) says what to know about a `resolve` after a server was added.
 
 ## When something fails
 
@@ -397,7 +412,7 @@ CI runs `just ci` on every pull request. That adds a secret scan of the history,
 | `CONTEXT.md` | The words the project uses, with one meaning each |
 | `justfile` | The everyday commands |
 
-`housemartin-core` reads a source and its settings, and gives each migration its checksum, the statements of its up and either the statements of its down or the mark that it is irreversible. It also reads the rows of a ledger, given to it as data, and works out the state of each statement and migration. From a source, that state and a command, it makes the plan of an up or of a down: the statements to send, in order, and the row that closes each migration, or one error. It also lists every migration with its state. It also says whether a person may resolve a statement of a ledger. `housemartin` reads the files of a source from a folder, or has the macro of `housemartin-macros` put them into a binary, and carries such a plan out on one server or a named cluster: it creates the ledger, holds a lock, has the server parse every statement first, and records each statement as it sends it. It also records a person's resolve of a statement, clears a stale lock, reads the status and history of a target and makes a dry run of an `up` or of a `down`. `housemartin-cli` is the standalone tool: the command line with `check`, `new`, `status`, `history`, `up`, `down`, `resolve` and `unlock`.
+`housemartin-core` reads a source and its settings, and gives each migration its checksum, the statements of its up and either the statements of its down or the mark that it is irreversible. It also reads the rows of a ledger, given to it as data, and works out the state of each statement and migration. From a source, that state and a command, it makes the plan of an up, of a down or of an adopt: the statements to send, in order, and the row that closes each migration, or one error. It also lists every migration with its state. It also says whether a person may resolve a statement of a ledger. `housemartin` reads the files of a source from a folder, or has the macro of `housemartin-macros` put them into a binary, and carries such a plan out on one server or a named cluster: it creates the ledger, holds a lock, has the server parse every statement first, and records each statement as it sends it. It also records a person's resolve of a statement, clears a stale lock, reads the status and history of a target and makes a dry run of an `up`, of a `down` or of an adopt. `housemartin-cli` is the standalone tool: the command line with `check`, `new`, `status`, `history`, `up`, `down`, `adopt`, `resolve` and `unlock`.
 
 ## Design
 

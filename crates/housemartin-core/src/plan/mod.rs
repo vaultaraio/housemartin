@@ -1,4 +1,4 @@
-//! Works out what an `up` or a `down` will do to a target: the statements to send, in order, and
+//! Works out what an `up`, a `down` or an adopt will do: the statements to send, in order, and
 //! the row that closes each migration. The whole plan is made before anything is sent. It also
 //! lists every migration of a source and a ledger with its state.
 
@@ -19,7 +19,7 @@ pub use error::PlanError;
 pub use listing::{ListedMigration, ListedState, Listing};
 pub use up::UpCommand;
 
-/// What an `up` or a `down` will do, worked out in full before anything is sent.
+/// What an `up`, a `down` or an adopt will do, worked out in full before anything is sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Plan {
     migrations: Vec<PlannedMigration>,
@@ -28,7 +28,7 @@ pub struct Plan {
 
 impl Plan {
     /// The migrations that the command touches, in the order in which they are carried out:
-    /// ascending version for an up, descending version for a down. It is empty when there is
+    /// ascending version for an up or an adopt, descending for a down. It is empty when there is
     /// nothing to do.
     #[must_use]
     pub fn migrations(&self) -> &[PlannedMigration] {
@@ -60,14 +60,14 @@ impl PlannedMigration {
         self.version
     }
 
-    /// The name in the source for an up, and the name in the ledger for a down.
+    /// The name in the source for an up or an adopt, and the name in the ledger for a down.
     #[must_use]
     pub fn name(&self) -> &str {
         &self.name
     }
 
     /// The statements to send, in ascending position. It is empty when every statement is done and
-    /// only the closing row is left.
+    /// only the closing row is left, and always in an adopt.
     #[must_use]
     pub fn statements(&self) -> &[PlannedStatement] {
         &self.statements
@@ -101,11 +101,18 @@ impl PlannedStatement {
     }
 }
 
-/// The row that records a migration of a plan as applied or as reverted.
+/// The row that records a migration of a plan as applied, as adopted or as reverted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClosingRow {
     /// The row `applied`, which ends a migration of an up.
     Applied {
+        /// The checksum of the file.
+        checksum: Checksum,
+        /// The statements of the down, in order. It is empty when the migration is irreversible.
+        down: Vec<String>,
+    },
+    /// The row `adopted`, which records a migration of an adopt. It holds what `applied` holds.
+    Adopted {
         /// The checksum of the file.
         checksum: Checksum,
         /// The statements of the down, in order. It is empty when the migration is irreversible.

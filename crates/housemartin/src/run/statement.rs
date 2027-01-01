@@ -132,6 +132,11 @@ async fn close(
             down: down.clone(),
             ..writer.row(RowKind::Applied, version, migration.name())
         },
+        ClosingRow::Adopted { checksum, down } => NewRow {
+            checksum: checksum.to_string(),
+            down: down.clone(),
+            ..writer.row(RowKind::Adopted, version, migration.name())
+        },
         ClosingRow::Reverted => writer.row(RowKind::Reverted, version, migration.name()),
     };
     writer

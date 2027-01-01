@@ -1,14 +1,14 @@
 //! The plan of an up. The source is compared with the ledger first, so an up sends nothing when
-//! the two disagree.
+//! the two disagree. The plan of an adopt is here too: it is an up that sends no statement.
 
-use alloc::string::ToString;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use super::applied::AppliedMigration;
 use super::attempt::{attempt_of, statements_to_send};
 use super::{ClosingRow, ListedMigration, Listing, Plan, PlanError, PlannedMigration};
-use crate::ledger::LedgerState;
-use crate::migration::{Down, Migration, Section, Statement};
+use crate::ledger::{LedgerState, MigrationState};
+use crate::migration::{Checksum, Down, Migration, Section, Statement};
 use crate::source::Source;
 
 /// What an up is asked to do.
@@ -56,7 +56,9 @@ impl Plan {
             return Err(reason.clone());
         }
         Ok(Self {
-            migrations: pending_migrations(source, ledger, command),
+            migrations: pending_migrations(source, ledger, command, |checksum, down| {
+                ClosingRow::Applied { checksum, down }
+            }),
             ahead: listing
                 .migrations()
                 .iter()
@@ -64,6 +66,30 @@ impl Plan {
                 .map(ListedMigration::version)
                 .collect(),
         })
+    }
+
+    /// The plan of an up to `version`, recorded as adopted and with no statement to send.
+    ///
+    /// # Errors
+    ///
+    /// The reason to refuse that up, then the lowest migration of the plan that is partly applied.
+    pub fn adopt(source: &Source, ledger: &LedgerState, version: u64) -> Result<Self, PlanError> {
+        let command = UpCommand::To(version);
+        // The up gives the refusals and `ahead`. Only the migrations must be made again, as adopted.
+        let mut plan = Self::up(source, ledger, command)?;
+        plan.migrations = pending_migrations(source, ledger, command, |checksum, down| {
+            ClosingRow::Adopted { checksum, down }
+        });
+        for migration in &mut plan.migrations {
+            let state = ledger.migrations().get(&migration.version);
+            if state.is_some_and(MigrationState::is_partly_applied) {
+                return Err(PlanError::MigrationPartlyApplied {
+                    version: migration.version.get(),
+                });
+            }
+            migration.statements.clear();
+        }
+        Ok(plan)
     }
 }
 
@@ -87,6 +113,7 @@ fn pending_migrations(
     source: &Source,
     ledger: &LedgerState,
     command: UpCommand,
+    closing_row: fn(Checksum, Vec<String>) -> ClosingRow,
 ) -> Vec<PlannedMigration> {
     source
         .migrations()
@@ -104,22 +131,18 @@ fn pending_migrations(
                 Section::Up,
                 attempt_of(ledger, file.version()),
             ),
-            closing_row: applied_row(file),
+            closing_row: closing_row(file.checksum(), stored_down(file)),
         })
         .collect()
 }
 
-/// The row `applied` of a migration as its file is now.
-fn applied_row(file: &Migration) -> ClosingRow {
-    let down = match file.down() {
+/// The down that the closing row of a migration holds, as its file is now.
+fn stored_down(file: &Migration) -> Vec<String> {
+    match file.down() {
         Down::Statements(statements) => statements
             .iter()
             .map(|statement| statement.text().to_string())
             .collect(),
         Down::Irreversible => Vec::new(),
-    };
-    ClosingRow::Applied {
-        checksum: file.checksum(),
-        down,
     }
 }

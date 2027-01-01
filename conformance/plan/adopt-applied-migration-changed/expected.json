@@ -1,0 +1,1 @@
+{ "error": { "kind": "applied-migration-changed", "version": 2, "file": "0002_add_note.sql" } }
