@@ -6,12 +6,10 @@ mod dry_run;
 mod failure;
 mod history;
 mod ledger_database;
-mod lock;
-mod lock_check;
-mod parse_check;
 mod refusal;
 mod resolve;
 mod status;
+mod step;
 mod unlock;
 mod up;
 

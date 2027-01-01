@@ -3,8 +3,9 @@
 
 use housemartin_core::{DownCommand, Plan, UpCommand};
 
-use super::error::RunError;
-use super::{Command, Runner, Target, ledger, parse_check};
+use super::Command;
+use crate::run::error::RunError;
+use crate::run::{Runner, Target, ledger, ledger_writer, parse_check};
 
 /// A caller can review this down without holding the lock, so another run may go ahead.
 #[derive(Debug)]
@@ -32,7 +33,7 @@ impl PreparedDown<'_> {
 
     pub(super) async fn check(
         &self,
-        writer: &ledger::LedgerWriter<'_>,
+        writer: &ledger_writer::LedgerWriter<'_>,
         plan: Option<&Plan>,
     ) -> Result<(), RunError> {
         self.check_target(writer.target).await?;

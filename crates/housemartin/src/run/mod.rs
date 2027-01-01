@@ -1,36 +1,27 @@
 //! The runner takes a lock before writing to the ledger. A status, a history or a dry run only
 //! reads.
 
-mod dry_run;
+mod command;
 mod error;
-mod history;
 mod ledger;
+mod ledger_writer;
 mod lock;
 mod parse_check;
 mod request_error;
-mod resolve;
 mod revision;
 mod statement;
-mod status;
-mod unlock;
 
 use clickhouse::Client;
 use clickhouse::query::Query;
 use clickhouse::sql::Identifier;
-use housemartin_core::{
-    DownCommand, LedgerState, Plan, PlanError, Section, Settings, Source, UpCommand,
-};
+use housemartin_core::{Settings, Source};
 
 use error::request_failed;
-use ledger::LedgerWriter;
 
-pub use dry_run::PreparedDown;
+pub use command::{History, HistoryRow, PreparedDown, Resolution, Status};
 pub use error::{LockHolder, RunError, StatementWithNoOutcome};
-pub use history::{History, HistoryRow};
 pub use request_error::RequestError;
-pub use resolve::Resolution;
 pub use revision::{InvalidLedgerRevision, LedgerRevision};
-pub use status::Status;
 
 /// Carries out an `up` or a `down` on one target, records a person's `resolve`, clears a stale
 /// lock with `unlock` and looks at the target with `status` and `history`. A dry run shows what
@@ -79,30 +70,6 @@ struct Target<'a> {
 struct LockedRun<'a> {
     target: &'a Target<'a>,
     holder: &'a LockHolder,
-}
-
-/// What an up or a down, or a dry run of one, was asked to do.
-#[derive(Clone, Copy)]
-enum Command {
-    Up(UpCommand),
-    Down(DownCommand),
-}
-
-impl Command {
-    /// The section whose statements the command sends.
-    fn section(self) -> Section {
-        match self {
-            Self::Up(_) => Section::Up,
-            Self::Down(_) => Section::Down,
-        }
-    }
-
-    fn plan(self, source: &Source, ledger: &LedgerState) -> Result<Plan, PlanError> {
-        match self {
-            Self::Up(command) => Plan::up(source, ledger, command),
-            Self::Down(command) => Plan::down(ledger, command),
-        }
-    }
 }
 
 impl Runner {
@@ -199,46 +166,6 @@ impl Runner {
         Ok(self)
     }
 
-    /// Applies the pending migrations of the source and returns the plan that it carried out.
-    /// The first run on a target creates the ledger, so there is no step before it.
-    ///
-    /// The run reads its lock before each row that it writes and before it releases the lock. When
-    /// the lock is no longer its own, because it was cleared or replaced while the run was alive,
-    /// the run stops and ends with [`RunError::LockLost`].
-    ///
-    /// Dropping the future, as a timeout or a `select` can, may leave a lock or a
-    /// statement marked as started. Check [`Runner::status`] and inspect the target before proceeding.
-    ///
-    /// # Errors
-    ///
-    /// The first thing that ended the run. [`RunError::kind`] names it, and its message says what
-    /// to do next.
-    pub async fn up(&self, command: UpCommand) -> Result<Plan, RunError> {
-        self.run(Command::Up(command), None).await
-    }
-
-    /// Reverts applied migrations with the down that the ledger holds, and returns the plan that
-    /// it carried out. The source is used for its settings only. For a down that needs
-    /// confirmation, use [`Runner::prepare_down`] instead.
-    ///
-    /// The run checks its lock before each write and before releasing it. If the lock was
-    /// cleared or replaced, the run stops with [`RunError::LockLost`] as the cause.
-    ///
-    /// Dropping the future, as a timeout or a `select` can, may leave a lock or a
-    /// statement marked as started. Check [`Runner::status`] and inspect the target before proceeding.
-    ///
-    /// # Errors
-    ///
-    /// Once the runner accepts the plan under the lock, a failure gives [`RunError::DownInterrupted`].
-    /// Match its `error` for the original cause and use [`RunError::kind`] for that cause's kind.
-    ///
-    /// Check [`Runner::status`] and inspect the target and lock. If all planned reversions were
-    /// confirmed, the down is complete. If work remains, review a fresh plan with
-    /// `DownCommand::To(version_to_keep)` because repeating a count can revert more migrations.
-    pub async fn down(&self, command: DownCommand) -> Result<Plan, RunError> {
-        self.run(Command::Down(command), None).await
-    }
-
     /// Only the server knows which database it selected when the client supplied no name.
     async fn target(&self) -> Result<Target<'_>, RunError> {
         let mut client = self.client.clone().with_setting("use_query_cache", "0");
@@ -301,67 +228,6 @@ impl Runner {
                 .with_setting("insert_quorum_parallel", "0");
         }
         Ok(target)
-    }
-
-    async fn under_lock<T>(
-        &self,
-        prepared: Option<&PreparedDown<'_>>,
-        work: impl AsyncFnOnce(LockedRun<'_>) -> Result<T, RunError>,
-    ) -> Result<T, RunError> {
-        let target = self.run_target().await?;
-        if let Some(prepared) = prepared {
-            // A stale confirmation must give `down-changed` before a binding error can mask it.
-            prepared.check_target(&target).await?;
-        }
-        ledger::check_before_lock(&target).await?;
-        ledger::create_database(&target).await?;
-        let holder = lock::take(&target).await?;
-        target.then_release(holder, work).await
-    }
-
-    async fn run(
-        &self,
-        command: Command,
-        prepared: Option<&PreparedDown<'_>>,
-    ) -> Result<Plan, RunError> {
-        let mut down = None;
-        let mut reverted = Vec::new();
-        self.under_lock(prepared, async |run| {
-            let (mut writer, state) = LedgerWriter::open(run).await?;
-            let plan = command.plan(&self.source, &state);
-            if let Some(prepared) = prepared {
-                prepared.check(&writer, plan.as_ref().ok()).await?;
-            }
-            let plan = plan?;
-            if let Command::Down(_) = command {
-                let planned = plan.migrations().len();
-                let mut applied = state
-                    .migrations()
-                    .iter()
-                    .rev()
-                    .filter(|(_, migration)| migration.applied().is_some());
-                let version_to_keep = applied.nth(planned).map_or(0, |(version, _)| version.get());
-                down = Some((version_to_keep, planned));
-            }
-            parse_check::check(&run.target.client, &plan, command.section()).await?;
-            for migration in plan.migrations() {
-                statement::carry_out(&mut writer, migration, command.section()).await?;
-                if down.is_some() {
-                    reverted.push(migration.version().get());
-                }
-            }
-            Ok(plan)
-        })
-        .await
-        .map_err(|error| match down {
-            Some((version_to_keep, planned)) => RunError::DownInterrupted {
-                version_to_keep,
-                reverted,
-                planned,
-                error: Box::new(error),
-            },
-            None => error,
-        })
     }
 }
 

@@ -6,8 +6,8 @@ use housemartin::{
 };
 use tokio::sync::Notify;
 
-use super::failure::one_table;
 use crate::relay::Pause;
+use crate::run::failure::one_table;
 use crate::stored_row::row;
 use crate::target::{DatabaseUser, LOCK_BY_HAND, Target, holder_by_hand, macro_build, revision_of};
 
