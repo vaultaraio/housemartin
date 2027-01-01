@@ -14,6 +14,13 @@ use super::error::ExpectedError;
 pub(super) enum CommandFile {
     Up(UpArguments),
     Down(DownArguments),
+    Adopt(AdoptArguments),
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct AdoptArguments {
+    pub(super) to: u64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -87,6 +94,7 @@ struct ExpectedStatement {
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 enum ExpectedClosingRow {
     Applied { checksum: String, down: Vec<String> },
+    Adopted { checksum: String, down: Vec<String> },
     // The braces make serde refuse a key too many, which it lets pass for a variant without them.
     Reverted {},
 }
@@ -106,6 +114,10 @@ impl From<&PlannedMigration> for ExpectedMigration {
                 .collect(),
             closing_row: match migration.closing_row() {
                 ClosingRow::Applied { checksum, down } => ExpectedClosingRow::Applied {
+                    checksum: checksum.to_string(),
+                    down: down.clone(),
+                },
+                ClosingRow::Adopted { checksum, down } => ExpectedClosingRow::Adopted {
                     checksum: checksum.to_string(),
                     down: down.clone(),
                 },

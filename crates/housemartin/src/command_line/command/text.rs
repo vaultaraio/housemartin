@@ -2,7 +2,7 @@
 //! it: which server, who holds the lock, a plan before and after its run, a count of migrations.
 
 use super::server::Server;
-use crate::{LockHolder, Plan, PlannedMigration, Section};
+use crate::{LockHolder, Plan, PlannedMigration};
 
 /// The lines that say which server a command works on, and which database and which cluster when
 /// one is named. Each line has its line end.
@@ -32,8 +32,7 @@ pub(super) fn lock_text(holder: &LockHolder) -> String {
 
 /// The text of a plan that nothing has carried out yet. It ends with the words that nothing was
 /// changed only when nothing will follow it: in a dry run and when the plan is empty.
-pub(super) fn plan_text(plan: &Plan, section: Section, is_dry_run: bool) -> String {
-    let (verb, _) = verbs(section);
+pub(super) fn plan_text(plan: &Plan, verb: &str, is_dry_run: bool) -> String {
     let would = format!("would {verb}");
     let mut lines = Vec::new();
     for migration in plan.migrations() {
@@ -59,8 +58,7 @@ pub(super) fn plan_text(plan: &Plan, section: Section, is_dry_run: bool) -> Stri
 }
 
 /// The text of a plan that a run has carried out.
-pub(super) fn outcome_text(plan: &Plan, section: Section) -> String {
-    let (verb, done) = verbs(section);
+pub(super) fn outcome_text(plan: &Plan, verb: &str, done: &str) -> String {
     let mut lines: Vec<String> = plan
         .migrations()
         .iter()
@@ -90,13 +88,6 @@ pub(super) fn counted(count: usize) -> String {
         String::from("1 migration")
     } else {
         format!("{count} migrations")
-    }
-}
-
-fn verbs(section: Section) -> (&'static str, &'static str) {
-    match section {
-        Section::Up => ("apply", "applied"),
-        Section::Down => ("revert", "reverted"),
     }
 }
 

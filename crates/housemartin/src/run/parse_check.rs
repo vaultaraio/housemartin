@@ -9,7 +9,7 @@ use super::request_error::RequestError;
 /// A second failure must preserve the server's first refusal of the whole text.
 type ParseErrors = (RequestError, Option<RequestError>);
 
-/// An up must also check each down before storing it in the ledger.
+/// An up and an adopt must also check each down before storing it in the ledger.
 pub(super) async fn check(client: &Client, plan: &Plan, section: Section) -> Result<(), RunError> {
     for migration in plan.migrations() {
         let statements = migration
@@ -17,7 +17,7 @@ pub(super) async fn check(client: &Client, plan: &Plan, section: Section) -> Res
             .iter()
             .map(|statement| (section, statement.position(), statement.text()));
         let down = match migration.closing_row() {
-            ClosingRow::Applied { down, .. } => down.as_slice(),
+            ClosingRow::Applied { down, .. } | ClosingRow::Adopted { down, .. } => down.as_slice(),
             ClosingRow::Reverted => &[],
         };
         let down = (1..)

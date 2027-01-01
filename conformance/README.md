@@ -23,9 +23,9 @@ conformance/
     <case-name>/
       ledger.json    the rows of the ledger
       expected.json  the state of the ledger, or the error
-  plan/              cases for the plan of an up and of a down
+  plan/              cases for the plan of an up, of a down and of an adopt
     <case-name>/
-      source/        the files of the source, in a case of an up that has any
+      source/        the files of the source, in a case of an up or an adopt that has any
       ledger.json    the rows of the ledger
       command.json   the command
       expected.json  the plan, or the error
@@ -48,7 +48,7 @@ conformance/
     answers.json     the server's answers, with its version and the date
 ```
 
-A case is one folder. Nothing else may sit in `conformance/` or in a case folder, and nothing but the two files may sit in `captures/`. A case folder in `ledger/` holds exactly `ledger.json` and `expected.json`. A case folder in `plan/` holds `ledger.json`, `command.json`, `expected.json` and, for an up with files, `source/`. A case folder in `listing/` holds `ledger.json`, `expected.json` and, when the source has files, `source/`. A case folder in `parse-check/` holds exactly `statement.json` and `expected.json`. A case folder in `resolve/` holds exactly `ledger.json`, `command.json` and `expected.json`. The Rust test fails on a stray file, such as a `.DS_Store` that Finder writes, and names it. That is on purpose: a case that is not read is a case that does not protect anyone.
+A case is one folder. Nothing else may sit in `conformance/` or in a case folder, and nothing but the two files may sit in `captures/`. A case folder in `ledger/` holds exactly `ledger.json` and `expected.json`. A case folder in `plan/` holds `ledger.json`, `command.json`, `expected.json` and, for an up or an adopt with files, `source/`. A case folder in `listing/` holds `ledger.json`, `expected.json` and, when the source has files, `source/`. A case folder in `parse-check/` holds exactly `statement.json` and `expected.json`. A case folder in `resolve/` holds exactly `ledger.json`, `command.json` and `expected.json`. The Rust test fails on a stray file, such as a `.DS_Store` that Finder writes, and names it. That is on purpose: a case that is not read is a case that does not protect anyone.
 
 ## The input of a case
 
@@ -214,17 +214,18 @@ Every key is written in every case.
 A case in `plan/` asks for [the plan](../docs/format.md#the-plan) of one command.
 
 - `ledger.json` holds the rows of a ledger, in the form of [the cases in `ledger/`](#the-input-of-a-case-in-ledger). Read it into the state of the ledger. It is always a ledger that the format accepts.
-- `command.json` holds one JSON object with one key, `up` or `down`:
+- `command.json` holds one JSON object with one key, `up`, `down` or `adopt`:
 
 ```json
 { "up": {} }
 { "up": { "to": 2 } }
 { "down": { "count": 1 } }
 { "down": { "to": 0 } }
+{ "adopt": { "to": 2 } }
 ```
 
-  The value of `up` is an object that is empty or holds `to`. The value of `down` is an object with exactly one key, `count` or `to`. Each number is a JSON number up to 18446744073709551615, and `count` is at least 1.
-- `source/` holds the source of an up, with its files as in `read/`. It is absent when the source has no file. The source is always one that the format accepts. A case of a down holds no source, because a down takes none.
+  The value of `up` is an object that is empty or holds `to`. The value of `down` is an object with exactly one key, `count` or `to`. The value of `adopt` is an object with exactly one key, `to`. Each number is a JSON number up to 18446744073709551615, and `count` is at least 1.
+- `source/` holds the source of an up or an adopt, with its files as in `read/`. It is absent when the source has no file. The source is always one that the format accepts. A case of a down holds no source, because a down takes none.
 
 ## The expected result of a case in `plan/`
 
@@ -252,10 +253,10 @@ A case in `plan/` asks for [the plan](../docs/format.md#the-plan) of one command
 }
 ```
 
-- `migrations` holds the migrations of the plan in the order in which they are carried out: ascending version for an up, descending version for a down.
-- `statements` holds the statements to send, in ascending position. It is `[]` when only the closing row is left.
-- `closing_row` of an up has `kind` `applied`, the `checksum` of the file and `down`, which is `[]` when the migration is irreversible. That of a down is `{ "kind": "reverted" }`.
-- `ahead` holds the versions of the applied migrations that have no file in the source, in ascending order. The plan of an up always has it, and the plan of a down never does.
+- `migrations` holds the migrations of the plan in the order in which they are carried out: ascending version for an up or an adopt, descending version for a down.
+- `statements` holds the statements to send, in ascending position. It is `[]` when only the closing row is left, and in every migration of an adopt.
+- `closing_row` of an up has `kind` `applied`, the `checksum` of the file and `down`, which is `[]` when the migration is irreversible. That of a down is `{ "kind": "reverted" }`. That of an adopt has `kind` `adopted`, with the `checksum` and the `down` that the `applied` row of an up would have.
+- `ahead` holds the versions of the applied migrations that have no file in the source, in ascending order. The plan of an up or an adopt always has it, and the plan of a down never does.
 
 Every key is written in every case, apart from `ahead` in a down. A checksum in a case comes from [the command for checksums](#how-a-case-gets-its-expected-checksum), never from the code under test.
 
@@ -417,6 +418,7 @@ The command makes a scratch database named `housemartin_capture`, refuses to run
 - A statement of the other section in an attempt is not looked at by the plan, although the checks for a waiting statement and for a migration that stopped partway look at both sections.
 - Only an applied migration puts a target ahead.
 - `up --to 0` is refused, because no migration has version 0. `down --to 0` is not.
+- An adopt makes every check of `up --to N` first, and only then looks for a partly applied migration, among the migrations of its plan only.
 - A resolve may name any statement of the attempt, also one of a down for a pending migration. It does not ask whether the migration is applied.
 - A row of a statement from before the attempt names no statement to resolve.
 - Version 0 and position 0 name no statement.

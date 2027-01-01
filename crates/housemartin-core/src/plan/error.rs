@@ -5,7 +5,7 @@ use alloc::string::String;
 
 use crate::migration::Section;
 
-/// Why there is no plan for an up or a down.
+/// Why there is no plan for an up, a down or an adopt.
 ///
 /// The text of a message is for people and may change. [`PlanError::kind`] is the error's stable
 /// name in the format.
@@ -24,25 +24,25 @@ pub enum PlanError {
         /// The place of the statement in its section.
         position: u32,
     },
-    /// An up was asked for while a down stopped partway.
+    /// An up or an adopt was asked for while a down stopped partway.
     #[error(
-        "migration {version} is partly reverted, so no up can run; finish it with down, or resolve its statements"
+        "migration {version} is partly reverted, so no up or adopt can run; finish it with down, or resolve its statements"
     )]
     MigrationPartlyReverted {
         /// The version of the migration.
         version: u64,
     },
-    /// A down was asked for while an up stopped partway.
+    /// A down or an adopt was asked for while an up stopped partway.
     #[error(
-        "migration {version} is partly applied, so no down can run; finish it with up, or resolve its statements"
+        "migration {version} is partly applied, so no down can run and it cannot be adopted; finish it with up, or resolve its statements"
     )]
     MigrationPartlyApplied {
         /// The version of the migration.
         version: u64,
     },
-    /// `up --to` names a version that the source does not hold.
+    /// `up --to` or `adopt --to` names a version that the source does not hold.
     #[error(
-        "the source holds no migration with version {version}; give up --to a version that the source holds"
+        "the source holds no migration with version {version}; give --to a version that the source holds"
     )]
     VersionNotInSource {
         /// The version that was given.

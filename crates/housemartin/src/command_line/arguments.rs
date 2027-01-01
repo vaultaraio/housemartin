@@ -69,6 +69,8 @@ pub(super) enum SharedCommand {
     Up(UpArguments),
     #[command(about = "Revert applied migrations, after it shows its plan and asks")]
     Down(DownArguments),
+    #[command(about = "Record migrations as applied without running them, after it asks")]
+    Adopt(AdoptArguments),
     #[command(
         about = "Record that a statement ran or did not run, after a person checked the target"
     )]
@@ -164,6 +166,28 @@ impl DownArguments {
             .xor(self.to.map(DownCommand::To))
             .expect("the parser takes exactly one of the count and `--to`")
     }
+}
+
+#[derive(Debug, Args)]
+pub(super) struct AdoptArguments {
+    #[command(flatten)]
+    pub(super) server: ServerOptions,
+    #[arg(
+        long,
+        value_name = "VERSION",
+        help = "Record up to this version, the version included"
+    )]
+    pub(super) to: u64,
+    #[arg(long, help = "Print what would be recorded, and change nothing")]
+    pub(super) dry_run: bool,
+    #[arg(long, help = "Do not ask before the migrations are recorded")]
+    pub(super) yes: bool,
+    #[arg(
+        long,
+        value_name = "TEXT",
+        help = "A text of your own for every row of this run in the ledger, stored as given"
+    )]
+    pub(super) label: Option<String>,
 }
 
 /// The options of every command that needs a server.

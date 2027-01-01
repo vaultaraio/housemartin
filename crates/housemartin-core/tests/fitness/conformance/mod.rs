@@ -178,6 +178,12 @@ impl Run {
                 let result = Plan::down(&ledger, arguments.command());
                 Ok(self.compare(result, &expected, down_problems))
             }
+            CommandFile::Adopt(arguments) => {
+                let expected: Expected<ExpectedUpPlan> = case.json("expected.json")?;
+                let source = accepted_source(&case, folder)?;
+                let result = Plan::adopt(&source, &ledger, arguments.to);
+                Ok(self.compare(result, &expected, up_problems))
+            }
         }
     }
 

@@ -1,5 +1,5 @@
-//! The commands of the runner. An `up` and a `down` are here, with what every run of them does
-//! under the lock. The other commands are in the files of this folder.
+//! The commands of the runner. An `up`, a `down` and an adopt are here, with what every run of
+//! them does under the lock. The other commands are in the files of this folder.
 
 mod dry_run;
 mod history;
@@ -18,18 +18,19 @@ pub use history::{History, HistoryRow};
 pub use resolve::Resolution;
 pub use status::Status;
 
-/// What an up or a down, or a dry run of one, was asked to do.
+/// What an up, a down or an adopt, or a dry run of one, was asked to do.
 #[derive(Clone, Copy)]
 enum Command {
     Up(UpCommand),
     Down(DownCommand),
+    Adopt(u64),
 }
 
 impl Command {
     /// The section whose statements the command sends.
     fn section(self) -> Section {
         match self {
-            Self::Up(_) => Section::Up,
+            Self::Up(_) | Self::Adopt(_) => Section::Up, // An adopt sends no statement.
             Self::Down(_) => Section::Down,
         }
     }
@@ -38,6 +39,7 @@ impl Command {
         match self {
             Self::Up(command) => Plan::up(source, ledger, command),
             Self::Down(command) => Plan::down(ledger, command),
+            Self::Adopt(version) => Plan::adopt(source, ledger, version),
         }
     }
 }
@@ -81,6 +83,16 @@ impl Runner {
     /// `DownCommand::To(version_to_keep)` because repeating a count can revert more migrations.
     pub async fn down(&self, command: DownCommand) -> Result<Plan, RunError> {
         self.run(Command::Down(command), None).await
+    }
+
+    /// Records the pending migrations up to `version` as applied, under the lock, and runs none.
+    /// It does not check what the target holds. [`Runner::up`] says more about a run.
+    ///
+    /// # Errors
+    ///
+    /// The first thing that ended the run. A migration that is partly applied is not adopted.
+    pub async fn adopt(&self, version: u64) -> Result<Plan, RunError> {
+        self.run(Command::Adopt(version), None).await
     }
 
     async fn under_lock<T>(

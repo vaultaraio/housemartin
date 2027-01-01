@@ -2,13 +2,13 @@
 
 use std::process::ExitCode;
 
-use super::hint::{as_written, new_hint};
-use super::{SOUND, TestFolder, program, run, tool_in};
+use crate::command_line::hint::{as_written, new_hint};
+use crate::command_line::{Ran, SOUND, TestFolder, program, run, tool_in};
 
 #[test]
 fn a_sound_source_is_said_to_be_sound_with_the_number_of_its_migrations() {
     let folder = TestFolder::new("sound");
-    let checked = |ran: super::Ran, line: &str| {
+    let checked = |ran: Ran, line: &str| {
         assert_eq!(ran.status, ExitCode::SUCCESS, "{}", ran.err);
         assert_eq!(ran.out, format!("{line}\n"));
         assert_eq!(ran.err, "");

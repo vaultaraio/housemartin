@@ -210,9 +210,9 @@ async fn history_shows_every_row_and_adds_the_details_only_on_request() {
     }
     assert_eq!(target.rows().await, stored);
 
-    // No runner writes `refused` or `adopted` yet, and the format names the keys of both. On this
-    // disposable ledger, the `unknown` row and the `applied` row get those kinds and keep every
-    // other column.
+    // The runs above leave no row `refused` or `adopted`, and the format names the keys of both. On
+    // this disposable ledger, the `unknown` row and the `applied` row get those kinds and keep
+    // every other column.
     target
         .execute(&format!(
             "ALTER TABLE {ledger}.ledger UPDATE kind = if(seq = 2, 'refused', 'adopted') \
@@ -231,7 +231,7 @@ async fn history_shows_every_row_and_adds_the_details_only_on_request() {
     assert_eq!(report.rows[5].checksum.as_ref(), Some(&stored[5].checksum));
 }
 
-/// Leaves ten rows, with every kind that a runner writes, and a lock: a statement that fails and
+/// Leaves ten rows, with every kind that these runs write, and a lock: a statement that fails and
 /// is resolved, an up, a down after a resolve, an unlock, and a start whose answer is lost.
 async fn record_attempts(
     target: &Target,
