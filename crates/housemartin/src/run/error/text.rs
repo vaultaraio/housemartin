@@ -10,7 +10,7 @@ pub(super) fn other_way(cluster: Option<&str>) -> String {
     match cluster {
         None => format!("with a cluster named, and none is named now; {HOW_TO_NAME_A_CLUSTER}"),
         Some(cluster) => format!(
-            "on one server, and the cluster `{cluster}` is named now; no command turns it into the ledger of a cluster yet"
+            "on one server, and the cluster `{cluster}` is named now; no command turns it into the ledger of a cluster, so drop or rename that ledger's database on that server and then, with the cluster named, record the applied migrations again with `adopt --to <VERSION>` on the command line or `Runner::adopt` in a program; the rows of the old ledger are not carried over"
         ),
     }
 }

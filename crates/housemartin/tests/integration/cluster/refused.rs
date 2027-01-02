@@ -137,7 +137,10 @@ async fn a_ledger_that_was_made_the_other_way_is_refused() {
     let message = message_of(&up);
     let way = format!(
         "so it was made on one server, and the cluster `{}` is named now; no command turns it \
-         into the ledger of a cluster yet",
+         into the ledger of a cluster, so drop or rename that ledger's database on that server \
+         and then, with the cluster named, record the applied migrations again with \
+         `adopt --to <VERSION>` on the command line or `Runner::adopt` in a program; the rows of \
+         the old ledger are not carried over",
         cluster_name()
     );
     assert!(message.ends_with(&way), "{message}");
