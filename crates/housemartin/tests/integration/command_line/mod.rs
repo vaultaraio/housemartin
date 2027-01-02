@@ -1,17 +1,14 @@
 //! Runs the command line in this process, on folders that the tests make for themselves.
 
-mod adopt;
-mod confirm;
-mod down;
 mod frame;
 mod hint;
 mod history;
+mod plan;
 mod resolve;
 mod server;
 mod source;
 mod status;
 mod unlock;
-mod up;
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};

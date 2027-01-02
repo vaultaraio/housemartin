@@ -3,8 +3,8 @@
 
 use housemartin::{History, Resolution, Runner, Section, StatementToResolve, UpCommand};
 
-use super::failure::{create_the_missing_table, into_a_missing_table};
 use crate::relay::Pause;
+use crate::run::failure::{create_the_missing_table, into_a_missing_table};
 use crate::stored_row::StoredRow;
 use crate::target::{LOCK_BY_HAND, Target, holder_by_hand};
 

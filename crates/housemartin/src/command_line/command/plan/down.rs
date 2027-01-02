@@ -3,14 +3,14 @@
 
 use std::io::Write;
 
-use super::server::wait_for;
-use super::text::{counted, outcome_text, plan_text, server_text};
 use crate::command_line::CommandLine;
 use crate::command_line::arguments::DownArguments;
+use crate::command_line::command::server::wait_for;
+use crate::command_line::command::text::{counted, outcome_text, plan_text, server_text};
 use crate::command_line::error::{CommandLineError, write_result};
 use crate::{Plan, Source};
 
-pub(super) fn down(
+pub(crate) fn down(
     command_line: &CommandLine,
     arguments: &DownArguments,
     source: &Source,

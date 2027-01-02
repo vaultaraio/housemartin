@@ -3,13 +3,11 @@
 
 mod adopt;
 mod down;
-mod dry_run;
 mod failure;
-mod history;
 mod ledger_database;
+mod look;
 mod refusal;
 mod resolve;
-mod status;
 mod step;
 mod unlock;
 mod up;
