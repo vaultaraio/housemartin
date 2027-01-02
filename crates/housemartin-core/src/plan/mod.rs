@@ -45,16 +45,18 @@ impl Plan {
         &self.ahead
     }
 
-    /// Works out what a rebuild will do: the plan of a down to 0, then that of an up of everything.
+    /// Works out what a rebuild will do: a down to 0 that passes an irreversible migration, then
+    /// an up of everything.
     ///
     /// # Errors
     ///
-    /// `target-protected` unless the target is marked disposable, then what refuses that down.
+    /// `target-protected` unless the target is marked disposable, then a statement that waits for
+    /// a person, then a migration that is partly applied.
     pub fn rebuild(source: &Source, ledger: &LedgerState) -> Result<(Self, Self), PlanError> {
         if !ledger.is_disposable() {
             return Err(PlanError::TargetProtected);
         }
-        let down = Self::down(ledger, DownCommand::To(0))?;
+        let down = Self::down_of_a_rebuild(ledger)?;
         // That down leaves nothing applied and nothing stopped partway, as in an empty ledger.
         let up = Self::up(source, &LedgerState::default(), UpCommand::All)?;
         Ok((down, up))
@@ -83,8 +85,8 @@ impl PlannedMigration {
         &self.name
     }
 
-    /// The statements to send, in ascending position. It is empty when every statement is done and
-    /// only the closing row is left, and always in an adopt.
+    /// The statements to send, in ascending position. It is empty when only the closing row is
+    /// left, for an irreversible migration that a rebuild passes, and always in an adopt.
     #[must_use]
     pub fn statements(&self) -> &[PlannedStatement] {
         &self.statements

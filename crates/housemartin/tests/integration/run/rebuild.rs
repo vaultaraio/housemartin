@@ -2,7 +2,7 @@
 //! nothing.
 
 use housemartin::{
-    ListedState, Mark, Plan, PlanError, RunError, Runner, Section, Source, UpCommand,
+    DownCommand, ListedState, Mark, Plan, PlanError, RunError, Runner, Section, Source, UpCommand,
 };
 
 use super::adopt::table_with_a_down;
@@ -115,21 +115,53 @@ async fn a_rebuild_of_a_protected_target_is_refused_and_changes_nothing() {
 
 #[tokio::test]
 #[ignore = "needs a ClickHouse server"]
-async fn an_irreversible_migration_refuses_a_rebuild_and_nothing_changes() {
+async fn a_rebuild_passes_an_irreversible_migration_that_a_down_refuses() {
     let target = Target::new().await;
+    let backfill = format!(
+        "INSERT INTO {}.first SELECT number FROM numbers(3);\n-- housemartin:irreversible\n",
+        target.data
+    );
     let source = target.source(&[
         ("0001_first.sql", table_with_a_down(&target, "first")),
-        (
-            "0002_second.sql",
-            String::from("SELECT 1;\n-- housemartin:irreversible\n"),
-        ),
+        ("0002_backfill.sql", backfill),
     ]);
     let runner = applied_with_data(&target, source).await;
+    assert_eq!(rows_in_first(&target).await, 4);
+    let before = target.rows().await;
 
-    let error = refused_rebuild(&target, &runner).await;
-
+    let error = runner
+        .down(DownCommand::To(0))
+        .await
+        .expect_err("the down is refused");
     let irreversible = PlanError::IrreversibleMigration { version: 2 };
     assert_eq!(error, RunError::Plan(irreversible));
+    let (down, up) = runner.rebuild().await.expect("the rebuild succeeds");
+
+    assert_eq!(versions(&down), [2, 1]);
+    assert_eq!(versions(&up), [1, 2]);
+    assert_eq!(rows_in_first(&target).await, 3);
+    let rows = target.rows().await;
+    let (old, new) = rows.split_at(before.len());
+    assert_eq!(old, before);
+    let written: Vec<(&str, u64, &str)> = new
+        .iter()
+        .map(|row| (row.kind.as_str(), row.version, row.section.as_str()))
+        .collect();
+    assert_eq!(
+        written,
+        [
+            ("reverted", 2, ""),
+            ("started", 1, "down"),
+            ("finished", 1, "down"),
+            ("reverted", 1, ""),
+            ("started", 1, "up"),
+            ("finished", 1, "up"),
+            ("applied", 1, ""),
+            ("started", 2, "up"),
+            ("finished", 2, "up"),
+            ("applied", 2, ""),
+        ]
+    );
 }
 
 #[tokio::test]

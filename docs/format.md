@@ -401,7 +401,7 @@ A row is about a statement of a migration, about a migration as a whole, or abou
 | `unknown` | a statement | After any other failure, a lost connection included | `version`, `name`, `section`, `position`, `error_code`, `message`, `elapsed_ms` |
 | `resolved` | a statement | When a person says whether the statement ran | `version`, `name`, `section`, `position`, `ran` |
 | `applied` | a migration | After the last statement of the up finished | `version`, `name`, `checksum`, `down` |
-| `reverted` | a migration | After the last statement of the stored down finished | `version`, `name` |
+| `reverted` | a migration | After the last statement of the stored down finished. In a [rebuild](#the-plans-of-a-rebuild), also for an irreversible migration, with no statement sent | `version`, `name` |
 | `adopted` | a migration | When a migration is adopted, without running it | `version`, `name`, `checksum`, `down` |
 | `unlocked` | the target | When a person clears the lock | `version` (which is 0), `message` |
 | `disposable` | the target | When a person marks the target as disposable | `version` (which is 0) |
@@ -536,14 +536,14 @@ Nothing is compared with the target. An `adopt` takes a person's word that the t
 
 ### The plans of a rebuild
 
-A `rebuild` reverts every applied migration and applies every migration of the source again, on a target that is marked disposable ([record 0084](adr/0084-a-rebuild-sends-only-the-statements-of-the-migrations.md)). It is two plans, carried out in this order in one run:
+A `rebuild` reverts every applied migration and applies every migration of the source again, on a target that is marked disposable ([record 0084](adr/0084-a-rebuild-sends-only-the-statements-of-the-migrations.md), [record 0085](adr/0085-a-rebuild-passes-an-irreversible-migration.md)). It is two plans, carried out in this order in one run:
 
-1. The plan of `down --to 0` on the state of the ledger: every applied migration in descending version, each with its stored down.
+1. The plan of `down --to 0` on the state of the ledger, with one difference: an irreversible migration does not refuse it. It holds every applied migration in descending version, each with its stored down. An applied migration whose stored down is empty is in it with no statement and the closing row `reverted`: nothing is sent for it, and its row is written in its turn.
 2. The plan of an `up` of every migration of the source on an empty state. It gives the same plan as the state that the first plan leaves, because there nothing is applied and nothing has stopped partway.
 
-A `rebuild` is refused with `target-protected` when the target is [protected](#the-state-of-a-ledger), and this check comes first. It is then refused for every reason that `down --to 0` is refused, in the order of the checks of that `down`. After those checks no reason of an `up` is left, so the source is not compared with the ledger. So a file that was edited since it was applied is applied as it is now, and an applied migration with no file is reverted and not applied again.
+A `rebuild` is refused with `target-protected` when the target is [protected](#the-state-of-a-ledger), and this check comes first. It is then refused with `statement-waiting-for-a-person` and with `migration-partly-applied`, as a `down` is and in that order. It is never refused with `irreversible-migration`: the mark says that the data of the target may be destroyed, and what an irreversible migration did to a table goes when the down of the migration that made the table drops it. After those checks no reason of an `up` is left, so the source is not compared with the ledger. So a file that was edited since it was applied is applied as it is now, and an applied migration with no file is reverted and not applied again.
 
-Both plans are made before anything is sent. A rebuild sends no statement of its own: it sends the statements of the stored downs and of the files, and it leaves the rows that a `down` and an `up` leave. There is no kind of row for a rebuild. When nothing is applied the first plan is empty, and when the source holds no migration the second one is.
+Both plans are made before anything is sent. A rebuild sends no statement of its own: it sends the statements of the stored downs and of the files, and it leaves the rows that a `down` and an `up` leave. There is no kind of row for a rebuild. When nothing is applied the first plan is empty, and when the source holds no migration the second one is. When an irreversible migration itself created something that no other down removes, that thing stays, so the `up` fails on the statement that creates it again, unless that statement says `IF NOT EXISTS`, and the error names the statement. A rebuild also fails when an irreversible migration removed something that an older down drops: that down fails, and the error names the statement.
 
 ### The refusals of a plan
 
@@ -559,7 +559,7 @@ Both plans are made before anything is sent. A rebuild sends no statement of its
 | `applied-migration-missing` | `up`, `adopt` | An applied migration has no file, and its version is below the highest version in the source ([record 0050](adr/0050-an-applied-migration-whose-file-is-not-in-the-source.md)). With a source that holds no migration this never holds | `version`, `name` (the name in the state) |
 | `pending-below-applied` | `up`, `adopt` | A pending migration of the source has a version strictly below the highest version that the ledger shows as applied or partly applied ([record 0069](adr/0069-a-partly-applied-migration-blocks-earlier-versions.md)). This holds with both kinds of numbering, even when the higher migration has no file or is above the limit of `up --to` | `version`, `file`, `highest_applied` (that highest version) |
 | `done-statement-changed` | `up`, `adopt` | A done statement of the up of a pending migration was changed or removed, as below ([record 0010](adr/0010-after-a-failure.md), [record 0037](adr/0037-a-migration-that-stopped-partway.md)) | `version`, `position` |
-| `irreversible-migration` | `down`, `rebuild` | A migration that the down would revert is irreversible: its stored down is empty ([record 0006](adr/0006-down-migrations.md)) | `version` |
+| `irreversible-migration` | `down` | A migration that the down would revert is irreversible: its stored down is empty ([record 0006](adr/0006-down-migrations.md)) | `version` |
 | `target-protected` | `rebuild` | The target is protected: the latest of its `disposable` and `protected` rows is not `disposable`, or it has neither | none |
 
 `file` is the name of a file of the source, as given, and `section` is `up` or `down`.
@@ -600,7 +600,8 @@ For an `adopt`:
 For a `rebuild`:
 
 1. `target-protected`.
-2. The checks of `down --to 0`, in their order.
+2. `statement-waiting-for-a-person`, as for an `up`.
+3. `migration-partly-applied`: the lowest version.
 
 ### What a plan does not check
 
@@ -1639,7 +1640,7 @@ Each error has a stable kind name. A program that must tell errors apart uses th
 | `applied-migration-missing` | An applied migration has no file and is below the highest version in the source | `version`, `name` |
 | `pending-below-applied` | A pending migration of the source is below the highest applied or partly applied version | `version`, `file`, `highest_applied` |
 | `done-statement-changed` | A statement that is done was changed or removed | `version`, `position` |
-| `irreversible-migration` | A `down` or a `rebuild` would revert an irreversible migration | `version` |
+| `irreversible-migration` | A `down` would revert an irreversible migration | `version` |
 | `target-protected` | A `rebuild` finds a target that is not marked disposable | none |
 | `statement-not-resolvable` | A `resolve` names a statement that the ledger does not hold to resolve | `version`, `section`, `position` |
 
