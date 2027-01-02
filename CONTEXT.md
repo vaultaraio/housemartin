@@ -67,7 +67,7 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 **Waiting for a person** — the state of a statement that is unknown: its latest row in the attempt is `unknown`, or `started` with no row after it.
 **Pending** — in the source, not yet applied to the target. Also said of a migration of a ledger that is not applied: its latest `applied`, `adopted` or `reverted` row is `reverted`, or it has none of the three.
 **Applied** — said of a migration whose up finished, or that was adopted, and that was not reverted since. Its latest `applied`, `adopted` or `reverted` row in the ledger is `applied` or `adopted`.
-**Reverted** — applied, then undone by its down. The ledger keeps both events, and the migration is pending again. _Avoid_: rolled back, downgraded.
+**Reverted** — applied, then undone by its down, or passed by a rebuild when it is irreversible. The ledger keeps both events, and the migration is pending again. _Avoid_: rolled back, downgraded.
 **Failed** — recorded in the ledger as started and not finished. A failed statement is either refused or unknown. _Avoid_: dirty.
 **Refused** — failed, and proven not to have run. The next up sends the statement again.
 **Refused list** — the list, in the format, of the failures that prove a statement never started.
@@ -85,7 +85,7 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 **Protected** — said of a target that is not disposable, as every target is until a person marks it as disposable.
 **Mark** — what the ledger of a target says of whether its data may be destroyed: disposable or protected. Also the command that sets it.
 **Drift** — the source, the ledger and the target's real schema no longer agree. _Avoid_: mismatch.
-**Rebuild** — reverting every applied migration of a disposable target with its stored down and applying every migration of the source again, in one run. It empties no database. Also the command that does it.
+**Rebuild** — reverting every applied migration of a disposable target with its stored down and applying every migration of the source again, in one run. An irreversible migration has no stored down: nothing is sent for it, and the ledger records it as reverted. It empties no database. Also the command that does it.
 **Build** — the text that names the program that ran a command, recorded on each row of the ledger. Not the act of compiling a program.
 **Label** — the text that a caller passes for one run, recorded on each row of the ledger.
 

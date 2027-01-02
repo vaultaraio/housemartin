@@ -255,7 +255,7 @@ A case in `plan/` asks for [the plan](../docs/format.md#the-plan) of one command
 ```
 
 - `migrations` holds the migrations of the plan in the order in which they are carried out: ascending version for an up or an adopt, descending version for a down.
-- `statements` holds the statements to send, in ascending position. It is `[]` when only the closing row is left, and in every migration of an adopt.
+- `statements` holds the statements to send, in ascending position. It is `[]` when only the closing row is left, for an irreversible migration in the `down` of a rebuild, and in every migration of an adopt.
 - `closing_row` of an up has `kind` `applied`, the `checksum` of the file and `down`, which is `[]` when the migration is irreversible. That of a down is `{ "kind": "reverted" }`. That of an adopt has `kind` `adopted`, with the `checksum` and the `down` that the `applied` row of an up would have.
 - `ahead` holds the versions of the applied migrations that have no file in the source, in ascending order. The plan of an up or an adopt always has it, and the plan of a down never does.
 

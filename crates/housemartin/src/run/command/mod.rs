@@ -99,6 +99,7 @@ impl Runner {
 
     /// Reverts every applied migration, then applies every migration of the source, under one
     /// lock and after the server parsed both plans. Returns the plan of the down, then of the up.
+    /// An irreversible migration does not refuse it, and nothing is sent to revert it.
     ///
     /// # Errors
     ///
