@@ -3,11 +3,11 @@
 
 use std::io::Write;
 
-use super::text::counted;
 use crate::Source;
+use crate::command_line::command::text::counted;
 use crate::command_line::error::{CommandLineError, write_result};
 
-pub(super) fn check(source: &Source, out: &mut dyn Write) -> Result<(), CommandLineError> {
+pub(crate) fn check(source: &Source, out: &mut dyn Write) -> Result<(), CommandLineError> {
     let migrations = counted(source.migrations().len());
     write_result(out, format_args!("the source is sound: {migrations}\n"))
 }

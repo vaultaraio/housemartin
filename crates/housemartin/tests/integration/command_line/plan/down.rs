@@ -4,8 +4,8 @@ use std::process::ExitCode;
 
 use housemartin::{PlanError, RunError};
 
-use super::hint::{source_and_url, unlock_hint};
-use super::{
+use crate::command_line::hint::{source_and_url, unlock_hint};
+use crate::command_line::{
     BUILD, folder_with, program_of, ran_as, run, run_apart, run_apart_refusing_output, server_url,
     table_with_a_down, tool, two_tables, typed, typed_with_folder,
 };

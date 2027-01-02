@@ -4,7 +4,7 @@ use std::io;
 use std::process::ExitCode;
 
 use super::down::shown_plan;
-use super::{
+use crate::command_line::{
     BUILD, folder_with, person, ran_as, run, run_apart, server_url, tool, two_tables,
     typed_with_folder,
 };

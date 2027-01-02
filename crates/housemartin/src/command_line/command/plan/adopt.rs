@@ -2,16 +2,16 @@
 
 use std::io::Write;
 
-use super::server::wait_for;
-use super::text::{counted, outcome_text, plan_text, server_text};
 use crate::Source;
 use crate::command_line::CommandLine;
 use crate::command_line::arguments::AdoptArguments;
+use crate::command_line::command::server::wait_for;
+use crate::command_line::command::text::{counted, outcome_text, plan_text, server_text};
 use crate::command_line::error::{CommandLineError, write_result};
 
 const ON_TRUST: &str = "an adopt records each migration above as applied and runs none of them; nothing checks that the target already holds their result\n";
 
-pub(super) fn adopt(
+pub(crate) fn adopt(
     command_line: &CommandLine,
     arguments: &AdoptArguments,
     source: &Source,

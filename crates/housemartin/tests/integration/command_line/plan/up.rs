@@ -5,8 +5,8 @@ use std::process::ExitCode;
 
 use housemartin::{Migration, RequestError, RunError, Section, UpCommand};
 
-use super::hint::{failed_statement_hint, source_and_url};
-use super::{
+use crate::command_line::hint::{failed_statement_hint, source_and_url};
+use crate::command_line::{
     BUILD, create_table, folder_with, program, program_of, ran_as, run, run_apart, server_url,
     table_with_a_down, tool, two_tables, typed, typed_with_folder,
 };

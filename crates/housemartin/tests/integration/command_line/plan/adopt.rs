@@ -3,7 +3,7 @@
 use std::io;
 use std::process::ExitCode;
 
-use super::{
+use crate::command_line::{
     BUILD, folder_with, person, program_of, ran_as, run_apart, server_url, tool, two_tables, typed,
     typed_with_folder,
 };

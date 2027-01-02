@@ -2,14 +2,14 @@
 
 use std::io::Write;
 
-use super::server::wait_for;
-use super::text::{outcome_text, plan_text, server_text};
 use crate::Source;
 use crate::command_line::CommandLine;
 use crate::command_line::arguments::UpArguments;
+use crate::command_line::command::server::wait_for;
+use crate::command_line::command::text::{outcome_text, plan_text, server_text};
 use crate::command_line::error::{CommandLineError, write_result};
 
-pub(super) fn up(
+pub(crate) fn up(
     command_line: &CommandLine,
     arguments: &UpArguments,
     source: &Source,

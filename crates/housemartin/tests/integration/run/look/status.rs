@@ -7,7 +7,7 @@ use housemartin::{
     StatementState, Status,
 };
 
-use super::failure::{failed_up, into_a_missing_table, one_table};
+use crate::run::failure::{failed_up, into_a_missing_table, one_table};
 use crate::server::client_of_no_server;
 use crate::target::{DatabaseUser, LOCK_BY_HAND, Target, holder_by_hand};
 
