@@ -21,6 +21,7 @@ pub(super) struct Shown {
     pub(super) revision: Option<String>,
     #[serde(deserialize_with = "Deserialize::deserialize")]
     pub(super) lock: Option<ShownLock>,
+    pub(super) disposable: bool,
     pub(super) migrations: Vec<ShownMigration>,
     pub(super) up: ShownUp,
 }

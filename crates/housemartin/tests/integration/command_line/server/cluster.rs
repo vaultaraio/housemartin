@@ -94,7 +94,7 @@ async fn a_cluster_is_named_by_a_flag_or_a_variable_and_is_shown_and_repeated() 
     let shown = format!(r#""server":{{"url":"{url}","database":null,"cluster":"{cluster}"}}"#);
     let json = run(&source, None, "status", &["--cluster", &cluster, "--json"]).await;
     let expected = format!(
-        r#"{{{shown},"ledger_database":"{ledger}","revision":"{revision}","lock":{LOCK_BY_HAND},"migrations":[{{"version":1,"name":"first","file":"0001_first.sql","state":"applied","reasons":[],"ahead":false}}],"up":{{"outcome":"nothing-to-do"}}}}
+        r#"{{{shown},"ledger_database":"{ledger}","revision":"{revision}","lock":{LOCK_BY_HAND},"disposable":false,"migrations":[{{"version":1,"name":"first","file":"0001_first.sql","state":"applied","reasons":[],"ahead":false}}],"up":{{"outcome":"nothing-to-do"}}}}
 "#
     );
     ran_as(&json, ExitCode::SUCCESS, &expected, "");

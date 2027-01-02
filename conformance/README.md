@@ -169,7 +169,7 @@ Give the implementation the rows twice, once in the order of the file and once i
 
 ## The expected result of a case in `ledger/`
 
-`expected.json` holds one JSON object with one key, as in `read/`. `ok` means the ledger is accepted. Its value lists the migrations of [the state](../docs/format.md#the-state-of-a-ledger) in ascending order of version:
+`expected.json` holds one JSON object with one key, as in `read/`. `ok` means the ledger is accepted. Its value lists the migrations of [the state](../docs/format.md#the-state-of-a-ledger) in ascending order of version. It also holds `disposable`, `true` when the target is disposable. A case may leave that key out when it is `false`:
 
 ```json
 {
@@ -201,7 +201,7 @@ Give the implementation the rows twice, once in the order of the file and once i
 - `state` is `done`, `to-send-again` or `waiting-for-a-person`.
 - `text` is `null` when the statement has no text.
 
-Every key is written in every case.
+Every other key is written in every case.
 
 `error` means the ledger is refused. Its value holds `kind` and the details of that kind, which are in the format document:
 

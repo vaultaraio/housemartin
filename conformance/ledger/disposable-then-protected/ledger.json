@@ -1,0 +1,6 @@
+{
+  "rows": [
+    { "seq": 1, "kind": "disposable", "format": 1, "version": 0 },
+    { "seq": 2, "kind": "protected", "format": 1, "version": 0 }
+  ]
+}

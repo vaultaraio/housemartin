@@ -49,6 +49,7 @@ struct Report<'a> {
     ledger_database: &'a str,
     revision: Option<String>,
     lock: Option<&'a LockHolder>,
+    disposable: bool,
     migrations: Vec<Entry<'a>>,
     up: Up<'a>,
 }
@@ -129,6 +130,7 @@ impl<'a> Report<'a> {
             ledger_database: status.ledger_database(),
             revision: status.revision().map(|revision| revision.to_string()),
             lock: status.lock_holder(),
+            disposable: status.ledger().is_disposable(),
             migrations: status
                 .listing()
                 .migrations()
@@ -157,6 +159,8 @@ impl<'a> Report<'a> {
             let hint = typed.hint_for_lock(holder).lines();
             lines.extend(hint.iter().map(|line| format!("  {line}")));
         }
+        let mark = "mark: disposable; `down` reverts with no question";
+        lines.extend(self.disposable.then(|| mark.to_owned()));
         lines.push("migrations:".to_owned());
         let version_width = self.widest(|entry| entry.version.to_string());
         let name_width = self.widest(|entry| entry.name.to_owned());

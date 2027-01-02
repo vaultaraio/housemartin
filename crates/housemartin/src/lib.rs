@@ -1,6 +1,6 @@
 //! Schema migrations for ClickHouse. This crate builds a source into a program with [`source!`] or
 //! reads one from a folder with [`read_folder`], carries out an `up`, a `down` or an adopt on one
-//! server or a named cluster,
+//! server or a named cluster, marks a target as disposable or protected,
 //! records a person's resolve, clears a stale lock, reads the status and the history of a target
 //! and makes a dry run of an `up`, `down` or adopt: it reads the files and talks to the server, and
 //! the rules for a source, a ledger, a plan and a resolve come from the core, which it re-exports.
@@ -89,7 +89,7 @@ pub use clickhouse;
 pub use folder::{FolderError, read_folder};
 pub use housemartin_core::*;
 pub use run::{
-    History, HistoryRow, InvalidLedgerRevision, LedgerRevision, LockHolder, PreparedDown,
+    History, HistoryRow, InvalidLedgerRevision, LedgerRevision, LockHolder, Mark, PreparedDown,
     RequestError, Resolution, RunError, Runner, StatementWithNoOutcome, Status,
 };
 
@@ -186,13 +186,13 @@ macro_rules! source {
 ///   `--details` adds them. It changes nothing.
 /// - `up` applies the pending migrations, with `--to <version>` only up to that version.
 /// - `down <count>` reverts that many migrations, and `down --to <version>` every one above that
-///   version. It prints its plan and asks before it reverts, and only the answer `yes` goes on.
+///   version. It prints its plan and asks, unless the target is disposable; only `yes` goes on.
 ///   `--yes` goes on with no question, which a script needs: with no terminal to ask on, a `down`
 ///   that would ask is refused.
 /// - `up` and `down` take `--dry-run`, which prints each statement that would be sent and changes
 ///   nothing, and `--label <text>`, which every row of the run holds in the ledger.
 /// - `adopt --to <version>` records the migrations up to that version as applied and runs none. It
-///   asks as `down` does, and takes `--yes`, `--dry-run` and `--label <text>`.
+///   asks as `down` does, but on every target, and takes `--yes`, `--dry-run` and `--label <text>`.
 /// - `resolve` records whether a statement ran, after checking the target:
 ///   `resolve --migration <version> --section <up|down> --statement <position> --at <UUID:LAST>` with `--ran` or
 ///   `--not-run`, and `--label <text>` for a label on the row. It sends no statement of a migration.
@@ -200,6 +200,8 @@ macro_rules! source {
 ///   have stopped. It shows the lock and asks. `--since "<time>"` names it and asks nothing;
 ///   a script gets that time from the person who looked.
 ///   `--label <text>` gives a label for the row.
+/// - `mark disposable` lets `down` revert with no question. `mark protected` makes it ask again.
+///   The first asks on every target. Both take `--yes` and `--label <text>`.
 /// - `--help` describes the program, or a command when it follows one.
 /// - `--version` prints the build: the package name and the package version of the crate that calls
 ///   the macro, taken when that crate is compiled, as with [`runner!`].

@@ -1,5 +1,5 @@
 //! `down` can destroy data, so it shows what it would revert, with the statements of each stored
-//! down, and asks before it reverts.
+//! down, and asks before it reverts, unless the target is marked disposable.
 
 use std::io::Write;
 
@@ -33,7 +33,8 @@ pub(crate) fn down(
         return Ok(());
     }
     let action = format!("revert {}", counted(plan.migrations().len()));
-    command_line.confirm(&server, &action, "--yes", arguments.yes)?;
+    let has_agreed = arguments.yes || wait_for(runner.status())??.ledger().is_disposable();
+    command_line.confirm(&server, &action, "--yes", has_agreed)?;
     // A fresh down could revert different migrations if another run finished while we waited.
     let reverted = wait_for(prepared.execute())??;
     write_result(

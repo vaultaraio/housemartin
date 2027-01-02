@@ -6,13 +6,15 @@ use alloc::vec::Vec;
 use core::num::NonZeroU32;
 
 use super::error::LedgerError;
+use super::kind::RowKind;
 use super::row::{Change, LedgerRow, MigrationRow, StatementState};
 use crate::migration::{Checksum, Section, Version};
 
-/// What the rows of a ledger say about each migration. No row stores it.
+/// What the rows of a ledger say about the target and about each migration. No row stores it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LedgerState {
     migrations: BTreeMap<Version, MigrationState>,
+    is_disposable: bool,
 }
 
 impl LedgerState {
@@ -44,6 +46,11 @@ impl LedgerState {
                     sequence_number: expected,
                 });
             }
+            match RowKind::named(&row.kind) {
+                Some(RowKind::Disposable) => state.is_disposable = true,
+                Some(RowKind::Protected) => state.is_disposable = false,
+                _ => {}
+            }
             if let Some(row) = row.check()? {
                 state.record(row);
             }
@@ -55,6 +62,12 @@ impl LedgerState {
     #[must_use]
     pub fn migrations(&self) -> &BTreeMap<Version, MigrationState> {
         &self.migrations
+    }
+
+    /// Whether the latest mark of the target is `disposable`. A target with no mark is protected.
+    #[must_use]
+    pub fn is_disposable(&self) -> bool {
+        self.is_disposable
     }
 
     /// Adds what one row says. The rows must come in order of sequence number.

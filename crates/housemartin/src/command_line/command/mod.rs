@@ -3,6 +3,7 @@
 
 mod confirm;
 mod history;
+mod mark;
 mod plan;
 mod resolve;
 mod server;
@@ -46,6 +47,7 @@ impl CommandLine {
             SharedCommand::Adopt(arguments) => plan::adopt(self, arguments, source, out),
             SharedCommand::Resolve(arguments) => resolve::resolve(self, arguments, source, out),
             SharedCommand::Unlock(arguments) => unlock::unlock(self, arguments, source, out),
+            SharedCommand::Mark(arguments) => mark::mark(self, arguments, source, out),
         }
     }
 }

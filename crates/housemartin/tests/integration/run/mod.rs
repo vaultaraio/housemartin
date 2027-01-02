@@ -6,6 +6,7 @@ mod down;
 mod failure;
 mod ledger_database;
 mod look;
+mod mark;
 mod refusal;
 mod resolve;
 mod step;

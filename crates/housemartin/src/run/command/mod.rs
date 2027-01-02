@@ -3,6 +3,7 @@
 
 mod dry_run;
 mod history;
+mod mark;
 mod resolve;
 mod status;
 mod unlock;
@@ -15,6 +16,7 @@ use super::{LockedRun, Runner, ledger, lock, parse_check, statement};
 
 pub use dry_run::PreparedDown;
 pub use history::{History, HistoryRow};
+pub use mark::Mark;
 pub use resolve::Resolution;
 pub use status::Status;
 
