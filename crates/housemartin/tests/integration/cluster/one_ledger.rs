@@ -2,7 +2,7 @@
 
 use std::num::NonZeroU64;
 
-use housemartin::{DownCommand, ListedState, RunError, UpCommand};
+use housemartin::{DownCommand, ListedState, Mark, RunError, UpCommand};
 
 use super::{
     cluster_name, count_on, execute, rows_on, runner_on, servers, table_on_cluster, target,
@@ -246,4 +246,23 @@ async fn an_adopt_through_one_server_is_read_as_applied_through_another() {
     for server in &servers {
         assert_eq!(count_on(server, &tables).await, 0);
     }
+}
+
+#[tokio::test]
+#[ignore = "needs a ClickHouse cluster"]
+async fn a_mark_through_one_server_is_read_through_another() {
+    let servers = servers();
+    let target = target().await;
+
+    let wrote = runner_on(&servers[0], target.source(&[]))
+        .mark(Mark::Disposable)
+        .await;
+    let status = runner_on(&servers[1], target.source(&[]))
+        .status()
+        .await
+        .expect("the status through another server succeeds");
+
+    assert_eq!(wrote, Ok(true));
+    assert!(status.ledger().is_disposable());
+    assert_one_ledger(&target).await;
 }

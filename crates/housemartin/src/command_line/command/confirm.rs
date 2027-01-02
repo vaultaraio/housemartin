@@ -9,7 +9,7 @@ impl CommandLine {
     /// Asks whether to go on, before a command changes the target at `server`. `action` completes
     /// the words "This will", such as `revert 2 migrations`. `option` is what a person can type to
     /// go on with no question, such as `--yes`, and an error names it. `has_agreed` is true when
-    /// that option was typed, and then nothing is asked.
+    /// that option was typed or `down` found the target disposable, and then nothing is asked.
     pub(super) fn confirm(
         &self,
         server: &Server,

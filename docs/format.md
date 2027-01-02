@@ -2,9 +2,9 @@
 
 Format version 1, a draft that may change until the first release.
 
-This document says what a source is and how an implementation reads it, what the ledger holds and how it is read, what an `up` or a `down` sends, what an `adopt` records, how every migration is listed with its state, how a run carries that out on a server, how a person resolves a statement, how a person clears a stale lock, how a status and a history read a target, what a prepared down confirms, what a dry run returns, and what the command line takes and prints. A source is the set of migrations and the settings that the tool is given. The ledger is the table in the target where the tool records what it did. Every implementation, in Rust or in another language, follows these rules, and the cases in [the conformance suite](../conformance/README.md) check them. A change to a rule changes this document and its cases in the same pull request.
+This document says what a source is and how an implementation reads it, what the ledger holds and how it is read, what an `up` or a `down` sends, what an `adopt` records, how every migration is listed with its state, how a run carries that out on a server, how a person resolves a statement, how a person clears a stale lock, how a person marks a target as disposable, how a status and a history read a target, what a prepared down confirms, what a dry run returns, and what the command line takes and prints. A source is the set of migrations and the settings that the tool is given. The ledger is the table in the target where the tool records what it did. Every implementation, in Rust or in another language, follows these rules, and the cases in [the conformance suite](../conformance/README.md) check them. A change to a rule changes this document and its cases in the same pull request.
 
-This version covers reading a source and its settings, [building a source into a binary](#a-source-that-is-built-into-a-binary), the text, the checksum, the sections and the statements of each migration, the [session statements](#session-statements) that are refused, reading the rows of [the ledger](#the-ledger), [the plan](#the-plan) of an `up`, of a `down` and of an `adopt`, [the listing](#the-listing) of every migration, [a run](#a-run) on one server or [a named cluster](#a-named-cluster), [a resolve](#resolve), [an unlock](#unlock), [a status](#status), [a history](#history), [a prepared down](#a-prepared-down), [a dry run](#a-dry-run) and [the command line](#the-command-line) with `check`, `new`, `status`, `history`, `up`, `down`, `adopt`, `resolve` and `unlock`. Not built yet: a ledger inside a database of the engine `Replicated`.
+This version covers reading a source and its settings, [building a source into a binary](#a-source-that-is-built-into-a-binary), the text, the checksum, the sections and the statements of each migration, the [session statements](#session-statements) that are refused, reading the rows of [the ledger](#the-ledger), [the plan](#the-plan) of an `up`, of a `down` and of an `adopt`, [the listing](#the-listing) of every migration, [a run](#a-run) on one server or [a named cluster](#a-named-cluster), [a resolve](#resolve), [an unlock](#unlock), [a mark](#mark), [a status](#status), [a history](#history), [a prepared down](#a-prepared-down), [a dry run](#a-dry-run) and [the command line](#the-command-line) with `check`, `new`, `status`, `history`, `up`, `down`, `adopt`, `resolve`, `unlock` and `mark`. Not built yet: a ledger inside a database of the engine `Replicated`.
 
 ## What an implementation is given
 
@@ -404,6 +404,8 @@ A row is about a statement of a migration, about a migration as a whole, or abou
 | `reverted` | a migration | After the last statement of the stored down finished | `version`, `name` |
 | `adopted` | a migration | When a migration is adopted, without running it | `version`, `name`, `checksum`, `down` |
 | `unlocked` | the target | When a person clears the lock | `version` (which is 0), `message` |
+| `disposable` | the target | When a person marks the target as disposable | `version` (which is 0) |
+| `protected` | the target | When a person marks the target as protected | `version` (which is 0) |
 
 [Record 0035](adr/0035-a-statement-leaves-a-row-before-it-is-sent-and-a-row-for-its-outcome.md) has the rows of a statement, [record 0036](adr/0036-a-row-marks-a-migration-as-applied-and-holds-its-down.md) those of a migration and [record 0040](adr/0040-the-ledger-also-records-what-was-done-to-the-target.md) those of the target.
 
@@ -420,7 +422,7 @@ The implementation takes the sequence numbers that occur, in ascending order. Fo
 1. **The number is the expected one.** The expected number is 1 for the lowest number, and 1 more than the number before for each later one. If it differs, the error is `sequence-number-gap`, and `missing` is the expected number. So rows 1, 2 and 4 are missing 3, rows 2 and 3 are missing 1, and rows 0 and 1 are missing 1, because the first row is not 1.
 2. **The number occurs once.** If two or more rows have it, the error is `duplicate-sequence-number`, and `seq` is the number. This comes before the checks of either of those rows, because two rows with one number have no order between them. Check 1 comes first, so rows 1, 3 and 3 give `sequence-number-gap`.
 3. **The format version is 1.** Otherwise the error is `unknown-row-format`, and `value` is the number in the row.
-4. **The kind is one of the nine**, compared exactly, letter case included. Otherwise the error is `unknown-row-kind`, and `value` is the text in the row.
+4. **The kind is one of the eleven**, compared exactly, letter case included. Otherwise the error is `unknown-row-kind`, and `value` is the text in the row.
 5. **The row fits its kind**, as the table below says. Otherwise the error is `bad-row`. It names no column, because a row can break several rules at once.
 
 The errors of checks 3 to 5 have the sequence number of the row as `seq`. A newer version of the format may add a kind, so a row that gives `unknown-row-format` or `unknown-row-kind` may be a valid row that a newer build wrote ([record 0042](adr/0042-the-ledger-is-created-on-first-use.md)).
@@ -433,7 +435,7 @@ A row *fits* its kind when the columns that the kind uses hold what this table a
 | `finished`, `refused`, `unknown`, `resolved` | `version` is at least 1, `section` is exactly `up` or `down`, and `position` is at least 1 |
 | `applied`, `adopted` | `version` is at least 1, `checksum` is exactly 64 characters, each `0` to `9` or `a` to `f`, and no statement in `down` is empty. An empty list is allowed. |
 | `reverted` | `version` is at least 1 |
-| `unlocked` | `version` is 0 |
+| `unlocked`, `disposable`, `protected` | `version` is 0 |
 
 A column that the table does not name for a kind is not checked for that kind, whatever it holds. The `name` is never checked. *Empty* means no characters at all, so a text of white space is not empty.
 
@@ -457,7 +459,8 @@ The *state* is what the rows say when they are read in order of `seq`.
 
 - The **text of a statement** is the `text` of its latest `started` row in the attempt. It is absent when the attempt holds no `started` row for it. A `started` row from before the attempt does not count.
 - A migration has **stopped partway** while at least one statement of its attempt, of either section, is done or waiting for a person. It is then **partly applied** if it is pending, and **partly reverted** if it is applied. A statement to send again does not count ([record 0037](adr/0037-a-migration-that-stopped-partway.md)).
-- An `unlocked` row changes no migration. Version 0 is never a migration.
+- An `unlocked`, `disposable` or `protected` row changes no migration, wherever it stands between the rows of one. Version 0 is never a migration.
+- The target is **disposable** when the latest of its `disposable` and `protected` rows is `disposable`. Otherwise it is **protected**, also when the ledger holds neither ([record 0014](adr/0014-protected-unless-marked-disposable.md), [record 0083](adr/0083-the-mark-of-a-disposable-target-is-a-row-of-the-ledger.md)).
 
 Nothing else is checked when a ledger is read. A `reverted` row for a migration that was never applied, a gap in the positions and a `finished` row with no `started` row before it are all accepted.
 
@@ -676,7 +679,7 @@ An `up` is refused with that reason. The case `conformance/listing/a-statement-w
 
 ## A run
 
-A *run* is one use of `up`, of `down`, of `adopt`, of `resolve` or of `unlock`, on one server or on [a named cluster](#a-named-cluster). This part covers a run of `up`, of `down` or of `adopt`, the part [Resolve](#resolve) says what a run of `resolve` does, and the part [Unlock](#unlock) what a run of `unlock` does. The facts about a server in this part were checked against ClickHouse 27.1.1.785 on 22 December 2026.
+A *run* is one use of `up`, of `down`, of `adopt`, of `resolve`, of `unlock` or of `mark`, on one server or on [a named cluster](#a-named-cluster). This part covers a run of `up`, of `down` or of `adopt`, the part [Resolve](#resolve) says what a run of `resolve` does, the part [Unlock](#unlock) what a run of `unlock` does, and the part [Mark](#mark) what a run of `mark` does. The facts about a server in this part were checked against ClickHouse 27.1.1.785 on 22 December 2026.
 
 The runner sends `use_query_cache=0` with every request, starting with `SELECT currentDatabase()` ([record 0074](adr/0074-the-runner-bypasses-the-query-cache.md)). This includes status, history, dry runs and both preparing and executing a down. A cached ledger can hide a completed migration even under the lock. The runner overrides the setting on a copy of the caller's client and leaves the caller's own requests alone.
 
@@ -703,7 +706,7 @@ SELECT count() FROM clusterAllReplicas('main', system.one)
 
 A server that does not answer fails it with code 279, and a name that no cluster has with code 701. The run then ends with `cluster-not-whole` before it creates, locks or writes anything. The count is the quorum of the run. A status, a history, a dry run and the preparation of a down make no such check.
 
-A run of `up`, of `down`, of `adopt` or of `resolve` then sends ``CREATE DATABASE IF NOT EXISTS `housemartin` ON CLUSTER `main` `` before it takes the lock, with no look first, so that a server that was added to the cluster gets the database. An unlock does not send it.
+A run of `up`, of `down`, of `adopt`, of `resolve` or of `mark` then sends ``CREATE DATABASE IF NOT EXISTS `housemartin` ON CLUSTER `main` `` before it takes the lock, with no look first, so that a server that was added to the cluster gets the database. An unlock does not send it.
 
 In the statements that create, replace and drop the ledger's database, the table `ledger` and the table `lock`, `ON CLUSTER` and the name of the cluster follow the name of the database or table, and the request has `wait_end_of_query=1`. Without it a refused `CREATE TABLE ... ON CLUSTER` was answered with HTTP 200 and the error inside the body in 2 of 20 sends.
 
@@ -863,6 +866,7 @@ Every row that a run writes holds `seq`, `kind`, `format`, `build` and `label`. 
 | `adopted` | `version`, `name`, `checksum`, `down` |
 | `resolved` | `version`, `name`, `section`, `position`, `ran` |
 | `unlocked` | `message` |
+| `disposable`, `protected` | none |
 
 `name` is the name of the migration as the plan holds it. On a `resolved` row it is the name as the state of the ledger holds it.
 
@@ -934,7 +938,7 @@ When the write of `started` is unconfirmed, the runner does not send the stateme
 | `outcome-not-written` | The runner could not confirm the write of an outcome | version, name, section, position, query id, the statement's error if it failed, and the error of the write |
 | `lock-lost` | A run read its lock before a row or before the release, and the table `lock` was gone or its comment did not hold the four values that the run wrote; or the ledger did not hold exactly the one row that the run had just sent under its number | the ledger's database; `user`, `since`, `build` and `label` of the run's own lock; the same four of the lock that was found, which can be the run's own when another writer wrote the row, or that none was found; and, when a statement was sent and has no outcome row, its version, name, section, position, query id and the statement's error if it failed |
 
-The error of a request is an error code, read as above, and a text. When no answer came, the text includes the client's message followed by each of its causes, joined with `": "`. The [kinds of a ledger, of a plan and of a resolve](#error-kinds) reach the caller unchanged, with two exceptions. An unlock gives an error of the ledger inside `unlock-not-recorded`. A prepared down whose plan is refused under the lock gives `down-changed`. A run of `resolve` can end with `ledger-changed`, `cluster-not-named`, `cluster-differs`, `cluster-not-whole`, `server-not-answering`, `request-failed`, `database-differs`, `ledger-not-bound`, `locked`, `lock-not-released` or `lock-lost`. A run of `unlock` can end with `cluster-not-named`, `cluster-differs`, `cluster-not-whole`, `server-not-answering`, `request-failed`, `database-differs`, `ledger-not-bound`, `not-locked`, `lock-differs`, `unlock-not-recorded`, `lock-not-released` or `lock-lost`. A [status](#status) is not a run, and [its kinds](#the-kinds-that-a-status-can-end-with) are listed with it. A [history](#history) is not a run either, and it ends with the kinds of a status. A [dry run](#a-dry-run) is not a run either, and [its kinds](#the-kinds-that-a-dry-run-can-end-with) are listed with it. `bad-ledger-database` and `ledger-not-identified` come before a run starts.
+The error of a request is an error code, read as above, and a text. When no answer came, the text includes the client's message followed by each of its causes, joined with `": "`. The [kinds of a ledger, of a plan and of a resolve](#error-kinds) reach the caller unchanged, with two exceptions. An unlock gives an error of the ledger inside `unlock-not-recorded`. A prepared down whose plan is refused under the lock gives `down-changed`. A run of `resolve` can end with `ledger-changed`, `cluster-not-named`, `cluster-differs`, `cluster-not-whole`, `server-not-answering`, `request-failed`, `database-differs`, `ledger-not-bound`, `locked`, `lock-not-released` or `lock-lost`. A run of `mark` can end with `cluster-not-named`, `cluster-differs`, `cluster-not-whole`, `server-not-answering`, `request-failed`, `database-differs`, `ledger-not-bound`, `locked`, `lock-not-released`, `lock-lost` or the kind of [a ledger](#the-checks-of-a-ledger) that the checks refuse. A run of `unlock` can end with `cluster-not-named`, `cluster-differs`, `cluster-not-whole`, `server-not-answering`, `request-failed`, `database-differs`, `ledger-not-bound`, `not-locked`, `lock-differs`, `unlock-not-recorded`, `lock-not-released` or `lock-lost`. A [status](#status) is not a run, and [its kinds](#the-kinds-that-a-status-can-end-with) are listed with it. A [history](#history) is not a run either, and it ends with the kinds of a status. A [dry run](#a-dry-run) is not a run either, and [its kinds](#the-kinds-that-a-dry-run-can-end-with) are listed with it. `bad-ledger-database` and `ledger-not-identified` come before a run starts.
 
 Apart from `bad-ledger-database`, the kinds of a run have no case in the conformance suite, because a case holds no server, and each implementation tests those against a real server. The rule behind `bad-ledger-database` has its cases with the settings, in `read/`, and the check of a name that a caller gives needs no server.
 
@@ -1083,6 +1087,29 @@ When the row is written but the runner cannot confirm the release, the error is 
 
 The lock no longer stops an `up`, a `down` or an `adopt`. The row [changes no migration](#the-state-of-a-ledger), so a statement that was waiting for a person when the run died still waits, and no `up`, `down` or `adopt` runs until a person [resolves](#resolve) it.
 
+## Mark
+
+A *mark* says whether the data of a target may be destroyed: the target is **disposable** or **protected** ([record 0083](adr/0083-the-mark-of-a-disposable-target-is-a-row-of-the-ledger.md)). [The state of a ledger](#the-state-of-a-ledger) says which. The command that sets it is `mark`, and it is a [run](#a-run) of these steps:
+
+1. Take steps 1 to 3 of [a run](#the-steps-of-a-run). So on a target with no ledger they create the ledger's database and the table `ledger`.
+2. When the state already says what was asked, write nothing. This holds for `protected` on a target that was never marked.
+3. Otherwise write [one row](#the-row-of-a-mark) with the next sequence number.
+4. Release the lock.
+
+There is no plan and no parse check, and no statement of a migration is sent. The source is used for its settings only. The lock keeps two marks apart.
+
+### The row of a mark
+
+| Column | Holds |
+| --- | --- |
+| `seq` | the next sequence number |
+| `kind` | `disposable` or `protected` |
+| `format` | the format version of the source's settings |
+| `version` | 0, because the row is about the target ([record 0040](adr/0040-the-ledger-also-records-what-was-done-to-the-target.md)) |
+| `build`, `label` | [those of the run](#what-is-read-and-written) that marks the target |
+
+Every other column holds the default of its type. The server fills in `at` and `user`.
+
 ## Status
 
 A *status* is a look at a target: what is applied, what stopped partway, which statement waits for a person, what is pending and who holds the lock ([record 0054](adr/0054-status-reads-a-target-and-changes-nothing.md)). A person takes one before an `up`, after `locked` and when a statement waits. It changes nothing, and it is not a [run](#a-run): it takes no lock. Except where dated separately, the facts about a server in this part were checked against ClickHouse 27.1.1.785 on 23 December 2026.
@@ -1111,7 +1138,7 @@ A status creates nothing, takes no lock and writes no row. A lock that is held d
 
 - The name of the ledger's database in use.
 - The four values of the holder of the lock, or that no lock was seen.
-- The state of the ledger and its [revision](#the-ledger-revision) when available.
+- The state of the ledger, which says whether the target is disposable, and its [revision](#the-ledger-revision) when available.
 - The plan of that `up`, or the error that refuses it. The error is part of what is returned. It is not the error of the status.
 - The listing.
 
@@ -1226,6 +1253,7 @@ The *command line* is the commands that a person types, with their options, what
 | `adopt` | yes | yes | yes |
 | `resolve` | yes | yes | yes |
 | `unlock` | yes | yes | yes |
+| `mark` | yes | yes | yes |
 
 A program with a built-in source has no `new`, because `new` writes a file into a source folder and its source is inside the program. There is no `help` command.
 
@@ -1274,7 +1302,7 @@ All of these refusals come before any request is sent.
 
 #### The text
 
-The text is for people and is not part of the format. It holds, in this order: the address; the database and the cluster, when named; the name of the ledger's database; its revision or `unavailable`; who holds the lock, or that no lock was seen; one line for each entry of [the listing](#the-listing) with its version, name and state, a mark when it has no file and a mark when it is ahead, and under it each of its reasons; and what an `up` would do now. A lock that is held and a statement that waits for a person each have their [hint](#the-hint) under them.
+The text is for people and is not part of the format. It holds, in this order: the address; the database and the cluster, when named; the name of the ledger's database; its revision or `unavailable`; who holds the lock, or that no lock was seen; for a target that is disposable, a line that says so; one line for each entry of [the listing](#the-listing) with its version, name and state, a mark when it has no file and a mark when it is ahead, and under it each of its reasons; and what an `up` would do now. A lock that is held and a statement that waits for a person each have their [hint](#the-hint) under them.
 
 #### The JSON
 
@@ -1286,6 +1314,7 @@ With `--json`, `status` prints one JSON object and a line end, and nothing else 
 | `ledger_database` | text |
 | `revision` | [Ledger revision](#the-ledger-revision) as text or `null` when absent or unverifiable |
 | `lock` | `null`, or an object with `user`, `since`, `build` and `label` |
+| `disposable` | `true` when the target is disposable, otherwise `false` |
 | `migrations` | array with one object for each entry of the listing, in its order: `version` (number), `name`, `file` (text or `null`), `state` (`applied`, `partly-reverted`, `partly-applied` or `pending`), `reasons` (array) and `ahead` (`true` or `false`) |
 | a reason | object with `kind`, the details of that kind with the names of [the error kinds](#error-kinds), and `message`; a `section` is `up` or `down` |
 | `up` | object with `outcome`: `apply` with `count`, `nothing-to-do`, or `refused` with `reason`, a reason |
@@ -1309,7 +1338,7 @@ With `--json`, `history` prints one JSON object and a line end, and nothing else
 | `ledger_database`, `revision`, `lock` | as in the JSON of a status |
 | `rows` | array with one object for each row, in ascending order of `seq`. It is empty when the ledger has no row or does not exist |
 
-Each row holds `seq`, `format` and `version` as numbers, and `at`, `kind`, `user`, `build` and `label` as texts. `version` is 0 on an `unlocked` row, and `at` is the server's time in UTC, as `YYYY-MM-DD HH:MM:SS.sss`. The other keys of a row depend on its kind, and a key that its kind does not use is absent. `position`, `elapsed_ms` and `error_code` are numbers, and `ran` and `missing_outcome` are `true` or `false`.
+Each row holds `seq`, `format` and `version` as numbers, and `at`, `kind`, `user`, `build` and `label` as texts. `version` is 0 on a row about the target, and `at` is the server's time in UTC, as `YYYY-MM-DD HH:MM:SS.sss`. The other keys of a row depend on its kind, and a key that its kind does not use is absent. `position`, `elapsed_ms` and `error_code` are numbers, and `ran` and `missing_outcome` are `true` or `false`.
 
 | Kind | Other keys | Keys that `--details` adds |
 | --- | --- | --- |
@@ -1320,6 +1349,7 @@ Each row holds `seq`, `format` and `version` as numbers, and `at`, `kind`, `user
 | `applied`, `adopted` | `name`, `checksum` | `down` |
 | `reverted` | `name` | |
 | `unlocked` | | `message` |
+| `disposable`, `protected` | | |
 
 `down` is the array of the statements of the stored down, in their order. It is empty when the migration is irreversible.
 
@@ -1377,7 +1407,7 @@ When the file is written and its path cannot be printed, `new` ends with `output
 
 The text is for people and is not part of the format; the options, the exit statuses and the kinds are. It starts with the address, and the database and the cluster when named. A run lists each migration that it applied or reverted, then, for an `up` of a target that is ahead of the source, the versions that have no file, then how many there were or that there was nothing to do. A dry run lists each migration with the text of every statement that would be sent, then says how many there are, or that there is nothing to do, and that nothing was changed. A prepared down prints the same plan. It leaves out the words that nothing was changed when there are migrations to revert. When an `up` or its dry run fails, standard output stays empty and only the error is printed, with its [hint](#the-hint) if it has one. A `down` that fails after it printed its plan leaves the plan there. After a down accepts its plan under the lock, its error on standard error includes the [confirmed reversions and stopping version](#a-run). An `up` that fails gives no list of applied migrations.
 
-Without `--dry-run`, `down` [prepares the down](#a-prepared-down) and prints its plan. If there is nothing to revert, it ends there. Otherwise it asks a question that names the address and what will be done. The question goes to standard error, and the answer is one line of standard input. Only the answer `yes`, in lowercase and with nothing around it, lets it go on, and any other answer ends it with `not-confirmed`. `--yes` goes on with no question. Without `--yes`, when standard input is not a terminal, it is refused with `confirmation-needed` and no question is asked. So the plan can stand on standard output of a `down` that ends with status 1. Every target counts as protected until the mark of a disposable target exists ([record 0014](adr/0014-protected-unless-marked-disposable.md)); a target that is marked disposable will then skip the question.
+Without `--dry-run`, `down` [prepares the down](#a-prepared-down) and prints its plan. If there is nothing to revert, it ends there. Otherwise it asks a question that names the address and what will be done. The question goes to standard error, and the answer is one line of standard input. Only the answer `yes`, in lowercase and with nothing around it, lets it go on, and any other answer ends it with `not-confirmed`. `--yes` goes on with no question. Without `--yes`, when standard input is not a terminal, it is refused with `confirmation-needed` and no question is asked. So the plan can stand on standard output of a `down` that ends with status 1. Without `--yes`, `down` takes a [status](#status) after it printed its plan. When the status says that the target is [marked](#mark) disposable, `down` asks no question and needs no terminal ([record 0083](adr/0083-the-mark-of-a-disposable-target-is-a-row-of-the-ledger.md)). `adopt` asks on every target.
 
 The answer `yes` and the option `--yes` each confirm only the prepared down. No lock is held while the command waits. If either check fails with `down-changed`, the caller must preview and confirm a new plan.
 
@@ -1394,7 +1424,7 @@ The exit status is 0 when the command did what was asked, also when there was no
 | `--yes` | goes on with no question |
 | `--label <text>` | the [label](adr/0049-where-the-build-and-the-label-come-from.md) of the run, stored as given |
 
-It also takes [the options that name the server](#the-options-that-name-the-server). The text is for people and is not part of the format; the options, the exit statuses and the kinds are. `adopt` first takes [a dry run](#a-dry-run). It prints the address, the database and the cluster when named, each migration that would be recorded and how many there are, and says that an adopt runs none of them and that nothing checks that the target already holds their result. With `--dry-run`, or when there is nothing to record, it says that nothing was changed and ends there, without that sentence. Otherwise it asks as [`down`](#up-and-down) does, also with the same error kinds, and `--yes` goes on with no question. After the run it lists each migration that it recorded, and how many. The exit statuses are those of `down`, and with `output-not-written` the migrations may have been recorded.
+It also takes [the options that name the server](#the-options-that-name-the-server). The text is for people and is not part of the format; the options, the exit statuses and the kinds are. `adopt` first takes [a dry run](#a-dry-run). It prints the address, the database and the cluster when named, each migration that would be recorded and how many there are, and says that an adopt runs none of them and that nothing checks that the target already holds their result. With `--dry-run`, or when there is nothing to record, it says that nothing was changed and ends there, without that sentence. Otherwise it asks as [`down`](#up-and-down) does, also with the same error kinds, but on every target, a disposable one too, and `--yes` goes on with no question. After the run it lists each migration that it recorded, and how many. The exit statuses are those of `down`, and with `output-not-written` the migrations may have been recorded.
 
 There is no prepared adopt. The run makes its plan again under the lock, so when another run changes the ledger while the command waits for the answer, the adopt can record other migrations than it listed. The text after the run says which ones it recorded.
 
@@ -1444,6 +1474,19 @@ The text that `unlock` prints is for people and is not part of the format; the o
 
 `unlock` ends with a kind of a source or of a folder that is read, with a kind that [a status](#the-kinds-that-a-status-can-end-with) can end with, with a kind that [a run of `unlock`](#the-error-kinds-of-a-run) can end with, or with one of [the kinds of the command line](#the-error-kinds-of-the-command-line). A ledger that the checks refuse ends it at step 1, and the lock stays. A mismatch calls for fresh inspection. It gives no command to clear the new holder. With `unlock-not-recorded`, with `lock-not-released`, with `lock-lost` and with `output-not-written` at step 8 the lock that was named is cleared, so a script must not read status 1 with one of those kinds as "nothing was changed". With `request-failed` at step 7 it may be cleared too ([failure during takeover](#when-a-step-of-an-unlock-fails)).
 
+### `mark`
+
+`mark disposable` and `mark protected` set [the mark](#mark) of the target. Exactly one of the two words is required.
+
+| Option | Holds |
+| --- | --- |
+| `--yes` | On `mark disposable`: goes on with no question |
+| `--label <text>` | [The label](adr/0049-where-the-build-and-the-label-come-from.md) of the run, stored as given. Without the option the label is empty |
+
+The command also takes [the options that name the server](#the-options-that-name-the-server). It prints the address, and the database and the cluster when named. `mark disposable` then asks as [`down`](#up-and-down) does, with the same error kinds, but on every target, because it takes that question away. `mark protected` asks nothing, because it only makes a target safer. The last line says what the target is now and what `down` does there. When the target already has the mark, it says so and that no row was written, and `mark disposable` has asked before that.
+
+The text is for people and is not part of the format; the words, the options, the exit statuses and the kinds are. The exit status is 0 when the target has the mark and the text was printed, 1 when the command was refused or failed, and 2 when it was typed wrong. `mark` ends with a kind of a source or of a folder that is read, with a kind that [a run of `mark`](#the-error-kinds-of-a-run) can end with, or with one of [the kinds of the command line](#the-error-kinds-of-the-command-line). With `lock-not-released` the target has the mark. With `output-not-written`, with `request-failed` and with `lock-lost` it may have it, so a script must not read status 1 with one of these kinds as "nothing was changed", and reads a `status` to find out.
+
 ### Output and exit status
 
 | Status | When |
@@ -1479,7 +1522,7 @@ A hint is for people and its text is not part of the format. A program reads the
 
 ### The error kinds of the command line
 
-A command ends with a kind of a source, of a folder that is read, of [a status](#the-kinds-that-a-status-can-end-with) or [a history](#history), of [a run](#the-error-kinds-of-a-run) (`up`, `down` and `adopt`), of [a dry run](#the-kinds-that-a-dry-run-can-end-with) (`up`, `down` and `adopt`), with one of the kinds that the part on `resolve` or the part on `unlock` names, or with one of these.
+A command ends with a kind of a source, of a folder that is read, of [a status](#the-kinds-that-a-status-can-end-with) or [a history](#history), of [a run](#the-error-kinds-of-a-run) (`up`, `down` and `adopt`), of [a dry run](#the-kinds-that-a-dry-run-can-end-with) (`up`, `down` and `adopt`), with one of the kinds that the part on `resolve`, the part on `unlock` or the part on `mark` names, or with one of these.
 
 | Kind | When | The error holds |
 | --- | --- | --- |
@@ -1496,8 +1539,8 @@ A command ends with a kind of a source, of a folder that is read, of [a status](
 | `not-a-terminal` | `--ask-password` when standard input is not a terminal | nothing |
 | `password-not-read` | The password cannot be read from the terminal | what the operating system answered |
 | `runtime-not-started` | The runtime that the command needs cannot be started | what the operating system answered |
-| `confirmation-needed` | A command must ask and standard input is not a terminal: `down` or `adopt`, because it has something to revert or to record and neither `--yes` nor `--dry-run` was given, or `unlock`, because it found a lock and `--since` was not given | the option of the command that goes on with no question |
-| `not-confirmed` | The answer to the question of `down`, of `adopt` or of `unlock` is not `yes`, or cannot be read | the answer, or what the operating system answered, and the option of the command that goes on with no question |
+| `confirmation-needed` | A command must ask and standard input is not a terminal: `down` on a target that is not disposable, or `adopt`, because it has something to revert or to record and neither `--yes` nor `--dry-run` was given, `mark disposable` without `--yes`, or `unlock`, because it found a lock and `--since` was not given | the option of the command that goes on with no question |
+| `not-confirmed` | The answer to the question of `down`, of `adopt`, of `mark disposable` or of `unlock` is not `yes`, or cannot be read | the answer, or what the operating system answered, and the option of the command that goes on with no question |
 | `since-differs` | `unlock --since` names another time than the lock that was read holds | the time that was named, and the `since` of the lock |
 
 These kinds have no case in the conformance suite. Each implementation tests them on real folders, and against a real server where a request is sent.
@@ -1557,7 +1600,7 @@ Each error has a stable kind name. A program that must tell errors apart uses th
 | `sequence-number-gap` | A sequence number of the ledger is missing, or the first row is not 1 | `missing` |
 | `duplicate-sequence-number` | Two or more rows of the ledger have the same sequence number | `seq` |
 | `unknown-row-format` | A row of the ledger was written under a format version other than 1 | `seq`, `value` |
-| `unknown-row-kind` | A row of the ledger has a kind that is not one of the nine | `seq`, `value` |
+| `unknown-row-kind` | A row of the ledger has a kind that is not one of the eleven | `seq`, `value` |
 | `bad-row` | A row of the ledger does not fit its kind | `seq` |
 | `statement-waiting-for-a-person` | A statement in the ledger is waiting for a person | `version`, `section`, `position` |
 | `migration-partly-reverted` | An `up` or an `adopt` finds a migration that a `down` left partway | `version` |

@@ -52,13 +52,13 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 **Ledger** — the table in the target where the tool records everything it did to the target: every attempt to apply or revert a migration, and each act on the target as a whole, such as clearing a lock. _Avoid_: bookkeeping table, history table, schema_migrations.
 **Ledger revision** — the ledger table's nonzero UUID and the last sequence number checked together in a status or a history, or given by a run with the outcome row of its failed statement.
 **Row** (of the ledger) — one event. A row is never changed and never deleted.
-**Kind** — what a row records: `started`, `finished`, `refused`, `unknown` or `resolved` for a statement, `applied`, `reverted` or `adopted` for a migration, and `unlocked` for the target.
+**Kind** — what a row records: `started`, `finished`, `refused`, `unknown` or `resolved` for a statement, `applied`, `reverted` or `adopted` for a migration, and `unlocked`, `disposable` or `protected` for the target.
 **Closing row** — the `applied`, `reverted` or `adopted` row that the runner writes after the last statement of a migration of a plan. A plan of an adopt has no statement to send.
 **Sequence number** — the whole number that puts the rows of the ledger in order: 1 for the first row, and 1 more for each row after it. _Avoid_: id, offset.
 **Deduplication token** — the text that goes with the insert of a row of the ledger: the row's sequence number. The server stores the first insert for a token and drops a later one. Not a token of a migration's text (see Token).
 **Outcome** — the row that follows the `started` row of a statement: `finished`, `refused` or `unknown`.
 **Fit** (of a row) — a row fits its kind when the columns that the kind uses hold what the format allows.
-**State** (of a ledger) — what its rows say when they are read in order, for each migration. No row stores it.
+**State** (of a ledger) — what its rows say when they are read in order, for each migration, and whether the target is disposable. No row stores it.
 **State** (of a statement) — what its latest row in the attempt says: done, to send again or waiting for a person.
 **State** (of a migration) — one of four in a listing: applied, partly reverted, partly applied or pending. There the four are exclusive: a partly reverted migration is not also listed as applied, and a partly applied one is not also listed as pending.
 **Position** (of a statement) — the place of a statement in its section, counted from 1.
@@ -82,6 +82,8 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 **Ahead** — said of a target that holds applied migrations with no file in the source, each with a version above the highest version in the source. A pending migration never counts, not even one that stopped partway. In a listing the word is also said of one applied migration with no file whose version is above the highest version in the source, whatever the other migrations are, and with a source that holds no migration every applied migration counts as above.
 **Adopt** — recording migrations as applied without running them, for a target that already holds their result. _Avoid_: stamp, baseline.
 **Disposable** — said of a target whose data may be destroyed. Only a disposable target can be rebuilt.
+**Protected** — said of a target that is not disposable, as every target is until a person marks it as disposable.
+**Mark** — what the ledger of a target says of whether its data may be destroyed: disposable or protected. Also the command that sets it.
 **Drift** — the source, the ledger and the target's real schema no longer agree. _Avoid_: mismatch.
 **Rebuild** — making an empty database and applying every migration from the first one.
 **Build** — the text that names the program that ran a command, recorded on each row of the ledger. Not the act of compiling a program.
@@ -99,11 +101,11 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 **Core** — the part that holds the rules: reading the source, ordering, checksums, reading a ledger, planning, listing every migration and which statement a resolve may name. It does no input or output.
 **Splitter** — the part of the core that cuts the text of a migration into its up and its down, and each into statements. It refuses a text it cannot cut with certainty, and a text that holds a session statement.
 **Lexer** — the part of the splitter that reads the text one token at a time. A server has a lexer of its own, which the captures compare with it.
-**Runner** — the part that carries out a plan against a target, records a resolve, clears a stale lock, takes a status or a history and makes a dry run. _Avoid_: executor, driver.
-**Run** — one use of `up`, `down`, `adopt`, `resolve` or `unlock` on a target, from the check that the server answers to the release of the lock.
+**Runner** — the part that carries out a plan against a target, records a resolve, clears a stale lock, sets the mark, takes a status or a history and makes a dry run. _Avoid_: executor, driver.
+**Run** — one use of `up`, `down`, `adopt`, `resolve`, `unlock` or `mark` on a target, from the check that the server answers to the release of the lock.
 **Parse check** — the step of a run, and of a dry run, in which the server parses every statement of the plan and runs none of them.
 **Dry run** — a look at what an `up`, a `down` or an `adopt` would do on a target, which changes nothing: the plan that the command would carry out, after the parse check of every statement of it, or the error that would end the command before its first statement. Not a run: it takes no lock and does not look at the lock, so the command itself can still be refused with `locked`.
-**Confirmation** — a person's word that a command may go on and change a target. A person can answer `yes` on the terminal or use `--yes` for `down` and `adopt` and `--since` for `unlock`. _Avoid_: prompt.
+**Confirmation** — a person's word that a command may go on and change a target. A person can answer `yes` on the terminal or use `--yes` for `down`, `adopt` and `mark disposable` and `--since` for `unlock`. _Avoid_: prompt.
 **Hint** — what the command line writes after some errors, and in the text of a `status` under a lock that is held and under a statement that waits for a person: what to check, and each command to type. It is for people and is not part of the format. _Avoid_: tip, suggestion.
 **Lock** — what stops two runners that share a ledger from applying migrations to one target at the same time: the table `lock` in the ledger's database, whose existence is the lock.
 **Holder** (of the lock) — the run that holds the lock, as the comment of the lock's table names it by its database user, since when, its build and its label.

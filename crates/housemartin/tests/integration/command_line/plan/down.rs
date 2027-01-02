@@ -2,7 +2,7 @@
 
 use std::process::ExitCode;
 
-use housemartin::{PlanError, RunError};
+use housemartin::{Mark, PlanError, RunError};
 
 use crate::command_line::hint::{source_and_url, unlock_hint};
 use crate::command_line::{
@@ -147,6 +147,27 @@ async fn down_with_a_count_and_yes_reverts_that_many_asks_nothing_and_records_it
     );
     assert!(target.has_table(data, "first").await);
     assert!(!target.has_table(data, "second").await);
+}
+
+#[tokio::test]
+#[ignore = "needs a ClickHouse server"]
+async fn a_down_on_a_disposable_target_asks_no_question() {
+    let target = Target::new().await;
+    let files = two_tables(&target);
+    target.up(&files).await;
+    housemartin::runner!(target.client.clone(), target.source(&files))
+        .mark(Mark::Disposable)
+        .await
+        .expect("the mark succeeds");
+    let folder = folder_with("down-disposable", &target.ledger, &files);
+
+    // The tool has no terminal and gets no `--yes`, so a question would refuse the `down`.
+    let ran = run_apart(tool(), &typed_with_folder(&folder, "down", &["1"])).await;
+
+    let shown = shown_plan(&target, &[(2, "second")]);
+    let out = format!("{shown}reverted 2 second\nreverted 1 migration\n");
+    ran_as(&ran, ExitCode::SUCCESS, &out, "");
+    assert!(!target.has_table(&target.data, "second").await);
 }
 
 #[tokio::test]

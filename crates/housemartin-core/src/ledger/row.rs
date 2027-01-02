@@ -116,8 +116,10 @@ impl LedgerRow {
             }
             RowKind::Reverted => Some(Change::Reverted),
             // Version 0 is no migration, so only a row about the target holds it.
-            RowKind::Unlocked if self.version == 0 => return Ok(None),
-            RowKind::Unlocked => None,
+            RowKind::Unlocked | RowKind::Disposable | RowKind::Protected if self.version == 0 => {
+                return Ok(None);
+            }
+            RowKind::Unlocked | RowKind::Disposable | RowKind::Protected => None,
         };
         let (Some(version), Some(change)) = (Version::new(self.version), change) else {
             return Err(LedgerError::BadRow { sequence_number });

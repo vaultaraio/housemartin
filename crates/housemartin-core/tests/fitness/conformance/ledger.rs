@@ -61,6 +61,8 @@ impl From<Row> for LedgerRow {
 #[derive(Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ExpectedLedger {
+    #[serde(default)]
+    disposable: bool,
     migrations: Vec<ExpectedMigration>,
 }
 
@@ -113,6 +115,7 @@ enum ExpectedStatementState {
 impl From<&LedgerState> for ExpectedLedger {
     fn from(state: &LedgerState) -> Self {
         Self {
+            disposable: state.is_disposable(),
             migrations: state
                 .migrations()
                 .iter()

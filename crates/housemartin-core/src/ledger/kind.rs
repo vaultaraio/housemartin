@@ -1,4 +1,4 @@
-//! The nine kinds of row. Their names are written only here, so that reading a ledger and
+//! The eleven kinds of row. Their names are written only here, so that reading a ledger and
 //! writing a row always use the same ones.
 
 /// What a row of the ledger records. The column `kind` holds [`RowKind::name`].
@@ -22,10 +22,14 @@ pub enum RowKind {
     Adopted,
     /// A person cleared the lock.
     Unlocked,
+    /// A person marked the target as disposable.
+    Disposable,
+    /// A person marked the target as protected.
+    Protected,
 }
 
 impl RowKind {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 11] = [
         Self::Started,
         Self::Finished,
         Self::Refused,
@@ -35,6 +39,8 @@ impl RowKind {
         Self::Reverted,
         Self::Adopted,
         Self::Unlocked,
+        Self::Disposable,
+        Self::Protected,
     ];
 
     /// The name that the column `kind` holds.
@@ -50,6 +56,8 @@ impl RowKind {
             Self::Reverted => "reverted",
             Self::Adopted => "adopted",
             Self::Unlocked => "unlocked",
+            Self::Disposable => "disposable",
+            Self::Protected => "protected",
         }
     }
 

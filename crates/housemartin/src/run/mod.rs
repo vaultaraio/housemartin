@@ -18,13 +18,13 @@ use housemartin_core::{Settings, Source};
 
 use error::request_failed;
 
-pub use command::{History, HistoryRow, PreparedDown, Resolution, Status};
+pub use command::{History, HistoryRow, Mark, PreparedDown, Resolution, Status};
 pub use error::{LockHolder, RunError, StatementWithNoOutcome};
 pub use request_error::RequestError;
 pub use revision::{InvalidLedgerRevision, LedgerRevision};
 
 /// Carries out an `up`, a `down` or an adopt on one target, records a person's `resolve`, clears
-/// a stale lock with `unlock` and looks at the target with `status` and `history`. A dry run shows
+/// a stale lock with `unlock`, sets a `mark` and looks with `status` and `history`. A dry run shows
 /// what an `up`, a `down` or an adopt would do.
 ///
 /// Each command asks the server for its current database and uses that name for every subsequent
@@ -96,7 +96,7 @@ impl Runner {
 
     /// Keeps one ledger and one lock for all servers of a cluster. `name` is its name in the
     /// configuration of the servers. Each server needs the cluster there, and a keeper.
-    /// `up`, `down`, `adopt`, `resolve` and `unlock` need every server alive. The migrations
+    /// `up`, `down`, `adopt`, `resolve`, `unlock` and `mark` need every server alive. Migrations
     /// are sent as they are written, so a statement that must run on every server says
     /// `ON CLUSTER` itself. An empty name names no cluster.
     #[must_use]

@@ -143,7 +143,7 @@ impl<'a> Row<'a> {
             build: &entry.build,
             label: &entry.label,
             version: row.version,
-            name: (!is_unlocked).then_some(&row.name),
+            name: (row.version != 0).then_some(&row.name),
             section: is_of_statement.then_some(&row.section),
             position: is_of_statement.then_some(row.position),
             query_id: entry.query_id.as_deref(),

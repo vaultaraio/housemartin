@@ -77,6 +77,8 @@ pub(super) enum SharedCommand {
     Resolve(ResolveArguments),
     #[command(about = "Clear the lock that a dead run left, after it shows the lock and asks")]
     Unlock(UnlockArguments),
+    #[command(about = "Mark the target as disposable, after it asks, or as protected")]
+    Mark(MarkArguments),
 }
 
 #[derive(Debug, Args)]
@@ -317,4 +319,27 @@ pub(super) struct UnlockArguments {
     pub(super) label: Option<String>,
     #[command(flatten)]
     pub(super) server: ServerOptions,
+}
+
+#[derive(Debug, Args)]
+pub(super) struct MarkArguments {
+    #[arg(value_enum, help = "Whether the data of the target may be destroyed")]
+    pub(super) mark: TypedMark,
+    #[arg(long, help = "Do not ask before the target is marked as disposable")]
+    pub(super) yes: bool,
+    #[arg(
+        long,
+        value_name = "TEXT",
+        help = "A text of your own for every row of this run in the ledger, stored as given"
+    )]
+    pub(super) label: Option<String>,
+    #[command(flatten)]
+    pub(super) server: ServerOptions,
+}
+
+/// A mark as a person types it, so that the runner's `Mark` does not depend on the parser.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub(super) enum TypedMark {
+    Disposable,
+    Protected,
 }

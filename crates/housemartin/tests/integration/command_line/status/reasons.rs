@@ -79,6 +79,7 @@ async fn a_statement_that_waits_for_a_person_is_shown_under_its_migration() {
         ledger_database: ledger.clone(),
         revision: Some(revision),
         lock: None,
+        disposable: false,
         migrations: vec![
             migration(1, "first", Some("0001_first.sql"), "applied"),
             ShownMigration {
@@ -169,6 +170,7 @@ async fn an_applied_migration_with_no_file_is_marked() {
         ledger_database: ledger.clone(),
         revision: Some(revision),
         lock: None,
+        disposable: false,
         migrations: vec![
             ShownMigration {
                 reasons: vec![reason_below()],
@@ -256,6 +258,7 @@ async fn a_migration_that_a_down_left_partway_is_listed_as_partly_reverted() {
         ledger_database: ledger.clone(),
         revision: Some(revision),
         lock: None,
+        disposable: false,
         migrations: vec![ShownMigration {
             reasons: vec![
                 reason_of_the_wait(),
