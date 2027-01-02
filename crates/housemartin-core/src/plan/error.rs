@@ -5,7 +5,7 @@ use alloc::string::String;
 
 use crate::migration::Section;
 
-/// Why there is no plan for an up, a down or an adopt.
+/// Why there is no plan for an up, a down, an adopt or a rebuild.
 ///
 /// The text of a message is for people and may change. [`PlanError::kind`] is the error's stable
 /// name in the format.
@@ -32,7 +32,7 @@ pub enum PlanError {
         /// The version of the migration.
         version: u64,
     },
-    /// A down or an adopt was asked for while an up stopped partway.
+    /// A down, an adopt or a rebuild was asked for while an up stopped partway.
     #[error(
         "migration {version} is partly applied, so no down can run and it cannot be adopted; finish it with up, or resolve its statements"
     )]
@@ -116,6 +116,11 @@ pub enum PlanError {
         /// The version of the migration.
         version: u64,
     },
+    /// A rebuild was asked for on a target that is not marked disposable.
+    #[error(
+        "the target is protected, so no rebuild can run; if its data may be destroyed, mark it with `mark disposable` on the command line or `Runner::mark` in a program"
+    )]
+    TargetProtected,
 }
 
 impl PlanError {
@@ -134,6 +139,7 @@ impl PlanError {
             Self::PendingBelowApplied { .. } => "pending-below-applied",
             Self::DoneStatementChanged { .. } => "done-statement-changed",
             Self::IrreversibleMigration { .. } => "irreversible-migration",
+            Self::TargetProtected => "target-protected",
         }
     }
 }

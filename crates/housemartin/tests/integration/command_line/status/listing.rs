@@ -172,7 +172,7 @@ async fn a_disposable_target_shows_its_mark() {
          ledger database: {ledger}\n\
          ledger revision: {revision}\n\
          lock: none\n\
-         mark: disposable; `down` reverts with no question\n\
+         mark: disposable; `down` reverts with no question, and `rebuild` is allowed\n\
          migrations:\n\
          \x20 1  first   applied\n\
          \x20 2  second  applied\n\

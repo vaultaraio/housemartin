@@ -79,6 +79,8 @@ pub(super) enum SharedCommand {
     Unlock(UnlockArguments),
     #[command(about = "Mark the target as disposable, after it asks, or as protected")]
     Mark(MarkArguments),
+    #[command(about = "Revert all migrations and apply them again, on a disposable target only")]
+    Rebuild(RebuildArguments),
 }
 
 #[derive(Debug, Args)]
@@ -184,6 +186,18 @@ pub(super) struct AdoptArguments {
     pub(super) dry_run: bool,
     #[arg(long, help = "Do not ask before the migrations are recorded")]
     pub(super) yes: bool,
+    #[arg(
+        long,
+        value_name = "TEXT",
+        help = "A text of your own for every row of this run in the ledger, stored as given"
+    )]
+    pub(super) label: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub(super) struct RebuildArguments {
+    #[command(flatten)]
+    pub(super) server: ServerOptions,
     #[arg(
         long,
         value_name = "TEXT",

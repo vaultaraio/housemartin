@@ -192,6 +192,53 @@ async fn a_down_through_one_server_reverts_what_an_up_through_another_applied() 
 
 #[tokio::test]
 #[ignore = "needs a ClickHouse cluster"]
+async fn a_rebuild_through_one_server_is_read_through_another() {
+    let servers = servers();
+    let target = target().await;
+    let data = &target.data;
+    let cluster = cluster_name();
+    let text = format!(
+        "CREATE TABLE {data}.t ON CLUSTER {cluster} (id UInt64) ENGINE = MergeTree ORDER BY id;\n\
+         -- housemartin:down\n\
+         DROP TABLE {data}.t ON CLUSTER {cluster};\n"
+    );
+    let source = target.source(&[("0001_first.sql", text)]);
+    let tables = format!("SELECT count() FROM system.tables WHERE database = '{data}'");
+    let runner = runner_on(&servers[0], source.clone());
+    runner
+        .mark(Mark::Disposable)
+        .await
+        .expect("the mark succeeds");
+    runner.up(UpCommand::All).await.expect("the up succeeds");
+
+    runner_on(&servers[1], source)
+        .rebuild()
+        .await
+        .expect("the rebuild sees the mark and the up");
+
+    assert_one_ledger(&target).await;
+    assert_eq!(
+        target.kinds().await,
+        [
+            "disposable",
+            "started",
+            "finished",
+            "applied",
+            "started",
+            "finished",
+            "reverted",
+            "started",
+            "finished",
+            "applied"
+        ]
+    );
+    for server in &servers {
+        assert_eq!(count_on(server, &tables).await, 1);
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs a ClickHouse cluster"]
 async fn a_server_that_was_added_to_the_cluster_gets_the_ledger_from_the_next_run() {
     let servers = servers();
     let target = target().await;

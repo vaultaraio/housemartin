@@ -1,4 +1,4 @@
-//! The state of a ledger: what its rows say about each migration when they are read in order.
+//! The state of a ledger: what its rows say about the target and each migration, read in order.
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;

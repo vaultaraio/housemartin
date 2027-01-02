@@ -1,6 +1,6 @@
-//! Works out what an `up`, a `down` or an adopt will do: the statements to send, in order, and
-//! the row that closes each migration. The whole plan is made before anything is sent. It also
-//! lists every migration of a source and a ledger with its state.
+//! Works out what an `up`, a `down`, an adopt or a rebuild will do: the statements to send, in
+//! order, and the row that closes each migration. The whole plan is made before anything is
+//! sent. It also lists every migration of a source and a ledger with its state.
 
 mod applied;
 mod attempt;
@@ -12,7 +12,9 @@ mod up;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use super::ledger::LedgerState;
 use super::migration::{Checksum, Version};
+use super::source::Source;
 
 pub use down::DownCommand;
 pub use error::PlanError;
@@ -41,6 +43,21 @@ impl Plan {
     #[must_use]
     pub fn ahead(&self) -> &[Version] {
         &self.ahead
+    }
+
+    /// Works out what a rebuild will do: the plan of a down to 0, then that of an up of everything.
+    ///
+    /// # Errors
+    ///
+    /// `target-protected` unless the target is marked disposable, then what refuses that down.
+    pub fn rebuild(source: &Source, ledger: &LedgerState) -> Result<(Self, Self), PlanError> {
+        if !ledger.is_disposable() {
+            return Err(PlanError::TargetProtected);
+        }
+        let down = Self::down(ledger, DownCommand::To(0))?;
+        // That down leaves nothing applied and nothing stopped partway, as in an empty ledger.
+        let up = Self::up(source, &LedgerState::default(), UpCommand::All)?;
+        Ok((down, up))
     }
 }
 

@@ -48,6 +48,7 @@ impl CommandLine {
             SharedCommand::Resolve(arguments) => resolve::resolve(self, arguments, source, out),
             SharedCommand::Unlock(arguments) => unlock::unlock(self, arguments, source, out),
             SharedCommand::Mark(arguments) => mark::mark(self, arguments, source, out),
+            SharedCommand::Rebuild(arguments) => plan::rebuild(self, arguments, source, out),
         }
     }
 }

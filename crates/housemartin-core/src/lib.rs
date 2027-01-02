@@ -2,7 +2,7 @@
 //! of a ledger from the caller, so a binary can run it at compile time and a port can wrap it. It
 //! reads a source and its settings, and gives each migration its checksum and the statements of
 //! its up and of its down. It also reads a ledger and works out what its rows say about each
-//! migration. From those it makes the plan of an up, of a down or of an adopt. It also
+//! migration. From those it makes the plans of an up, a down, an adopt or a rebuild. It also
 //! says which statement of a ledger a person may resolve, and it lists every migration of a source
 //! and a ledger with its state.
 

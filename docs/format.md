@@ -2,9 +2,9 @@
 
 Format version 1, a draft that may change until the first release.
 
-This document says what a source is and how an implementation reads it, what the ledger holds and how it is read, what an `up` or a `down` sends, what an `adopt` records, how every migration is listed with its state, how a run carries that out on a server, how a person resolves a statement, how a person clears a stale lock, how a person marks a target as disposable, how a status and a history read a target, what a prepared down confirms, what a dry run returns, and what the command line takes and prints. A source is the set of migrations and the settings that the tool is given. The ledger is the table in the target where the tool records what it did. Every implementation, in Rust or in another language, follows these rules, and the cases in [the conformance suite](../conformance/README.md) check them. A change to a rule changes this document and its cases in the same pull request.
+This document says what a source is and how an implementation reads it, what the ledger holds and how it is read, what an `up` or a `down` sends, what an `adopt` records, what a `rebuild` does, how every migration is listed with its state, how a run carries that out on a server, how a person resolves a statement, how a person clears a stale lock, how a person marks a target as disposable, how a status and a history read a target, what a prepared down confirms, what a dry run returns, and what the command line takes and prints. A source is the set of migrations and the settings that the tool is given. The ledger is the table in the target where the tool records what it did. Every implementation, in Rust or in another language, follows these rules, and the cases in [the conformance suite](../conformance/README.md) check them. A change to a rule changes this document and its cases in the same pull request.
 
-This version covers reading a source and its settings, [building a source into a binary](#a-source-that-is-built-into-a-binary), the text, the checksum, the sections and the statements of each migration, the [session statements](#session-statements) that are refused, reading the rows of [the ledger](#the-ledger), [the plan](#the-plan) of an `up`, of a `down` and of an `adopt`, [the listing](#the-listing) of every migration, [a run](#a-run) on one server or [a named cluster](#a-named-cluster), [a resolve](#resolve), [an unlock](#unlock), [a mark](#mark), [a status](#status), [a history](#history), [a prepared down](#a-prepared-down), [a dry run](#a-dry-run) and [the command line](#the-command-line) with `check`, `new`, `status`, `history`, `up`, `down`, `adopt`, `resolve`, `unlock` and `mark`. Not built yet: a ledger inside a database of the engine `Replicated`.
+This version covers reading a source and its settings, [building a source into a binary](#a-source-that-is-built-into-a-binary), the text, the checksum, the sections and the statements of each migration, the [session statements](#session-statements) that are refused, reading the rows of [the ledger](#the-ledger), [the plan](#the-plan) of an `up`, of a `down`, of an `adopt` and of a `rebuild`, [the listing](#the-listing) of every migration, [a run](#a-run) on one server or [a named cluster](#a-named-cluster), [a resolve](#resolve), [an unlock](#unlock), [a mark](#mark), [a status](#status), [a history](#history), [a prepared down](#a-prepared-down), [a dry run](#a-dry-run) and [the command line](#the-command-line) with `check`, `new`, `status`, `history`, `up`, `down`, `adopt`, `rebuild`, `resolve`, `unlock` and `mark`. Not built yet: a ledger inside a database of the engine `Replicated`.
 
 ## What an implementation is given
 
@@ -477,7 +477,7 @@ Migration 1, `create_trades`, is pending and partly applied. Its first statement
 
 ## The plan
 
-A *plan* is what an `up`, a `down` or an `adopt` will do to a target, worked out in full before anything is sent. It lists the migrations that the command touches, in order, each with the statements to send and the row that closes it. An implementation works it out from the source, [the state of the ledger](#the-state-of-a-ledger) and the command. Nothing is sent while the plan is made, and a command that is refused sends nothing.
+A *plan* is what an `up`, a `down` or an `adopt` will do to a target, worked out in full before anything is sent. It lists the migrations that the command touches, in order, each with the statements to send and the row that closes it. An implementation works it out from the source, [the state of the ledger](#the-state-of-a-ledger) and the command. Nothing is sent while the plan is made, and a command that is refused sends nothing. A `rebuild` has [two plans](#the-plans-of-a-rebuild).
 
 ### The commands
 
@@ -488,12 +488,13 @@ A *plan* is what an `up`, a `down` or an `adopt` will do to a target, worked out
 | `down N` | Revert the N applied migrations with the highest versions. N is at least 1. |
 | `down --to N` | Revert every applied migration with a version above N. So `down --to 0` reverts every applied migration. |
 | `adopt --to N` | Record every pending migration of the source with a version of N or below as applied, without sending any statement of it. |
+| `rebuild` | Revert every applied migration, then apply every migration of the source. Only on a disposable target. |
 
 The N of `--to` is an unsigned 64-bit whole number, 0 included, and so is the N of `down N`, which cannot be 0. A `down` with no argument does not exist ([record 0008](adr/0008-the-command-line-tool.md)). This part takes the command as data. It does not say how a command line is read.
 
 ### What is given and what is returned
 
-For an `up` or an `adopt` an implementation is given a source that it accepted, the state of a ledger that it accepted, and the command. For a `down` it is given the state and the command, and no source: a `down` runs the stored down, so it works with a source that no longer holds the migration ([record 0006](adr/0006-down-migrations.md), [record 0050](adr/0050-an-applied-migration-whose-file-is-not-in-the-source.md)). It returns a plan or one error. The error is the first problem in [the order of the checks of a plan](#the-order-of-the-checks-of-a-plan).
+For an `up` or an `adopt` an implementation is given a source that it accepted, the state of a ledger that it accepted, and the command. For a `down` it is given the state and the command, and no source: a `down` runs the stored down, so it works with a source that no longer holds the migration ([record 0006](adr/0006-down-migrations.md), [record 0050](adr/0050-an-applied-migration-whose-file-is-not-in-the-source.md)). It returns a plan or one error. For a `rebuild` it is given the source and the state, and returns two plans or one error. The error is the first problem in [the order of the checks of a plan](#the-order-of-the-checks-of-a-plan).
 
 In this part a migration *has a file* when the source holds a migration with its version. It is *applied* or *pending* as the state says. A migration that the ledger does not hold is pending and its attempt is empty.
 
@@ -533,13 +534,24 @@ An `adopt` is refused for every reason that `up --to N` is refused, in the order
 
 Nothing is compared with the target. An `adopt` takes a person's word that the target holds the result of the migrations. An `adopt` with no `--to` does not exist.
 
+### The plans of a rebuild
+
+A `rebuild` reverts every applied migration and applies every migration of the source again, on a target that is marked disposable ([record 0084](adr/0084-a-rebuild-sends-only-the-statements-of-the-migrations.md)). It is two plans, carried out in this order in one run:
+
+1. The plan of `down --to 0` on the state of the ledger: every applied migration in descending version, each with its stored down.
+2. The plan of an `up` of every migration of the source on an empty state. It gives the same plan as the state that the first plan leaves, because there nothing is applied and nothing has stopped partway.
+
+A `rebuild` is refused with `target-protected` when the target is [protected](#the-state-of-a-ledger), and this check comes first. It is then refused for every reason that `down --to 0` is refused, in the order of the checks of that `down`. After those checks no reason of an `up` is left, so the source is not compared with the ledger. So a file that was edited since it was applied is applied as it is now, and an applied migration with no file is reverted and not applied again.
+
+Both plans are made before anything is sent. A rebuild sends no statement of its own: it sends the statements of the stored downs and of the files, and it leaves the rows that a `down` and an `up` leave. There is no kind of row for a rebuild. When nothing is applied the first plan is empty, and when the source holds no migration the second one is.
+
 ### The refusals of a plan
 
 | Kind | Command | When | Details |
 | --- | --- | --- | --- |
 | `statement-waiting-for-a-person` | every one | A statement of any migration in the ledger is waiting for a person ([record 0010](adr/0010-after-a-failure.md), [record 0035](adr/0035-a-statement-leaves-a-row-before-it-is-sent-and-a-row-for-its-outcome.md)) | `version`, `section`, `position` |
 | `migration-partly-reverted` | `up`, `adopt` | A migration is partly reverted ([record 0037](adr/0037-a-migration-that-stopped-partway.md)) | `version` |
-| `migration-partly-applied` | `down`, `adopt` | A migration is partly applied ([record 0037](adr/0037-a-migration-that-stopped-partway.md)). For an `adopt`, a migration of its plan | `version` |
+| `migration-partly-applied` | `down`, `adopt`, `rebuild` | A migration is partly applied ([record 0037](adr/0037-a-migration-that-stopped-partway.md)). For an `adopt`, a migration of its plan | `version` |
 | `version-not-in-source` | `up`, `adopt` | With `--to N`, the source holds no migration with version N ([record 0008](adr/0008-the-command-line-tool.md)) | `version` (the N that was given) |
 | `version-not-applied` | `down` | With `--to N`, N is not 0 and no applied migration has version N ([record 0008](adr/0008-the-command-line-tool.md)) | `version` (the N that was given) |
 | `down-count-too-large` | `down` | With `down N`, fewer than N migrations are applied ([record 0008](adr/0008-the-command-line-tool.md)) | `count` (the N that was given), `applied` (how many migrations are applied) |
@@ -547,7 +559,8 @@ Nothing is compared with the target. An `adopt` takes a person's word that the t
 | `applied-migration-missing` | `up`, `adopt` | An applied migration has no file, and its version is below the highest version in the source ([record 0050](adr/0050-an-applied-migration-whose-file-is-not-in-the-source.md)). With a source that holds no migration this never holds | `version`, `name` (the name in the state) |
 | `pending-below-applied` | `up`, `adopt` | A pending migration of the source has a version strictly below the highest version that the ledger shows as applied or partly applied ([record 0069](adr/0069-a-partly-applied-migration-blocks-earlier-versions.md)). This holds with both kinds of numbering, even when the higher migration has no file or is above the limit of `up --to` | `version`, `file`, `highest_applied` (that highest version) |
 | `done-statement-changed` | `up`, `adopt` | A done statement of the up of a pending migration was changed or removed, as below ([record 0010](adr/0010-after-a-failure.md), [record 0037](adr/0037-a-migration-that-stopped-partway.md)) | `version`, `position` |
-| `irreversible-migration` | `down` | A migration that the down would revert is irreversible: its stored down is empty ([record 0006](adr/0006-down-migrations.md)) | `version` |
+| `irreversible-migration` | `down`, `rebuild` | A migration that the down would revert is irreversible: its stored down is empty ([record 0006](adr/0006-down-migrations.md)) | `version` |
+| `target-protected` | `rebuild` | The target is protected: the latest of its `disposable` and `protected` rows is not `disposable`, or it has neither | none |
 
 `file` is the name of a file of the source, as given, and `section` is `up` or `down`.
 
@@ -583,6 +596,11 @@ For an `adopt`:
 
 1. The checks of an `up` with the same `--to N`, in their order.
 2. `migration-partly-applied`: the migrations of the plan, in ascending version.
+
+For a `rebuild`:
+
+1. `target-protected`.
+2. The checks of `down --to 0`, in their order.
 
 ### What a plan does not check
 
@@ -679,7 +697,7 @@ An `up` is refused with that reason. The case `conformance/listing/a-statement-w
 
 ## A run
 
-A *run* is one use of `up`, of `down`, of `adopt`, of `resolve`, of `unlock` or of `mark`, on one server or on [a named cluster](#a-named-cluster). This part covers a run of `up`, of `down` or of `adopt`, the part [Resolve](#resolve) says what a run of `resolve` does, the part [Unlock](#unlock) what a run of `unlock` does, and the part [Mark](#mark) what a run of `mark` does. The facts about a server in this part were checked against ClickHouse 27.1.1.785 on 22 December 2026.
+A *run* is one use of `up`, of `down`, of `adopt`, of `rebuild`, of `resolve`, of `unlock` or of `mark`, on one server or on [a named cluster](#a-named-cluster). This part covers a run of `up`, of `down`, of `adopt` or of `rebuild`, the part [Resolve](#resolve) says what a run of `resolve` does, the part [Unlock](#unlock) what a run of `unlock` does, and the part [Mark](#mark) what a run of `mark` does. The facts about a server in this part were checked against ClickHouse 27.1.1.785 on 22 December 2026.
 
 The runner sends `use_query_cache=0` with every request, starting with `SELECT currentDatabase()` ([record 0074](adr/0074-the-runner-bypasses-the-query-cache.md)). This includes status, history, dry runs and both preparing and executing a down. A cached ledger can hide a completed migration even under the lock. The runner overrides the setting on a copy of the caller's client and leaves the caller's own requests alone.
 
@@ -706,7 +724,7 @@ SELECT count() FROM clusterAllReplicas('main', system.one)
 
 A server that does not answer fails it with code 279, and a name that no cluster has with code 701. The run then ends with `cluster-not-whole` before it creates, locks or writes anything. The count is the quorum of the run. A status, a history, a dry run and the preparation of a down make no such check.
 
-A run of `up`, of `down`, of `adopt`, of `resolve` or of `mark` then sends ``CREATE DATABASE IF NOT EXISTS `housemartin` ON CLUSTER `main` `` before it takes the lock, with no look first, so that a server that was added to the cluster gets the database. An unlock does not send it.
+A run of `up`, of `down`, of `adopt`, of `rebuild`, of `resolve` or of `mark` then sends ``CREATE DATABASE IF NOT EXISTS `housemartin` ON CLUSTER `main` `` before it takes the lock, with no look first, so that a server that was added to the cluster gets the database. An unlock does not send it.
 
 In the statements that create, replace and drop the ledger's database, the table `ledger` and the table `lock`, `ON CLUSTER` and the name of the cluster follow the name of the database or table, and the request has `wait_end_of_query=1`. Without it a refused `CREATE TABLE ... ON CLUSTER` was answered with HTTP 200 and the error inside the body in 2 of 20 sends.
 
@@ -724,7 +742,9 @@ With a cluster named, every request of the command has `distributed_ddl_task_tim
 
 ### The steps of a run
 
-A run of `up`, of `down` or of `adopt` takes these steps in this order ([record 0043](adr/0043-the-steps-of-a-run.md)). A run of `adopt` is the run of an `up` whose plan holds no statement to send. The parse check therefore covers only the downs that it will store, and step 6 writes only the closing rows.
+A run of `up`, of `down`, of `adopt` or of `rebuild` takes these steps in this order ([record 0043](adr/0043-the-steps-of-a-run.md)). A run of `adopt` is the run of an `up` whose plan holds no statement to send. The parse check therefore covers only the downs that it will store, and step 6 writes only the closing rows.
+
+A run of `rebuild` takes the same steps with its [two plans](#the-plans-of-a-rebuild): step 4 makes both, step 5 checks both, and step 6 carries out the plan of the down and then the plan of the up. Steps 1 to 3 come before the mark is read, so on a target with no ledger a `rebuild` that is refused has created the ledger's database and its empty table `ledger`, as [`mark`](#mark) does. A rebuild reports each failure as it is, also while it reverts, where a `down` reports an interrupted down.
 
 1. Read the current database with `SELECT currentDatabase()` and make the checks of [a named cluster](#a-named-cluster). For a [prepared down](#a-prepared-down), compare the database and ledger with the confirmation. Check [the database binding](#the-database-binding) before making any change.
 2. Create [the ledger's database](#the-ledgers-database-and-table) if it is missing, take [the lock](#the-lock), and create the table `ledger` if it is missing.
@@ -872,7 +892,7 @@ Every row that a run writes holds `seq`, `kind`, `format`, `build` and `label`. 
 
 ### The parse check
 
-Before the first statement is sent, the server parses every statement of the plan and runs none of them ([record 0047](adr/0047-the-server-parses-every-statement-of-the-plan-before-a-run.md), [record 0051](adr/0051-the-runner-never-changes-the-query-size-limit.md)). The runner goes through the migrations in the order of the plan. For each one it checks the statements to send, in their order, and then, for an `up` or an `adopt`, every statement of the down that its `applied` or `adopted` row will store.
+Before the first statement is sent, the server parses every statement of the plan and runs none of them ([record 0047](adr/0047-the-server-parses-every-statement-of-the-plan-before-a-run.md), [record 0051](adr/0051-the-runner-never-changes-the-query-size-limit.md)). The runner goes through the migrations in the order of the plan. For each one it checks the statements to send, in their order, and then, for an `up` or an `adopt`, every statement of the down that its `applied` or `adopted` row will store. For a `rebuild` the server parses every statement of both plans before the first one is sent.
 
 The request is `EXPLAIN AST`, one space, and the text of the statement, whole. An answer with no error passes. When the server refuses the whole text with a nonzero [error code](#the-outcome-of-a-statement) and the statement has a [text without its data](#data-after-values), the runner sends `EXPLAIN AST`, one space and that text, and the statement passes if the server accepts it. The whole text goes first, because the cut can break a statement that only uses `VALUES` as a name: a server accepts `EXPLAIN AST GRANT INSERT ON values TO default` and refuses it when it is cut after `values`. A server accepts `EXPLAIN AST INSERT INTO t VALUES` and `EXPLAIN AST INSERT INTO t (id, s) VALUES`, and writes nothing.
 
@@ -909,7 +929,7 @@ The `message` of an error from the server is its text, without the line feed at 
 
 `elapsed_ms` is the time that the runner measured around the request. A time that does not fit in the column is stored as the largest value of the column, 4294967295.
 
-This version never writes `refused`, because [the refused list has no entry](adr/0046-the-refused-list-starts-empty.md). After an `unknown` row the run ends, no closing row is written, and the next `up`, `down` or `adopt` is refused with `statement-waiting-for-a-person` until a person [resolves](#resolve) the statement. After the `unknown` row of a statement that failed, the runner reads the UUID of the ledger's table once, and `statement-failed` holds the [ledger revision](#the-ledger-revision) whose sequence number is that of the `unknown` row, or none when the table cannot be identified ([record 0077](adr/0077-a-failed-statement-can-be-resolved-where-it-failed.md)).
+This version never writes `refused`, because [the refused list has no entry](adr/0046-the-refused-list-starts-empty.md). After an `unknown` row the run ends, no closing row is written, and the next `up`, `down`, `adopt` or `rebuild` is refused with `statement-waiting-for-a-person` until a person [resolves](#resolve) the statement. After the `unknown` row of a statement that failed, the runner reads the UUID of the ledger's table once, and `statement-failed` holds the [ledger revision](#the-ledger-revision) whose sequence number is that of the `unknown` row, or none when the table cannot be identified ([record 0077](adr/0077-a-failed-statement-can-be-resolved-where-it-failed.md)).
 
 When the write of `started` is unconfirmed, the runner does not send the statement. When it cannot confirm the outcome row, it ends with `outcome-not-written` and reports what the statement request returned. Either row might have been written before the connection failed. Check the ledger and inspect the target. When [the lock](#the-lock) is no longer the run's own before the outcome write, the run ends with `lock-lost`, reports the statement and its answer, and leaves the `started` row without an outcome.
 
@@ -944,7 +964,7 @@ Apart from `bad-ledger-database`, the kinds of a run have no case in the conform
 
 ## Resolve
 
-Every failure of a statement that was sent is `unknown` ([record 0046](adr/0046-the-refused-list-starts-empty.md)), and no `up`, `down` or `adopt` runs until a person says whether the statement ran ([record 0010](adr/0010-after-a-failure.md), [record 0035](adr/0035-a-statement-leaves-a-row-before-it-is-sent-and-a-row-for-its-outcome.md)). A *resolve* records that word as one row. The word is the *resolution*: the statement ran, or it did not run.
+Every failure of a statement that was sent is `unknown` ([record 0046](adr/0046-the-refused-list-starts-empty.md)), and no `up`, `down`, `adopt` or `rebuild` runs until a person says whether the statement ran ([record 0010](adr/0010-after-a-failure.md), [record 0035](adr/0035-a-statement-leaves-a-row-before-it-is-sent-and-a-row-for-its-outcome.md)). A *resolve* records that word as one row. The word is the *resolution*: the statement ran, or it did not run.
 
 ### Which statement can be resolved
 
@@ -1006,7 +1026,7 @@ Every other column holds the default of its type. The server fills in `at` and `
 
 ### After a resolve
 
-The next `up` or `down` reads the row as the latest one of its statement ([the state of a ledger](#the-state-of-a-ledger)). A statement resolved as ran is done, and [the plan](#the-plan) leaves it out. A statement resolved as not run is to send again. The [example of a ledger](#the-state-of-a-ledger) and [of a plan](#an-example-of-a-plan) show the second case, with a fifth row. When a statement of the stored down of an applied migration is resolved as ran, the migration is partly reverted, so an `up` is refused with `migration-partly-reverted` until a `down` finishes it.
+The next `up`, `down` or `rebuild` reads the row as the latest one of its statement ([the state of a ledger](#the-state-of-a-ledger)). A statement resolved as ran is done, and [the plan](#the-plan) leaves it out. A statement resolved as not run is to send again. The [example of a ledger](#the-state-of-a-ledger) and [of a plan](#an-example-of-a-plan) show the second case, with a fifth row. When a statement of the stored down of an applied migration is resolved as ran, the migration is partly reverted, so an `up` is refused with `migration-partly-reverted` until a `down` or a `rebuild` finishes it.
 
 ## Unlock
 
@@ -1079,13 +1099,13 @@ Every other column holds the default of its type. The server fills in `at` and `
 
 A failure in steps 1 to 6 changes nothing. A failure of the takeover is `request-failed`, and the known limit above says what it can leave.
 
-A failure in steps 8 to 10 ends the unlock with `unlock-not-recorded`, which holds that failure. The run tries to release its own lock if it still holds it. The lock that was named is gone, and the row may be missing. A second unlock would not find that lock, and it no longer stops an `up`, a `down` or an `adopt`. If release also fails, the first error stands. A lost answer can hide a row that was written or a release that succeeded, so check `status` and the ledger.
+A failure in steps 8 to 10 ends the unlock with `unlock-not-recorded`, which holds that failure. The run tries to release its own lock if it still holds it. The lock that was named is gone, and the row may be missing. A second unlock would not find that lock, and it no longer stops an `up`, a `down`, an `adopt` or a `rebuild`. If release also fails, the first error stands. A lost answer can hide a row that was written or a release that succeeded, so check `status` and the ledger.
 
 When the row is written but the runner cannot confirm the release, the error is `lock-not-released`. When the row is written and the read of the lock before the release finds another lock or none, the error is `lock-lost`. Never repeat the unlock automatically.
 
 ### After an unlock
 
-The lock no longer stops an `up`, a `down` or an `adopt`. The row [changes no migration](#the-state-of-a-ledger), so a statement that was waiting for a person when the run died still waits, and no `up`, `down` or `adopt` runs until a person [resolves](#resolve) it.
+The lock no longer stops an `up`, a `down`, an `adopt` or a `rebuild`. The row [changes no migration](#the-state-of-a-ledger), so a statement that was waiting for a person when the run died still waits, and no `up`, `down`, `adopt` or `rebuild` runs until a person [resolves](#resolve) it.
 
 ## Mark
 
@@ -1251,6 +1271,7 @@ The *command line* is the commands that a person types, with their options, what
 | `up` | yes | yes | yes |
 | `down` | yes | yes | yes |
 | `adopt` | yes | yes | yes |
+| `rebuild` | yes | yes | yes |
 | `resolve` | yes | yes | yes |
 | `unlock` | yes | yes | yes |
 | `mark` | yes | yes | yes |
@@ -1428,6 +1449,12 @@ It also takes [the options that name the server](#the-options-that-name-the-serv
 
 There is no prepared adopt. The run makes its plan again under the lock, so when another run changes the ledger while the command waits for the answer, the adopt can record other migrations than it listed. The text after the run says which ones it recorded.
 
+### `rebuild`
+
+`rebuild` reverts every applied migration and applies every migration again, by [the plans of a rebuild](#the-plans-of-a-rebuild), in [a run](#a-run). It asks no question and has no `--yes`, because the [mark](#mark) is the consent ([record 0014](adr/0014-protected-unless-marked-disposable.md)). It has no `--dry-run` and no `--to`. It takes `--label <text>`, the [label](adr/0049-where-the-build-and-the-label-come-from.md) of the run, and [the options that name the server](#the-options-that-name-the-server).
+
+The text is for people and is not part of the format; the options, the exit statuses and the kinds are. It prints the address, the database and the cluster when named, each migration that it reverted and how many or that there was nothing to revert, then each migration that it applied and how many or that there was nothing to apply. When it fails, standard output stays empty and only the error is printed, with its [hint](#the-hint) if it has one. The exit statuses are those of [`up`](#up-and-down), and with `output-not-written` the rebuild was carried out.
+
 ### `resolve`
 
 `resolve` records [a resolve](#resolve) of one statement. It takes [the steps of a resolve](#the-steps-of-a-resolve) with the settings of the source, writes [one row](#the-row) `resolved` and sends no statement of a migration ([record 0063](adr/0063-how-resolve-is-typed.md)). It cannot check what a person says, so the person checks the target first.
@@ -1483,7 +1510,7 @@ The text that `unlock` prints is for people and is not part of the format; the o
 | `--yes` | On `mark disposable`: goes on with no question |
 | `--label <text>` | [The label](adr/0049-where-the-build-and-the-label-come-from.md) of the run, stored as given. Without the option the label is empty |
 
-The command also takes [the options that name the server](#the-options-that-name-the-server). It prints the address, and the database and the cluster when named. `mark disposable` then asks as [`down`](#up-and-down) does, with the same error kinds, but on every target, because it takes that question away. `mark protected` asks nothing, because it only makes a target safer. The last line says what the target is now and what `down` does there. When the target already has the mark, it says so and that no row was written, and `mark disposable` has asked before that.
+The command also takes [the options that name the server](#the-options-that-name-the-server). It prints the address, and the database and the cluster when named. `mark disposable` then asks as [`down`](#up-and-down) does, with the same error kinds, but on every target, because it takes that question away. `mark protected` asks nothing, because it only makes a target safer. The last line says what the target is now and what `down` and `rebuild` do there. When the target already has the mark, it says so and that no row was written, and `mark disposable` has asked before that.
 
 The text is for people and is not part of the format; the words, the options, the exit statuses and the kinds are. The exit status is 0 when the target has the mark and the text was printed, 1 when the command was refused or failed, and 2 when it was typed wrong. `mark` ends with a kind of a source or of a folder that is read, with a kind that [a run of `mark`](#the-error-kinds-of-a-run) can end with, or with one of [the kinds of the command line](#the-error-kinds-of-the-command-line). With `lock-not-released` the target has the mark. With `output-not-written`, with `request-failed` and with `lock-lost` it may have it, so a script must not read status 1 with one of these kinds as "nothing was changed", and reads a `status` to find out.
 
@@ -1522,7 +1549,7 @@ A hint is for people and its text is not part of the format. A program reads the
 
 ### The error kinds of the command line
 
-A command ends with a kind of a source, of a folder that is read, of [a status](#the-kinds-that-a-status-can-end-with) or [a history](#history), of [a run](#the-error-kinds-of-a-run) (`up`, `down` and `adopt`), of [a dry run](#the-kinds-that-a-dry-run-can-end-with) (`up`, `down` and `adopt`), with one of the kinds that the part on `resolve`, the part on `unlock` or the part on `mark` names, or with one of these.
+A command ends with a kind of a source, of a folder that is read, of [a status](#the-kinds-that-a-status-can-end-with) or [a history](#history), of [a run](#the-error-kinds-of-a-run) (`up`, `down`, `adopt` and `rebuild`), of [a dry run](#the-kinds-that-a-dry-run-can-end-with) (`up`, `down` and `adopt`), with one of the kinds that the part on `resolve`, the part on `unlock` or the part on `mark` names, or with one of these.
 
 | Kind | When | The error holds |
 | --- | --- | --- |
@@ -1604,7 +1631,7 @@ Each error has a stable kind name. A program that must tell errors apart uses th
 | `bad-row` | A row of the ledger does not fit its kind | `seq` |
 | `statement-waiting-for-a-person` | A statement in the ledger is waiting for a person | `version`, `section`, `position` |
 | `migration-partly-reverted` | An `up` or an `adopt` finds a migration that a `down` left partway | `version` |
-| `migration-partly-applied` | A `down` or an `adopt` finds a migration that an `up` left partway | `version` |
+| `migration-partly-applied` | A `down`, an `adopt` or a `rebuild` finds a migration that an `up` left partway | `version` |
 | `version-not-in-source` | `up --to` or `adopt --to` names a version that the source does not hold | `version` |
 | `version-not-applied` | `down --to` names a version, other than 0, that is not applied | `version` |
 | `down-count-too-large` | `down N` asks for more migrations than are applied | `count`, `applied` |
@@ -1612,7 +1639,8 @@ Each error has a stable kind name. A program that must tell errors apart uses th
 | `applied-migration-missing` | An applied migration has no file and is below the highest version in the source | `version`, `name` |
 | `pending-below-applied` | A pending migration of the source is below the highest applied or partly applied version | `version`, `file`, `highest_applied` |
 | `done-statement-changed` | A statement that is done was changed or removed | `version`, `position` |
-| `irreversible-migration` | A `down` would revert an irreversible migration | `version` |
+| `irreversible-migration` | A `down` or a `rebuild` would revert an irreversible migration | `version` |
+| `target-protected` | A `rebuild` finds a target that is not marked disposable | none |
 | `statement-not-resolvable` | A `resolve` names a statement that the ledger does not hold to resolve | `version`, `section`, `position` |
 
 In the cases, a number is a JSON number, `file` and `files` hold file names as given, and `files` is in ascending byte order. `line` is a JSON number, counted as [What a statement is](#what-a-statement-is) says, and `character` is text such as `U+1680`. For a ledger, `seq` and `missing` are JSON numbers, and `value` is a number for `unknown-row-format` and text for `unknown-row-kind`. For a plan, `version`, `position`, `count`, `applied` and `highest_applied` are JSON numbers, `section` is `up` or `down`, and `name` and `file` are text. For a resolve, `version` and `position` are JSON numbers and `section` is `up` or `down`.

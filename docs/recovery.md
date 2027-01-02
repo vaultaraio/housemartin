@@ -11,7 +11,7 @@ Run them with the same server, database, user, source and, if one was named, clu
 
 ## A statement that the server answered with an error
 
-When the server answers a statement with an error and the ledger revision is available, `up` and `down` give the two `resolve` commands under the error. Here statement 2 of migration 2 misspells the table `trades` as `tradez` (ClickHouse 27.1.1.785, 31 December 2026):
+When the server answers a statement with an error and the ledger revision is available, `up`, `down` and `rebuild` give the two `resolve` commands under the error. Here statement 2 of migration 2 misspells the table `trades` as `tradez` (ClickHouse 27.1.1.785, 31 December 2026):
 
 ```text
 $ housemartin up --url http://localhost:8123
@@ -32,7 +32,7 @@ On a cluster to which a server was added, the copy of the ledger's table that a 
 
 From Rust:
 
-A statement with an unknown outcome blocks `up`, `down` and `adopt` until a person resolves it. `RunError::StatementFailed` holds `revision`, the ledger revision after its outcome row: once a person has checked the target, pass it to `resolve`. An `answer.error_code` of 0 means that no answer came and the statement may still be running. With `None`, or for any other error, review `runner.status().await?`, inspect the target and verify that the run and all its queries have stopped. If the outcome row reached the ledger despite a lost reply, the statement may already be finished. Check the attempt before choosing a resolution.
+A statement with an unknown outcome blocks `up`, `down`, `adopt` and `rebuild` until a person resolves it. `RunError::StatementFailed` holds `revision`, the ledger revision after its outcome row: once a person has checked the target, pass it to `resolve`. An `answer.error_code` of 0 means that no answer came and the statement may still be running. With `None`, or for any other error, review `runner.status().await?`, inspect the target and verify that the run and all its queries have stopped. If the outcome row reached the ledger despite a lost reply, the statement may already be finished. Check the attempt before choosing a resolution.
 
 Keep the statement, decision and `LedgerRevision` from that review together. Get the revision from that error or from `Status::revision()`. With `None`, stop and verify the ledger identity. After `RunError::LedgerChanged`, review the new status and target again. Never attach a fresh revision to an earlier decision.
 
@@ -85,6 +85,10 @@ If a new file with an earlier version arrives while a migration is partly applie
 **Do not repeat a count after an interrupted down.** Suppose versions 1, 2 and 3 are applied. If `down 2` reverts version 3 and stops before starting version 2, another `down 2` could also revert version 1. Check `status` with the same source and server options, make sure the run and its last query have stopped, and inspect the target and ledger for unconfirmed changes. If the original goal still holds, review `down --to 1 --dry-run`. Compare the preview with the original plan. Only version 2 should remain. If all closing rows were confirmed and only the lock release failed, check the lock. The down is complete.
 
 From Rust: after a down accepts its plan under the lock, `Runner::down` and `PreparedDown::execute` report a failure as `RunError::DownInterrupted`. Match its boxed `error` for the original cause. `kind()` still gives that cause’s kind. `reverted` lists the versions whose closing rows this run confirmed, `planned` counts the original migrations, and `version_to_keep` is the highest applied version the plan would leave, or 0 for none. A lost reply can hide a successful write or lock release. Check `Runner::status` and inspect the target. If every planned reversion was confirmed, the down is complete. Check the lock. If work remains, review a fresh plan with `DownCommand::To(version_to_keep)` against the original plan before confirming it.
+
+## A rebuild that stopped partway
+
+When a statement of a `rebuild` fails, the error names it and says whether it is of the up or of the down. A rebuild reports each failure as it is, also while it reverts, where a `down` reports an interrupted down. Resolve the statement that waits, [as for any statement](#a-statement-that-the-server-answered-with-an-error). When it stopped in a down, run `rebuild` again. When it stopped in an up, run `up`. A [failed parse check](#a-parse-check-that-failed) reverted nothing.
 
 ## A down whose plan changed before it ran
 
