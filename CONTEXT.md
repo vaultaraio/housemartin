@@ -85,7 +85,7 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 **Protected** — said of a target that is not disposable, as every target is until a person marks it as disposable.
 **Mark** — what the ledger of a target says of whether its data may be destroyed: disposable or protected. Also the command that sets it.
 **Drift** — the source, the ledger and the target's real schema no longer agree. _Avoid_: mismatch.
-**Rebuild** — making an empty database and applying every migration from the first one.
+**Rebuild** — reverting every applied migration of a disposable target with its stored down and applying every migration of the source again, in one run. It empties no database. Also the command that does it.
 **Build** — the text that names the program that ran a command, recorded on each row of the ledger. Not the act of compiling a program.
 **Label** — the text that a caller passes for one run, recorded on each row of the ledger.
 
@@ -102,7 +102,7 @@ The words this project uses, with one meaning each. Use them in code, tests and 
 **Splitter** — the part of the core that cuts the text of a migration into its up and its down, and each into statements. It refuses a text it cannot cut with certainty, and a text that holds a session statement.
 **Lexer** — the part of the splitter that reads the text one token at a time. A server has a lexer of its own, which the captures compare with it.
 **Runner** — the part that carries out a plan against a target, records a resolve, clears a stale lock, sets the mark, takes a status or a history and makes a dry run. _Avoid_: executor, driver.
-**Run** — one use of `up`, `down`, `adopt`, `resolve`, `unlock` or `mark` on a target, from the check that the server answers to the release of the lock.
+**Run** — one use of `up`, `down`, `adopt`, `rebuild`, `resolve`, `unlock` or `mark` on a target, from the check that the server answers to the release of the lock.
 **Parse check** — the step of a run, and of a dry run, in which the server parses every statement of the plan and runs none of them.
 **Dry run** — a look at what an `up`, a `down` or an `adopt` would do on a target, which changes nothing: the plan that the command would carry out, after the parse check of every statement of it, or the error that would end the command before its first statement. Not a run: it takes no lock and does not look at the lock, so the command itself can still be refused with `locked`.
 **Confirmation** — a person's word that a command may go on and change a target. A person can answer `yes` on the terminal or use `--yes` for `down`, `adopt` and `mark disposable` and `--since` for `unlock`. _Avoid_: prompt.

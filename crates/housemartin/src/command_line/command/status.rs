@@ -105,6 +105,7 @@ enum Details<'a> {
         version: u64,
         position: u32,
     },
+    None,
 }
 
 /// What an `up` of every pending migration would do now.
@@ -159,7 +160,7 @@ impl<'a> Report<'a> {
             let hint = typed.hint_for_lock(holder).lines();
             lines.extend(hint.iter().map(|line| format!("  {line}")));
         }
-        let mark = "mark: disposable; `down` reverts with no question";
+        let mark = "mark: disposable; `down` reverts with no question, and `rebuild` is allowed";
         lines.extend(self.disposable.then(|| mark.to_owned()));
         lines.push("migrations:".to_owned());
         let version_width = self.widest(|entry| entry.version.to_string());
@@ -270,6 +271,7 @@ impl<'a> Reason<'a> {
                 version: *version,
                 position: *position,
             },
+            PlanError::TargetProtected => Details::None,
         };
         Self {
             kind: error.kind(),

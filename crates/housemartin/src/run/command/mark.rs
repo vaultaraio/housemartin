@@ -9,7 +9,7 @@ use crate::run::ledger_writer::{LedgerWriter, row_not_written};
 /// Whether the data of a target may be destroyed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Mark {
-    /// The data may be destroyed, so `down` on the command line asks no question.
+    /// The data may be destroyed: the command `down` asks no question, and a rebuild is allowed.
     Disposable,
     /// The data may not be destroyed. A target with no mark is protected too.
     Protected,

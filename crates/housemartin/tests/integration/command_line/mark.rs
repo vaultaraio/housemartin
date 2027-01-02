@@ -14,7 +14,7 @@ use crate::target::Target;
 /// with its own text, so that a wrong one shows in the failure of the test.
 fn answers(asked: &str, answer: &str) -> io::Result<String> {
     let question = format!(
-        "This will mark the target as disposable (its data may then be destroyed: `down` reverts with no question) on the server at {}. Type yes to go on, or anything else to stop: ",
+        "This will mark the target as disposable (its data may then be destroyed: `down` reverts with no question, and `rebuild` is allowed) on the server at {}. Type yes to go on, or anything else to stop: ",
         server_url()
     );
     if asked == question {
@@ -29,7 +29,8 @@ fn shown(line: &str) -> String {
     format!("server: {}\n{line}\n", server_url())
 }
 
-const MARKED_DISPOSABLE: &str = "marked the target as disposable: `down` reverts with no question";
+const MARKED_DISPOSABLE: &str =
+    "marked the target as disposable: `down` reverts with no question, and `rebuild` is allowed";
 
 #[tokio::test]
 #[ignore = "needs a ClickHouse server"]
@@ -95,7 +96,8 @@ async fn mark_protected_asks_nothing_and_says_that_the_target_is_protected() {
     let protected = run_apart(program_of(source), &typed("mark", &["protected"])).await;
 
     ran_as(&marked, ExitCode::SUCCESS, &shown(MARKED_DISPOSABLE), "");
-    let line = "marked the target as protected: `down` asks before it reverts";
+    let line =
+        "marked the target as protected: `down` asks before it reverts, and `rebuild` is refused";
     ran_as(&protected, ExitCode::SUCCESS, &shown(line), "");
     let written = target.written_by(BUILD, "").await;
     assert_eq!(

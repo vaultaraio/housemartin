@@ -196,6 +196,7 @@ fn server_for(command: &SharedCommand) -> Option<&ServerOptions> {
         SharedCommand::Resolve(arguments) => Some(&arguments.server),
         SharedCommand::Unlock(arguments) => Some(&arguments.server),
         SharedCommand::Mark(arguments) => Some(&arguments.server),
+        SharedCommand::Rebuild(arguments) => Some(&arguments.server),
     }
 }
 

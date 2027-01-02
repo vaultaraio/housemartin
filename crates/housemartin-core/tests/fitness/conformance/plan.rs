@@ -15,7 +15,12 @@ pub(super) enum CommandFile {
     Up(UpArguments),
     Down(DownArguments),
     Adopt(AdoptArguments),
+    Rebuild(RebuildArguments),
 }
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RebuildArguments {}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -72,6 +77,14 @@ pub(super) struct ExpectedUpPlan {
 #[serde(deny_unknown_fields)]
 pub(super) struct ExpectedDownPlan {
     migrations: Vec<ExpectedMigration>,
+}
+
+/// A rebuild has two plans, that of a down and that of an up.
+#[derive(Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ExpectedRebuild {
+    down: ExpectedDownPlan,
+    up: ExpectedUpPlan,
 }
 
 #[derive(Debug, PartialEq, Deserialize)]
@@ -163,10 +176,18 @@ pub(super) fn down_problems(plan: &Plan, expected: &ExpectedDownPlan) -> Vec<Str
     problems
 }
 
+pub(super) fn rebuild_problems(plans: &(Plan, Plan), expected: &ExpectedRebuild) -> Vec<String> {
+    let (down, up) = plans;
+    let mut problems = down_problems(down, &expected.down);
+    problems.extend(up_problems(up, &expected.up));
+    problems
+}
+
 impl From<&PlanError> for ExpectedError {
     fn from(error: &PlanError) -> Self {
         let kind = error.kind().to_string();
         match error.clone() {
+            PlanError::TargetProtected => Self::NoDetails { kind },
             PlanError::StatementWaitingForAPerson {
                 version,
                 section,

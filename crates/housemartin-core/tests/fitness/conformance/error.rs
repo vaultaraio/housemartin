@@ -6,7 +6,7 @@ use housemartin_core::{SourceError, TextProblem};
 use serde::Deserialize;
 
 /// Every error kind of the format. Each one needs at least one case.
-pub(super) const KINDS: [&str; 49] = [
+pub(super) const KINDS: [&str; 50] = [
     "settings-not-toml",
     "unknown-setting",
     "setting-wrong-type",
@@ -55,6 +55,7 @@ pub(super) const KINDS: [&str; 49] = [
     "pending-below-applied",
     "done-statement-changed",
     "irreversible-migration",
+    "target-protected",
     "statement-not-resolvable",
 ];
 

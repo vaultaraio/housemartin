@@ -35,7 +35,10 @@ use expected::{Expected, refused_problems};
 use ledger::{ExpectedLedger, LedgerFile, state_problems};
 use listing::{ExpectedListing, listing_problems, plan_problems};
 use parse_check::{ExpectedCut, StatementFile, cut_problems};
-use plan::{CommandFile, ExpectedDownPlan, ExpectedUpPlan, down_problems, up_problems};
+use plan::{
+    CommandFile, ExpectedDownPlan, ExpectedRebuild, ExpectedUpPlan, down_problems,
+    rebuild_problems, up_problems,
+};
 use read::{ExpectedSource, accepted_problems};
 use resolve::{ExpectedResolve, ResolveFile, resolve_problems};
 use statements::{ExpectedStatements, statements_problems};
@@ -183,6 +186,12 @@ impl Run {
                 let source = accepted_source(&case, folder)?;
                 let result = Plan::adopt(&source, &ledger, arguments.to);
                 Ok(self.compare(result, &expected, up_problems))
+            }
+            CommandFile::Rebuild(_) => {
+                let expected: Expected<ExpectedRebuild> = case.json("expected.json")?;
+                let source = accepted_source(&case, folder)?;
+                let result = Plan::rebuild(&source, &ledger);
+                Ok(self.compare(result, &expected, rebuild_problems))
             }
         }
     }

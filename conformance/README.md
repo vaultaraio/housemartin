@@ -23,9 +23,9 @@ conformance/
     <case-name>/
       ledger.json    the rows of the ledger
       expected.json  the state of the ledger, or the error
-  plan/              cases for the plan of an up, of a down and of an adopt
+  plan/              cases for the plan of an up, of a down, of an adopt and of a rebuild
     <case-name>/
-      source/        the files of the source, in a case of an up or an adopt that has any
+      source/        the files of the source, in a case of an up, an adopt or a rebuild that has any
       ledger.json    the rows of the ledger
       command.json   the command
       expected.json  the plan, or the error
@@ -48,7 +48,7 @@ conformance/
     answers.json     the server's answers, with its version and the date
 ```
 
-A case is one folder. Nothing else may sit in `conformance/` or in a case folder, and nothing but the two files may sit in `captures/`. A case folder in `ledger/` holds exactly `ledger.json` and `expected.json`. A case folder in `plan/` holds `ledger.json`, `command.json`, `expected.json` and, for an up or an adopt with files, `source/`. A case folder in `listing/` holds `ledger.json`, `expected.json` and, when the source has files, `source/`. A case folder in `parse-check/` holds exactly `statement.json` and `expected.json`. A case folder in `resolve/` holds exactly `ledger.json`, `command.json` and `expected.json`. The Rust test fails on a stray file, such as a `.DS_Store` that Finder writes, and names it. That is on purpose: a case that is not read is a case that does not protect anyone.
+A case is one folder. Nothing else may sit in `conformance/` or in a case folder, and nothing but the two files may sit in `captures/`. A case folder in `ledger/` holds exactly `ledger.json` and `expected.json`. A case folder in `plan/` holds `ledger.json`, `command.json`, `expected.json` and, for an up, an adopt or a rebuild with files, `source/`. A case folder in `listing/` holds `ledger.json`, `expected.json` and, when the source has files, `source/`. A case folder in `parse-check/` holds exactly `statement.json` and `expected.json`. A case folder in `resolve/` holds exactly `ledger.json`, `command.json` and `expected.json`. The Rust test fails on a stray file, such as a `.DS_Store` that Finder writes, and names it. That is on purpose: a case that is not read is a case that does not protect anyone.
 
 ## The input of a case
 
@@ -214,7 +214,7 @@ Every other key is written in every case.
 A case in `plan/` asks for [the plan](../docs/format.md#the-plan) of one command.
 
 - `ledger.json` holds the rows of a ledger, in the form of [the cases in `ledger/`](#the-input-of-a-case-in-ledger). Read it into the state of the ledger. It is always a ledger that the format accepts.
-- `command.json` holds one JSON object with one key, `up`, `down` or `adopt`:
+- `command.json` holds one JSON object with one key, `up`, `down`, `adopt` or `rebuild`:
 
 ```json
 { "up": {} }
@@ -222,10 +222,11 @@ A case in `plan/` asks for [the plan](../docs/format.md#the-plan) of one command
 { "down": { "count": 1 } }
 { "down": { "to": 0 } }
 { "adopt": { "to": 2 } }
+{ "rebuild": {} }
 ```
 
-  The value of `up` is an object that is empty or holds `to`. The value of `down` is an object with exactly one key, `count` or `to`. The value of `adopt` is an object with exactly one key, `to`. Each number is a JSON number up to 18446744073709551615, and `count` is at least 1.
-- `source/` holds the source of an up or an adopt, with its files as in `read/`. It is absent when the source has no file. The source is always one that the format accepts. A case of a down holds no source, because a down takes none.
+  The value of `up` is an object that is empty or holds `to`. The value of `down` is an object with exactly one key, `count` or `to`. The value of `adopt` is an object with exactly one key, `to`. The value of `rebuild` is an empty object. Each number is a JSON number up to 18446744073709551615, and `count` is at least 1.
+- `source/` holds the source of an up, an adopt or a rebuild, with its files as in `read/`. It is absent when the source has no file. The source is always one that the format accepts. A case of a down holds no source, because a down takes none.
 
 ## The expected result of a case in `plan/`
 
@@ -257,6 +258,12 @@ A case in `plan/` asks for [the plan](../docs/format.md#the-plan) of one command
 - `statements` holds the statements to send, in ascending position. It is `[]` when only the closing row is left, and in every migration of an adopt.
 - `closing_row` of an up has `kind` `applied`, the `checksum` of the file and `down`, which is `[]` when the migration is irreversible. That of a down is `{ "kind": "reverted" }`. That of an adopt has `kind` `adopted`, with the `checksum` and the `down` that the `applied` row of an up would have.
 - `ahead` holds the versions of the applied migrations that have no file in the source, in ascending order. The plan of an up or an adopt always has it, and the plan of a down never does.
+
+A rebuild has [two plans](../docs/format.md#the-plans-of-a-rebuild), so its `ok` holds `down`, in the form of the plan of a down, and `up`, in the form of the plan of an up:
+
+```json
+{ "ok": { "down": { "migrations": [] }, "up": { "migrations": [], "ahead": [] } } }
+```
 
 Every key is written in every case, apart from `ahead` in a down. A checksum in a case comes from [the command for checksums](#how-a-case-gets-its-expected-checksum), never from the code under test.
 

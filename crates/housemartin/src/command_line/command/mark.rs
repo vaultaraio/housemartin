@@ -20,14 +20,16 @@ pub(super) fn mark(
     write_result(out, format_args!("{}", server_text(&server)))?;
     let (mark, name, effect) = match arguments.mark {
         TypedMark::Disposable => {
-            let action = "mark the target as disposable (its data may then be destroyed: `down` reverts with no question)";
+            let action = "mark the target as disposable (its data may then be destroyed: `down` reverts with no question, and `rebuild` is allowed)";
             command_line.confirm(&server, action, "--yes", arguments.yes)?;
             (Mark::Disposable, "disposable", "reverts with no question")
         }
         TypedMark::Protected => (Mark::Protected, "protected", "asks before it reverts"),
     };
+    let is_disposable = mark == Mark::Disposable;
+    let rebuild = if is_disposable { "allowed" } else { "refused" };
     let text = if wait_for(runner.mark(mark))?? {
-        format!("marked the target as {name}: `down` {effect}\n")
+        format!("marked the target as {name}: `down` {effect}, and `rebuild` is {rebuild}\n")
     } else {
         format!("the target is already {name}; no row was written\n")
     };

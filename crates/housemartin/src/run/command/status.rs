@@ -39,7 +39,7 @@ impl Status {
         self.revision.clone()
     }
 
-    /// What the ledger says about each migration that has a row, as the core reads it.
+    /// What the ledger says about the target and each migration with a row, as the core reads it.
     #[must_use]
     pub fn ledger(&self) -> &LedgerState {
         &self.ledger
@@ -71,7 +71,7 @@ impl Runner {
     /// - the holder of the lock, if there is a lock,
     /// - the ledger revision when its table can be identified,
     /// - the state of the ledger: what is applied, what stopped partway and which statement waits
-    ///   for a person,
+    ///   for a person, and whether the target is disposable,
     /// - what an `up` of every pending migration would do now: its plan, or the reason that the
     ///   plan is refused. That reason is part of the status. It is not an error of `status`,
     /// - the listing: every migration with its state (applied, partly reverted, partly applied or

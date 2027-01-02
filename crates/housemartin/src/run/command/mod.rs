@@ -1,4 +1,4 @@
-//! The commands of the runner. An `up`, a `down` and an adopt are here, with what every run of
+//! The commands of the runner. `up`, `down`, adopt and rebuild are here, with what every run of
 //! them does under the lock. The other commands are in the files of this folder.
 
 mod dry_run;
@@ -95,6 +95,29 @@ impl Runner {
     /// The first thing that ended the run. A migration that is partly applied is not adopted.
     pub async fn adopt(&self, version: u64) -> Result<Plan, RunError> {
         self.run(Command::Adopt(version), None).await
+    }
+
+    /// Reverts every applied migration, then applies every migration of the source, under one
+    /// lock and after the server parsed both plans. Returns the plan of the down, then of the up.
+    ///
+    /// # Errors
+    ///
+    /// `target-protected` on a protected target, or else the first thing that ended the run.
+    pub async fn rebuild(&self) -> Result<(Plan, Plan), RunError> {
+        self.under_lock(None, async |run| {
+            let (mut writer, state) = LedgerWriter::open(run).await?;
+            let (down, up) = Plan::rebuild(&self.source, &state)?;
+            parse_check::check(&run.target.client, &down, Section::Down).await?;
+            parse_check::check(&run.target.client, &up, Section::Up).await?;
+            for migration in down.migrations() {
+                statement::carry_out(&mut writer, migration, Section::Down).await?;
+            }
+            for migration in up.migrations() {
+                statement::carry_out(&mut writer, migration, Section::Up).await?;
+            }
+            Ok((down, up))
+        })
+        .await
     }
 
     async fn under_lock<T>(

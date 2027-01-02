@@ -23,7 +23,8 @@ fn help_lists_the_commands_and_the_options_of_each_program() {
     assert_eq!(
         listed_commands(&tool_help.out),
         [
-            "new", "check", "status", "history", "up", "down", "adopt", "resolve", "unlock", "mark"
+            "new", "check", "status", "history", "up", "down", "adopt", "resolve", "unlock",
+            "mark", "rebuild"
         ]
     );
     assert!(
@@ -38,7 +39,8 @@ fn help_lists_the_commands_and_the_options_of_each_program() {
     assert_eq!(
         listed_commands(&program_help.out),
         [
-            "check", "status", "history", "up", "down", "adopt", "resolve", "unlock", "mark"
+            "check", "status", "history", "up", "down", "adopt", "resolve", "unlock", "mark",
+            "rebuild"
         ]
     );
     assert!(

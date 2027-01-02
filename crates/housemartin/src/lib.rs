@@ -1,6 +1,6 @@
 //! Schema migrations for ClickHouse. This crate builds a source into a program with [`source!`] or
-//! reads one from a folder with [`read_folder`], carries out an `up`, a `down` or an adopt on one
-//! server or a named cluster, marks a target as disposable or protected,
+//! reads one from a folder with [`read_folder`], carries out an `up`, a `down`, an adopt or a
+//! rebuild on one server or a named cluster, marks a target as disposable or protected,
 //! records a person's resolve, clears a stale lock, reads the status and the history of a target
 //! and makes a dry run of an `up`, `down` or adopt: it reads the files and talks to the server, and
 //! the rules for a source, a ledger, a plan and a resolve come from the core, which it re-exports.
@@ -200,8 +200,10 @@ macro_rules! source {
 ///   have stopped. It shows the lock and asks. `--since "<time>"` names it and asks nothing;
 ///   a script gets that time from the person who looked.
 ///   `--label <text>` gives a label for the row.
-/// - `mark disposable` lets `down` revert with no question. `mark protected` makes it ask again.
-///   The first asks on every target. Both take `--yes` and `--label <text>`.
+/// - `mark disposable` lets `down` revert with no question and allows `rebuild`. `mark protected`
+///   takes both back. The first asks on every target. Both take `--yes` and `--label <text>`.
+/// - `rebuild` reverts every applied migration and applies every migration again, in one run. It
+///   is refused unless the target is disposable, asks nothing and takes `--label <text>`.
 /// - `--help` describes the program, or a command when it follows one.
 /// - `--version` prints the build: the package name and the package version of the crate that calls
 ///   the macro, taken when that crate is compiled, as with [`runner!`].

@@ -1,5 +1,5 @@
 //! Reads the rows of a ledger, which are given as data, and works out what they say about each
-//! migration.
+//! migration and about the target.
 
 mod error;
 mod kind;

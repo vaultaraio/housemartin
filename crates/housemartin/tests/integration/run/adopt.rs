@@ -12,7 +12,7 @@ use super::failure::{failed_up, into_a_missing_table, one_table};
 use crate::target::{LOCK_BY_HAND, Target, holder_by_hand, macro_build};
 
 /// A migration that creates the table of this name in the data database, and drops it in its down.
-fn table_with_a_down(target: &Target, table: &str) -> String {
+pub(super) fn table_with_a_down(target: &Target, table: &str) -> String {
     let data = &target.data;
     format!(
         "CREATE TABLE {data}.{table} (id UInt64) ENGINE = MergeTree ORDER BY id;\n\
